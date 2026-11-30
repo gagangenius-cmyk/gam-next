@@ -56,20 +56,17 @@ async function computeBranchPerformanceData(
     }
 
     // Fetch all branches
-    const branchRows = await CrmBranch.findAll({
+    const branchesQuery = CrmBranch.findAll({
       where: branchScopeWhere,
       attributes: ['id', 'branch', 'region', 'status'],
       order: [['branch', 'ASC']]
     });
-    const branches = toPlainArray(branchRows);
 
     // Fetch regions separately
-    const regionRows = await CrmRegion.findAll({
+    const regionsQuery = CrmRegion.findAll({
       attributes: ['id', 'name']
     });
-    const regions = toPlainArray(regionRows);
     
-    const regionMap = new Map(regions.map(r => [r.id, r.name]));
 
     // Fetch leads data for the date range
     const leadsWhereClause: any = {
@@ -92,7 +89,7 @@ async function computeBranchPerformanceData(
       }
     }
 
-    const leads = await CrmcForumLeads.findAll({
+    const leadsQuery = CrmcForumLeads.findAll({
       where: leadsWhereClause,
       attributes: [
         'id', 'fname', 'mname', 'lname', 'email', 'phone', 'mobile',
@@ -123,7 +120,6 @@ async function computeBranchPerformanceData(
         }
       ]
     });
-    const leadData = toPlainArray(leads);
 
     // Revenue/paid must be attributed to each CONTRACT's own branch, not the
     // lead's home branch - a contract added via the express "Add Contract"
@@ -147,7 +143,7 @@ async function computeBranchPerformanceData(
       branchMoneyConditions.push('(l.assignTo = :userId OR l.Counsilor = :userId)');
       branchMoneyReplacements.userId = userId;
     }
-    const branchMoneyRows = await sequelize.query<{ branchId: number; revenue: number; paid: number }>(
+    const branchMoneyQuery = sequelize.query<{ branchId: number; revenue: number; paid: number }>(
       `SELECT cl.branchId AS branchId, SUM(cl.payTotal) AS revenue, SUM(cl.paidYet) AS paid
        FROM crm_contract_ledger cl
        JOIN crm_forum_leads l ON l.id = cl.leadId
@@ -155,25 +151,21 @@ async function computeBranchPerformanceData(
        GROUP BY cl.branchId`,
       { replacements: branchMoneyReplacements, type: QueryTypes.SELECT }
     );
-    const branchMoneyMap = new Map(branchMoneyRows.map((r) => [r.branchId, r]));
 
     // Fetch all employees with their roles for counselor counts
-    const employeeRows = await CrmEmployee.findAll({
+    const employeesQuery = CrmEmployee.findAll({
       where: {
         status: 1 // Active employees
       },
       attributes: ['id', 'name', 'branch', 'role', 'status']
     });
-    const employees = toPlainArray(employeeRows);
 
     // Fetch role names separately
-    const roleRows = await CrmRole.findAll({
+    const rolesQuery = CrmRole.findAll({
       attributes: ['id', 'name']
     });
-    const roles = toPlainArray(roleRows);
     
-    const roleMap = new Map(roles.map(r => [r.id, r.name]));
-    const [countries, services, programTypes] = await Promise.all([
+    const lookupsQuery = Promise.all([
       sequelize.query<{ value: number | string; label: string }>(
         'SELECT id AS value, name AS label FROM crm_country_proces',
         { type: QueryTypes.SELECT }
@@ -187,12 +179,6 @@ async function computeBranchPerformanceData(
         { type: QueryTypes.SELECT }
       ),
     ]);
-    const countryMap = new Map(countries.map(row => [String(row.value), row.label]));
-    const serviceMap = new Map([
-      ...services.map(row => [String(row.value), row.label] as const),
-      ...programTypes.map(row => [String(row.value), row.label] as const),
-    ]);
-
     // Real revenue targets from the same source /admin/branch-target manages
     // (BranchTarget/crm_branch_targets), summed across every month the
     // selected date range spans - this report used to fabricate a "target"
@@ -207,10 +193,33 @@ async function computeBranchPerformanceData(
         cursor.setMonth(cursor.getMonth() + 1);
       }
     }
-    const branchIdsForTargets = branches.map(b => b.id);
-    const targetRows = branchIdsForTargets.length
-      ? await BranchTarget.findAll({ where: { branch: { [Op.in]: branchIdsForTargets } } })
-      : [];
+    const targetsQuery = branchesQuery.then((rows) => {
+      const ids = toPlainArray(rows).map(b => b.id);
+      return ids.length ? BranchTarget.findAll({ where: { branch: { [Op.in]: ids } } }) : [];
+    });
+
+    // The database is remote, so send the independent reads together.
+    const [
+      branchRows, regionRows, leads, branchMoneyRows, employeeRows, roleRows,
+      [countries, services, programTypes], targetRows,
+    ] = await Promise.all([
+      branchesQuery, regionsQuery, leadsQuery, branchMoneyQuery, employeesQuery, rolesQuery,
+      lookupsQuery, targetsQuery,
+    ]);
+    const branches = toPlainArray(branchRows);
+    const regions = toPlainArray(regionRows);
+    const regionMap = new Map(regions.map(r => [r.id, r.name]));
+    const leadData = toPlainArray(leads);
+    const branchMoneyMap = new Map(branchMoneyRows.map((r) => [r.branchId, r]));
+    const employees = toPlainArray(employeeRows);
+    const roles = toPlainArray(roleRows);
+    const roleMap = new Map(roles.map(r => [r.id, r.name]));
+    const countryMap = new Map(countries.map(row => [String(row.value), row.label]));
+    const serviceMap = new Map([
+      ...services.map(row => [String(row.value), row.label] as const),
+      ...programTypes.map(row => [String(row.value), row.label] as const),
+    ]);
+
     const targetsByBranch = new Map<number, number>();
     for (const row of toPlainArray(targetRows)) {
       const matchesPeriod = periodMonths.some(p => p.year === row.year && p.month === row.month);

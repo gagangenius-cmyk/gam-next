@@ -19,7 +19,7 @@ const addColIfMissing = async (table: string, col: string, def: string) => {
   }
 };
 
-const ensureLeaveTables = async () => {
+const createLeaveTables = async () => {
   await sequelize.query(`
     CREATE TABLE IF NOT EXISTS crm_leave_type (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -52,6 +52,17 @@ const ensureLeaveTables = async () => {
   await addColIfMissing('crm_leave_history', 'notf', 'INT NOT NULL DEFAULT 0');
   await addColIfMissing('crm_leave_history', 'approved_date', 'DATE NULL');
   await addColIfMissing('crm_leave_history', 'reject_date', 'DATE NULL');
+};
+
+// Schema checks cost one round trip each, so run them once per server process
+// (and again only if they failed).
+let leaveTablesReady: Promise<void> | null = null;
+const ensureLeaveTables = () => {
+  leaveTablesReady ??= createLeaveTables().catch((error) => {
+    leaveTablesReady = null;
+    throw error;
+  });
+  return leaveTablesReady;
 };
 
 export async function GET(request: NextRequest) {
@@ -95,7 +106,7 @@ export async function GET(request: NextRequest) {
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
-    const rows = await sequelize.query(
+    const rowsQuery = sequelize.query(
       `
         SELECT
           l.id,
@@ -120,7 +131,7 @@ export async function GET(request: NextRequest) {
       { replacements, type: QueryTypes.SELECT }
     );
 
-    const countRows = await sequelize.query<{ total: number }>(
+    const countQuery = sequelize.query<{ total: number }>(
       `
         SELECT COUNT(*) AS total
         FROM crm_leave_history l
@@ -130,6 +141,7 @@ export async function GET(request: NextRequest) {
       { replacements, type: QueryTypes.SELECT }
     );
 
+    const [rows, countRows] = await Promise.all([rowsQuery, countQuery]);
     const total = Number(countRows[0]?.total || 0);
 
     return NextResponse.json({

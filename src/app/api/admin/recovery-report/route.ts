@@ -74,13 +74,11 @@ export async function GET(request: NextRequest) {
       LEFT JOIN crm_program_type pt   ON pt.id = cl.programTypeId
     `;
 
-    const [countRow] = await sequelize.query<{ total: number }>(
+    const countQuery = sequelize.query<{ total: number }>(
       `SELECT COUNT(*) AS total ${joinClause} ${where}`,
       { replacements: rep, type: QueryTypes.SELECT }
     );
-    const total = Number(countRow?.total || 0);
-
-    const rows = await sequelize.query<any>(
+    const rowsQuery = sequelize.query<any>(
       `SELECT
          l.id              AS leadId,
          cl.contractId, cl.contractNumber,
@@ -105,13 +103,12 @@ export async function GET(request: NextRequest) {
          (SELECT COUNT(*) FROM crm_pay_history ph WHERE (cl.contractId IS NOT NULL AND ph.contract_id = cl.contractId) OR (cl.contractId IS NULL AND ph.leadId = l.id AND ph.contract_id IS NULL)) AS paymentCount
        ${joinClause}
        ${where}
-       GROUP BY cl.leadId, cl.contractId, a.id, e1.name, e2.name, b.branch, cp.name, s.name, pt.type
        ORDER BY cl.payBalance DESC
        LIMIT :limit OFFSET :offset`,
       { replacements: { ...rep, limit, offset }, type: QueryTypes.SELECT }
     );
 
-    const [summary] = await sequelize.query<any>(
+    const summaryQuery = sequelize.query<any>(
       `SELECT
          COUNT(DISTINCT cl.leadId)      AS totalClients,
          SUM(COALESCE(cl.payTotal,0))   AS totalFees,
@@ -122,14 +119,19 @@ export async function GET(request: NextRequest) {
       { replacements: rep, type: QueryTypes.SELECT }
     );
 
-    const branches = await sequelize.query(
+    const branchesQuery = sequelize.query(
       `SELECT id, branch AS name FROM crm_branch WHERE status=1 ORDER BY branch ASC LIMIT 50`,
       { type: QueryTypes.SELECT }
     );
-    const counselors = await sequelize.query(
+    const counselorsQuery = sequelize.query(
       `SELECT id, name FROM crm_employee WHERE status=1 ORDER BY name ASC LIMIT 200`,
       { type: QueryTypes.SELECT }
     );
+
+    const [[countRow], rows, [summary], branches, counselors] = await Promise.all([
+      countQuery, rowsQuery, summaryQuery, branchesQuery, counselorsQuery,
+    ]);
+    const total = Number(countRow?.total || 0);
 
     return NextResponse.json({
       data: rows,

@@ -90,27 +90,17 @@ async function computeFinanceData(
     // none) instead of trusting the lead's own flat fields directly, which
     // the express "Add Contract" flow never touches for a lead that already
     // has other contracts.
-    const ledgerMoneyRows = scopedLeadIds.length
-      ? await sequelize.query<{ leadId: number; payTotal: number; paidYet: number; payBalance: number }>(
+    const ledgerMoneyQuery = scopedLeadIds.length
+      ? sequelize.query<{ leadId: number; payTotal: number; paidYet: number; payBalance: number }>(
           `SELECT leadId, SUM(payTotal) AS payTotal, SUM(paidYet) AS paidYet, SUM(payBalance) AS payBalance
            FROM crm_contract_ledger
            WHERE leadId IN (:leadIds)
            GROUP BY leadId`,
           { replacements: { leadIds: scopedLeadIds }, type: QueryTypes.SELECT }
         )
-      : [];
-    const ledgerMoneyByLead = new Map(ledgerMoneyRows.map((r) => [r.leadId, r]));
-    for (const lead of leads) {
-      const ledgerMoney = ledgerMoneyByLead.get(lead.id);
-      if (ledgerMoney) {
-        lead.payTotal = ledgerMoney.payTotal;
-        lead.paidYet = ledgerMoney.paidYet;
-        lead.payBalance = ledgerMoney.payBalance;
-      }
-    }
-
+      : Promise.resolve([]);
     // Fetch contracts with leads data
-    const contractRows = await CrmcForumLeadsContracts.findAll({
+    const contractsQuery = CrmcForumLeadsContracts.findAll({
       where: { ...contractsWhereClause, ...leadIdScope },
       attributes: [
         'id', 'leadId', 'contract', 'unsigned_contract', 'new_contract',
@@ -119,10 +109,9 @@ async function computeFinanceData(
       ],
       order: [['id', 'DESC']]
     });
-    const contracts = toPlainArray(contractRows);
 
     // Fetch payment history for all leads
-    const paymentHistoryRows = await CrmPayHistory.findAll({
+    const paymentHistoryQuery = CrmPayHistory.findAll({
       where: leadIdScope,
       attributes: [
         'id', 'leadId', 'amount', 'counselor_receipt', 'date', 'payMethod',
@@ -132,10 +121,9 @@ async function computeFinanceData(
       ],
       order: [['date', 'DESC']]
     });
-    const paymentHistory = toPlainArray(paymentHistoryRows);
 
     // Fetch 3rd party payments
-    const thirdPartyPaymentRows = await Crm3partyPayment.findAll({
+    const thirdPartyQuery = Crm3partyPayment.findAll({
       where: leadIdScope,
       attributes: [
         'id', 'leadId', 'date', 'currency_id', 'amount', 'Tax', 'payMethod',
@@ -144,24 +132,23 @@ async function computeFinanceData(
       ],
       order: [['date', 'DESC']]
     });
-    const thirdPartyPayments = toPlainArray(thirdPartyPaymentRows);
 
     // Fetch employees and branches for mapping
-    const employees = await CrmEmployee.findAll({
+    const employeesQuery = CrmEmployee.findAll({
       attributes: ['id', 'name'],
       where: { status: 1 }
     });
 
-    const branches = await CrmBranch.findAll({
+    const branchesQuery = CrmBranch.findAll({
       attributes: ['id', 'name'],
       where: { status: 1 }
     });
 
-    const vendors = await CrmVendors.findAll({
+    const vendorsQuery = CrmVendors.findAll({
       attributes: ['id', 'name'],
       where: { status: 1 }
     });
-    const [countries, services, programTypes] = await Promise.all([
+    const lookupsQuery = Promise.all([
       sequelize.query<{ value: number | string; label: string }>(
         'SELECT id AS value, name AS label FROM crm_country_proces',
         { type: QueryTypes.SELECT }
@@ -175,6 +162,27 @@ async function computeFinanceData(
         { type: QueryTypes.SELECT }
       ),
     ]);
+
+    // These only depend on the lead list above, so send them together.
+    const [
+      ledgerMoneyRows, contractRows, paymentHistoryRows, thirdPartyPaymentRows,
+      employees, branches, vendors, [countries, services, programTypes],
+    ] = await Promise.all([
+      ledgerMoneyQuery, contractsQuery, paymentHistoryQuery, thirdPartyQuery,
+      employeesQuery, branchesQuery, vendorsQuery, lookupsQuery,
+    ]);
+    const contracts = toPlainArray(contractRows);
+    const paymentHistory = toPlainArray(paymentHistoryRows);
+    const thirdPartyPayments = toPlainArray(thirdPartyPaymentRows);
+    const ledgerMoneyByLead = new Map(ledgerMoneyRows.map((r) => [r.leadId, r]));
+    for (const lead of leads) {
+      const ledgerMoney = ledgerMoneyByLead.get(lead.id);
+      if (ledgerMoney) {
+        lead.payTotal = ledgerMoney.payTotal;
+        lead.paidYet = ledgerMoney.paidYet;
+        lead.payBalance = ledgerMoney.payBalance;
+      }
+    }
 
     const employeeMap = new Map(toPlainArray(employees).map(e => [e.id, e.name]));
     const branchMap = new Map(toPlainArray(branches).map(b => [b.id, b.name]));

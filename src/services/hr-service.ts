@@ -1374,49 +1374,6 @@ export class HRService {
     `);
   }
 
-  private static payslipTableReady: Promise<void> | null = null;
-
-  static async ensurePayslipTable() {
-    if (!this.payslipTableReady) {
-      this.payslipTableReady = this.ensurePayslipTableUncached().catch((error) => {
-        this.payslipTableReady = null;
-        throw error;
-      });
-    }
-    await this.payslipTableReady;
-  }
-
-  private static async ensurePayslipTableUncached() {
-    await sequelize.query(`
-      CREATE TABLE IF NOT EXISTS crm_hr_payslips (
-        payslip_id CHAR(36) PRIMARY KEY,
-        employee_id CHAR(36) NOT NULL,
-        pay_year INT NOT NULL,
-        pay_month INT NOT NULL,
-        pay_period VARCHAR(20) NOT NULL,
-        basic_salary DECIMAL(12,2) NOT NULL DEFAULT 0,
-        allowances_json JSON NULL,
-        overtime_hours DECIMAL(6,2) NOT NULL DEFAULT 0,
-        overtime_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
-        deductions_json JSON NULL,
-        gross_salary DECIMAL(12,2) NOT NULL DEFAULT 0,
-        net_salary DECIMAL(12,2) NOT NULL DEFAULT 0,
-        bank_name VARCHAR(255) NULL,
-        masked_iban VARCHAR(80) NULL,
-        ytd_earnings DECIMAL(12,2) NOT NULL DEFAULT 0,
-        storage_key VARCHAR(500) NOT NULL,
-        signed_url TEXT NOT NULL,
-        signed_url_expires_at DATETIME NOT NULL,
-        generated_by CHAR(36) NULL,
-        generated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        UNIQUE KEY uniq_hr_payslip_employee_period (employee_id, pay_year, pay_month),
-        INDEX idx_hr_payslip_employee (employee_id),
-        INDEX idx_hr_payslip_period (pay_year, pay_month)
-      )
-    `);
-    await this.addColumnIfMissing('crm_hr_payslips', 'currency_code', "VARCHAR(10) NOT NULL DEFAULT 'AED' AFTER net_salary");
-  }
-
   private static compensationTableReady: Promise<void> | null = null;
 
   static async ensureCompensationTable() {
@@ -1511,7 +1468,6 @@ export class HRService {
   }
 
   static async generatePayslip(input: PayslipInput) {
-    await this.ensurePayslipTable();
     const employee = await this.getEmployeeForPayslip(input.employee_id);
     if (!employee) throw new Error('Employee not found');
 
@@ -1627,9 +1583,12 @@ export class HRService {
   }
 
   static async listPayslips(options: { employeeId?: string; payYear?: number; payMonth?: number; limit?: number } = {}) {
-    await this.ensurePayslipTable();
     const conditions: string[] = [];
-    const replacements: Record<string, string | number> = { limit: options.limit || 100 };
+    const requestedLimit = Number(options.limit ?? 20);
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.min(20, Math.max(1, Math.floor(requestedLimit)))
+      : 20;
+    const replacements: Record<string, string | number> = { limit };
 
     if (options.employeeId) {
       conditions.push('p.employee_id = :employeeId');

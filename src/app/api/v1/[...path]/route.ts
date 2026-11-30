@@ -214,7 +214,7 @@ async function handleGet({ user, path, searchParams }: HandlerContext) {
 
   if (joined === 'hr/payroll') {
     requirePermission(user, ['hr.payroll']);
-    const payslips = await HRService.listPayslips({ limit: Number.parseInt(searchParams.get('limit') || '100', 10) });
+    const payslips = await HRService.listPayslips({ limit: Number.parseInt(searchParams.get('limit') || '20', 10) });
     return ok({ payrollRuns: payslips });
   }
 

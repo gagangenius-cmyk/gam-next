@@ -644,7 +644,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
           fetch('/api/admin/hr/attendance?limit=100'),
           fetch('/api/admin/hr/leave?limit=100'),
           fetch('/api/admin/hr/eosb?limit=100'),
-          fetch('/api/admin/hr/payslips?limit=100'),
+          fetch('/api/admin/hr/payslips?limit=20'),
           fetch('/api/admin/hr/exit-checklist?limit=100'),
           fetch('/api/admin/hr/letters?limit=100'),
           fetch('/api/admin/hr/exit-interviews?limit=100'),
@@ -2817,7 +2817,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
   };
 
   const refreshPayslipData = async (employeeId = payslipForm.employee_id) => {
-    const response = await fetch(`/api/admin/hr/payslips?limit=100${employeeId ? `&employee_id=${encodeURIComponent(employeeId)}` : ''}`);
+    const response = await fetch(`/api/admin/hr/payslips?limit=20${employeeId ? `&employee_id=${encodeURIComponent(employeeId)}` : ''}`);
     const json = await response.json();
     setPayslips(json.payslips || []);
   };

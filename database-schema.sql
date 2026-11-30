@@ -1706,6 +1706,8 @@ CREATE TABLE `crm_hr_payslips` (
   `storage_key` varchar(500) NOT NULL,
   `signed_url` text NOT NULL,
   `signed_url_expires_at` datetime NOT NULL,
+  `generated_by` char(36) DEFAULT NULL,
+  `generated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`payslip_id`),
   UNIQUE KEY `uniq_hr_payslip_employee_month` (`employee_id`,`pay_year`,`pay_month`),

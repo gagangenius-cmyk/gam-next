@@ -1,0 +1,5 @@
+ALTER TABLE crm_hr_payslips
+  ADD COLUMN generated_by CHAR(36) NULL;
+
+ALTER TABLE crm_hr_payslips
+  ADD COLUMN generated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP;

@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
       employeeId,
       payYear: searchParams.get('pay_year') ? Number.parseInt(searchParams.get('pay_year') || '', 10) : undefined,
       payMonth: searchParams.get('pay_month') ? Number.parseInt(searchParams.get('pay_month') || '', 10) : undefined,
-      limit: Number.parseInt(searchParams.get('limit') || '100', 10),
+      limit: Number.parseInt(searchParams.get('limit') || '20', 10),
     });
 
     return NextResponse.json({ payslips });

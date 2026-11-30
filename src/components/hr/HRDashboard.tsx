@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '@/lib/apiClient';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import type { ComponentType } from 'react';
 import {
@@ -190,6 +192,7 @@ const deltaLabel = (deltaValue: WorkforceDelta) => {
 };
 
 export default function HRDashboard() {
+  const router = useRouter();
   const { hasPermission } = useAuth();
   const dashboardQuery = useQuery({
     queryKey: ['hr', 'dashboard'],
@@ -278,7 +281,7 @@ export default function HRDashboard() {
           href={workforceKpis?.totalActiveEmployees.href || '/admin/hr/employee-data-sheet?status=Active'}
           icon={Users}
         />
-        <a href={workforceKpis?.statusBreakdown.href || '/admin/hr/employee-data-sheet'} className="rounded-lg border border-slate-200 bg-white p-4 transition-colors hover:border-blue-300 hover:bg-blue-50">
+        <Link href={workforceKpis?.statusBreakdown.href || '/admin/hr/employee-data-sheet'} className="rounded-lg border border-slate-200 bg-white p-4 transition-colors hover:border-blue-300 hover:bg-blue-50">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-500">11.1</span>
             <BadgeCheck className="h-5 w-5 text-slate-500" />
@@ -290,7 +293,7 @@ export default function HRDashboard() {
             <MiniMetric label="On Leave" value={String(workforceKpis?.statusBreakdown.onLeave || 0)} />
           </div>
           <DeltaLine delta={workforceKpis?.statusBreakdown.delta || { absolute: 0, percent: 0 }} />
-        </a>
+        </Link>
         <KpiCard
           number="11.1"
           label="New Joiners This Month"
@@ -365,9 +368,9 @@ export default function HRDashboard() {
                 {sortedDepartmentChartData.map((department) => (
                   <tr key={`${department.departmentId}-${department.departmentName}`} className="border-b border-slate-100 last:border-b-0">
                     <td className="py-3 pr-4">
-                      <a href={`/admin/hr/employee-data-sheet?department=${encodeURIComponent(department.departmentName)}`} className="font-medium text-slate-900 hover:text-blue-700">
+                      <Link href={`/admin/hr/employee-data-sheet?department=${encodeURIComponent(department.departmentName)}`} className="font-medium text-slate-900 hover:text-blue-700">
                         {department.departmentName}
-                      </a>
+                      </Link>
                     </td>
                     <td className="py-3 pr-4 text-right text-slate-700">{department.total}</td>
                     <td className="py-3 pr-4 text-right text-slate-700">{department.percent}%</td>
@@ -411,7 +414,7 @@ export default function HRDashboard() {
                   outerRadius={92}
                   paddingAngle={2}
                   onClick={(segment) => {
-                    window.location.href = `/admin/hr/employee-data-sheet?work_location=${encodeURIComponent(String(segment.workLocation))}`;
+                    router.push(`/admin/hr/employee-data-sheet?work_location=${encodeURIComponent(String(segment.workLocation))}`);
                   }}
                 >
                   {workLocationSegments.map((segment) => (
@@ -438,7 +441,7 @@ export default function HRDashboard() {
             {workLocationSegments.map((segment) => {
               const percent = workLocationTotal ? Math.round((segment.headcount / workLocationTotal) * 100) : 0;
               return (
-                <a
+                <Link
                   key={segment.workLocation}
                   href={`/admin/hr/employee-data-sheet?work_location=${encodeURIComponent(segment.workLocation)}`}
                   className="rounded-md border border-slate-200 p-2 text-sm hover:border-blue-300 hover:bg-blue-50"
@@ -448,7 +451,7 @@ export default function HRDashboard() {
                     <span className="font-medium text-slate-800">{segment.workLocation}</span>
                   </div>
                   <div className="mt-1 text-xs text-slate-500">{segment.headcount} employees · {percent}%</div>
-                </a>
+                </Link>
               );
             })}
           </div>
@@ -563,7 +566,7 @@ function KpiCard({
   icon: ComponentType<{ className?: string }>;
 }) {
   return (
-    <a href={href} className="rounded-lg border border-slate-200 bg-white p-4 transition-colors hover:border-blue-300 hover:bg-blue-50">
+    <Link href={href} className="rounded-lg border border-slate-200 bg-white p-4 transition-colors hover:border-blue-300 hover:bg-blue-50">
       <div className="flex items-center justify-between">
         <span className="text-xs font-semibold text-slate-500">{number}</span>
         <Icon className="h-5 w-5 text-slate-500" />
@@ -571,7 +574,7 @@ function KpiCard({
       <p className="mt-4 text-sm text-slate-500">{label}</p>
       <p className="mt-1 text-3xl font-semibold text-slate-950">{value}</p>
       <DeltaLine delta={delta} />
-    </a>
+    </Link>
   );
 }
 

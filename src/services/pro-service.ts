@@ -311,7 +311,7 @@ export class PROService {
     await this.ensureDashboardTables();
     await this.ensureWpsManagementTable();
 
-    const renewals = await sequelize.query<RenewalRow>(
+    const renewalsQuery = sequelize.query<RenewalRow>(
       `
         SELECT
           id, title, category, owner, authority,
@@ -331,7 +331,7 @@ export class PROService {
       { type: QueryTypes.SELECT }
     );
 
-    const [renewalCounts] = await sequelize.query<{ total: number; due30: number; due90: number; expired: number }>(
+    const renewalCountsQuery = sequelize.query<{ total: number; due30: number; due90: number; expired: number }>(
       `
         SELECT
           COUNT(*) AS total,
@@ -343,7 +343,7 @@ export class PROService {
       { type: QueryTypes.SELECT }
     );
 
-    const wpsRuns = await sequelize.query<WpsRunRow>(
+    const wpsRunsQuery = sequelize.query<WpsRunRow>(
       `
         SELECT * FROM (
           SELECT
@@ -374,7 +374,7 @@ export class PROService {
       { type: QueryTypes.SELECT }
     );
 
-    const [wpsCounts] = await sequelize.query<{ totalRuns: number; approvedRuns: number; pendingRuns: number; grossPayroll: number }>(
+    const wpsCountsQuery = sequelize.query<{ totalRuns: number; approvedRuns: number; pendingRuns: number; grossPayroll: number }>(
       `
         SELECT
           COUNT(*) AS totalRuns,
@@ -392,7 +392,7 @@ export class PROService {
       { type: QueryTypes.SELECT }
     );
 
-    const monthlyTasks = await sequelize.query<TaskRow>(
+    const monthlyTasksQuery = sequelize.query<TaskRow>(
       `
         SELECT id, title, category, owner, due_date AS dueDate, priority, status
         FROM crm_pro_tasks
@@ -403,7 +403,7 @@ export class PROService {
       { type: QueryTypes.SELECT }
     );
 
-    const [taskCounts] = await sequelize.query<{ total: number; openTasks: number; inProgressTasks: number; completedTasks: number; highPriority: number }>(
+    const taskCountsQuery = sequelize.query<{ total: number; openTasks: number; inProgressTasks: number; completedTasks: number; highPriority: number }>(
       `
         SELECT
           COUNT(*) AS total,
@@ -417,6 +417,10 @@ export class PROService {
       `,
       { type: QueryTypes.SELECT }
     );
+
+    const [renewals, [renewalCounts], wpsRuns, [wpsCounts], monthlyTasks, [taskCounts]] = await Promise.all([
+      renewalsQuery, renewalCountsQuery, wpsRunsQuery, wpsCountsQuery, monthlyTasksQuery, taskCountsQuery,
+    ]);
 
     const totalRuns = numberValue(wpsCounts?.totalRuns);
     const approvedRuns = numberValue(wpsCounts?.approvedRuns);

@@ -53,7 +53,7 @@ export async function GET(request: NextRequest) {
     // The period filter lives in the LEFT JOIN's ON clause, not WHERE - so a
     // counselor with zero leads in the selected period still shows up (at 0)
     // instead of being dropped by the join.
-    const counselorRows = await sequelize.query<{
+    const counselorRowsQuery = sequelize.query<{
       id: number; name: string; branchName: string;
       roleName: string | null; roleType: string | null; assignedLeads: number;
     }>(
@@ -71,6 +71,16 @@ export async function GET(request: NextRequest) {
       { replacements, type: QueryTypes.SELECT }
     );
 
+    const unassignedQuery = sequelize.query<{ total: number }>(
+      `SELECT COUNT(*) AS total FROM crm_forum_leads l
+       WHERE (l.assignTo IS NULL OR l.assignTo = 0)
+         AND ${leadPeriodClause}
+         ${applyBranchFilter ? 'AND l.branch = :userBranch' : ''}`,
+      { replacements, type: QueryTypes.SELECT }
+    );
+
+    const [counselorRows, [unassignedRow]] = await Promise.all([counselorRowsQuery, unassignedQuery]);
+
     const counselors = counselorRows
       .filter((row) => isCounsellor({ roleName: row.roleName, type: row.roleType }))
       .map((row) => ({
@@ -80,14 +90,6 @@ export async function GET(request: NextRequest) {
         assignedLeads: Number(row.assignedLeads || 0),
         capacity,
       }));
-
-    const [unassignedRow] = await sequelize.query<{ total: number }>(
-      `SELECT COUNT(*) AS total FROM crm_forum_leads l
-       WHERE (l.assignTo IS NULL OR l.assignTo = 0)
-         AND ${leadPeriodClause}
-         ${applyBranchFilter ? 'AND l.branch = :userBranch' : ''}`,
-      { replacements, type: QueryTypes.SELECT }
-    );
 
     return NextResponse.json({
       period,

@@ -19,6 +19,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import Link from 'next/link';
 
 type ModuleKey =
   | 'company-documents'
@@ -609,8 +610,8 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
       }
     };
 
-    loadRenewalReminders();
-  }, []);
+    if (activeModule === 'renewal-reminders') loadRenewalReminders();
+  }, [activeModule]);
 
   const renewalItems = useMemo(() => {
     const documentReminders = documents.map((item) => ({
@@ -1641,7 +1642,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
           const Icon = item.icon;
           const active = item.key === activeModule;
           return (
-            <a
+            <Link
               key={item.key}
               href={item.href}
               className={`rounded-lg border p-3 transition-colors ${active ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}
@@ -1651,7 +1652,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
                 <span className="text-xs font-semibold">{item.number}</span>
               </div>
               <div className="mt-2 text-sm font-medium">{item.title}</div>
-            </a>
+            </Link>
           );
         })}
       </div>

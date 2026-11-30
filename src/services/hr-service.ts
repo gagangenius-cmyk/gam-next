@@ -900,7 +900,9 @@ export class HRService {
 
     const where = `WHERE ${conditions.join(' AND ')}`;
 
-    const summary = await sequelize.query(
+    await this.ensureAttendanceBreaksTable();
+
+    const summaryQuery = sequelize.query(
       `
         SELECT
           e.branch AS branch_id,
@@ -930,14 +932,12 @@ export class HRService {
     // since that's the actual FK crm_hr_attendance_breaks carries - counting
     // this per employee/date directly would double-count on the rare day an
     // employee has two attendance rows (e.g. a corrected clock-in).
-    await this.ensureAttendanceBreaksTable();
-
     // The detail query below stays LIMIT 500 (a wide date range or large
     // branch can still have far more rows than anyone wants rendered in one
     // table), but this used to silently truncate with zero indication to
     // the viewer that the list was incomplete. detailTotal lets the caller
     // show "X of Y records - narrow your date range" instead.
-    const [{ detailTotal }] = await sequelize.query<{ detailTotal: number }>(
+    const detailCountQuery = sequelize.query<{ detailTotal: number }>(
       `
         SELECT COUNT(*) AS detailTotal
         FROM crm_employee e
@@ -949,7 +949,7 @@ export class HRService {
       { replacements, type: QueryTypes.SELECT }
     );
 
-    const detail = await sequelize.query(
+    const detailQuery = sequelize.query(
       `
         SELECT
           e.id AS employee_id,
@@ -981,6 +981,8 @@ export class HRService {
       `,
       { replacements, type: QueryTypes.SELECT }
     );
+
+    const [summary, [{ detailTotal }], detail] = await Promise.all([summaryQuery, detailCountQuery, detailQuery]);
 
     return { summary, detail, detailTotal: Number(detailTotal) || 0 };
   }
@@ -1778,7 +1780,7 @@ export class HRService {
     }
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-    const checklists = await sequelize.query(
+    const checklistsQuery = sequelize.query(
       `
         SELECT
           c.checklist_id,
@@ -1807,7 +1809,7 @@ export class HRService {
       { replacements, type: QueryTypes.SELECT }
     );
 
-    const items = await sequelize.query(
+    const itemsQuery = sequelize.query(
       `
         SELECT
           i.item_id,
@@ -1829,6 +1831,8 @@ export class HRService {
       `,
       { replacements, type: QueryTypes.SELECT }
     );
+
+    const [checklists, items] = await Promise.all([checklistsQuery, itemsQuery]);
 
     return { checklists, items };
   }
@@ -2301,7 +2305,7 @@ export class HRService {
 
   static async getExitInterviewAnalytics() {
     await this.ensureExitInterviewTable();
-    const reasons = await sequelize.query<ExitInterviewAnalyticsRow>(
+    const reasonsQuery = sequelize.query<ExitInterviewAnalyticsRow>(
       `
         SELECT reason_leaving, COUNT(*) AS total
         FROM crm_hr_exit_interviews
@@ -2310,7 +2314,7 @@ export class HRService {
       `,
       { type: QueryTypes.SELECT }
     );
-    const [averages] = await sequelize.query<ExitInterviewAveragesRow>(
+    const averagesQuery = sequelize.query<ExitInterviewAveragesRow>(
       `
         SELECT
           COUNT(*) AS total,
@@ -2325,6 +2329,7 @@ export class HRService {
       `,
       { type: QueryTypes.SELECT }
     );
+    const [reasons, [averages]] = await Promise.all([reasonsQuery, averagesQuery]);
     const total = Number(averages?.total || 0);
 
     return {
@@ -3640,7 +3645,7 @@ export class HRService {
     const onLeaveEmployees = numberValue(workforce?.onLeaveEmployees);
     const totalEmployees = numberValue(workforce?.totalEmployees);
 
-    await sequelize.query(
+    const snapshotUpsertQuery = sequelize.query(
       `
         INSERT INTO crm_hr_headcount_snapshots (
           snapshot_id, snapshot_date, snapshot_month, total, active, inactive, on_leave
@@ -3664,7 +3669,7 @@ export class HRService {
       }
     );
 
-    const [previousSnapshot] = await sequelize.query<{
+    const previousSnapshotQuery = sequelize.query<{
       total: number;
       active: number;
       inactive: number;
@@ -3679,7 +3684,7 @@ export class HRService {
       { type: QueryTypes.SELECT }
     );
 
-    const workLocationBreakdown = await sequelize.query<WorkLocationRow>(
+    const workLocationQuery = sequelize.query<WorkLocationRow>(
       `
         SELECT
           COALESCE(work_location, CASE WHEN COALESCE(wfh, 0) = 1 THEN 'Offshore' ELSE 'Onshore' END) AS workLocation,
@@ -3692,7 +3697,7 @@ export class HRService {
       { type: QueryTypes.SELECT }
     );
 
-    const departments = await sequelize.query<DepartmentRow>(
+    const departmentsQuery = sequelize.query<DepartmentRow>(
       `
         SELECT
           e.department AS departmentId,
@@ -3713,7 +3718,7 @@ export class HRService {
       { type: QueryTypes.SELECT }
     );
 
-    const [payroll] = await sequelize.query<PayrollRow>(
+    const payrollQuery = sequelize.query<PayrollRow>(
       `
         SELECT
           COUNT(*) AS attendanceRecords,
@@ -3728,7 +3733,7 @@ export class HRService {
       { type: QueryTypes.SELECT }
     );
 
-    const [exits] = await sequelize.query<ExitRow>(
+    const exitsQuery = sequelize.query<ExitRow>(
       `
         SELECT
           SUM(CASE WHEN dol IS NOT NULL AND dol <> '' THEN 1 ELSE 0 END) AS exitCount,
@@ -3762,7 +3767,7 @@ export class HRService {
       { type: QueryTypes.SELECT }
     );
 
-    const [hiring] = await sequelize.query<HiringRow>(
+    const hiringQuery = sequelize.query<HiringRow>(
       `
         SELECT
           SUM(CASE WHEN doj >= DATE_FORMAT(CURRENT_DATE(), '%Y-%m-01') THEN 1 ELSE 0 END) AS joinedThisMonth,
@@ -3782,7 +3787,7 @@ export class HRService {
       { type: QueryTypes.SELECT }
     );
 
-    const recentJoiners = await sequelize.query(
+    const recentJoinersQuery = sequelize.query(
       `
         SELECT id, name, EID, doj, department, status
         FROM crm_employee
@@ -3793,7 +3798,7 @@ export class HRService {
       { type: QueryTypes.SELECT }
     );
 
-    const [leaveCount] = await sequelize.query<CountRow>(
+    const leaveCountQuery = sequelize.query<CountRow>(
       `
         SELECT COUNT(*) AS total
         FROM crm_hr_leave_requests
@@ -3801,6 +3806,16 @@ export class HRService {
       `,
       { type: QueryTypes.SELECT }
     );
+
+    // Independent of each other (the upsert writes this month, the snapshot read
+    // is last month), so send them together rather than one round trip at a time.
+    const [
+      , [previousSnapshot], workLocationBreakdown, departments, [payroll], [exits], [hiring],
+      recentJoiners, [leaveCount],
+    ] = await Promise.all([
+      snapshotUpsertQuery, previousSnapshotQuery, workLocationQuery, departmentsQuery, payrollQuery,
+      exitsQuery, hiringQuery, recentJoinersQuery, leaveCountQuery,
+    ]);
 
     const employeesWithAttendance = numberValue(payroll?.employeesWithAttendance);
     const payrollCoverage = activeEmployees ? Math.round((employeesWithAttendance / activeEmployees) * 100) : 0;

@@ -91,11 +91,9 @@ export default function NotificationCenter() {
     if (!userId) return;
 
     fetchNotifications();
-    fetchUpcomingReminders();
 
     const interval = window.setInterval(() => {
       fetchNotifications();
-      fetchUpcomingReminders();
     }, 30000);
 
     return () => window.clearInterval(interval);
@@ -146,16 +144,6 @@ export default function NotificationCenter() {
       const data = await response.json();
       setNotifications(data.notifications || []);
       setUnreadCount(data.unreadCount || 0);
-    } catch (error) {
-      console.error('Error fetching notifications:', error);
-    }
-  };
-
-  const fetchUpcomingReminders = async () => {
-    try {
-      const response = await fetch(`/api/notifications`);
-      if (!response.ok) return;
-      const data = await response.json();
       setUpcomingFollowUps((data.upcomingFollowUps || []).map((followUp: any) => ({
         ...followUp,
         dmcForumLead: {
@@ -177,7 +165,7 @@ export default function NotificationCenter() {
         }
       })));
     } catch (error) {
-      console.error('Error fetching upcoming reminders:', error);
+      console.error('Error fetching notifications:', error);
     }
   };
 

@@ -5,18 +5,23 @@ import mysql from 'mysql2';
 // Load environment variables
 dotenv.config();
 
-// Create Sequelize instance
-const sequelize = new Sequelize(
+// Create Sequelize instance.
+// The database is remote (~100ms per round trip, several times that to open a
+// connection), so keep connections alive between requests and allow enough of
+// them for queries to run in parallel. DB_POOL_MAX caps it per server process -
+// keep (processes x DB_POOL_MAX) well under the MySQL max_connections.
+const createSequelize = () => new Sequelize(
   process.env.DATABASE_URL || 'mysql://root:@localhost:3306/dmconsultant_mydmcons_dm',
   {
     dialect: 'mysql',
     dialectModule: mysql,
-    logging: process.env.NODE_ENV === 'development' ? console.log : false,
+    // Printing every statement slows each request; opt in with DB_LOG=true.
+    logging: process.env.DB_LOG === 'true' ? console.log : false,
     pool: {
-      max: 5,
-      min: 0,
+      max: Number(process.env.DB_POOL_MAX) || 10,
+      min: 1,
       acquire: 30000,
-      idle: 10000
+      idle: 300000
     },
     define: {
       timestamps: false,
@@ -28,6 +33,12 @@ const sequelize = new Sequelize(
     },
   }
 );
+
+// Reuse one instance across dev hot reloads, otherwise every reload leaves
+// another pool of open connections behind.
+const globalForSequelize = globalThis as unknown as { __sequelize?: Sequelize };
+const sequelize = globalForSequelize.__sequelize ?? createSequelize();
+if (process.env.NODE_ENV !== 'production') globalForSequelize.__sequelize = sequelize;
 
 // Test the connection
 const connectDB = async () => {

@@ -9,6 +9,7 @@ import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient, ApiRequestError } from '@/lib/apiClient';
+import Link from 'next/link';
 import type { ChangeEvent, ComponentType, ReactNode } from 'react';
 import {
   BadgeCheck,
@@ -675,18 +676,23 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
   }, [optionsQuery.error]);
 
   const moduleDataQuery = useQuery({
-    queryKey: ['hr', 'module-suite', 'initial-data'],
+    queryKey: ['hr', 'module-suite', 'initial-data', activeModule],
     queryFn: async ({ signal }) => {
+      // Employees feed every screen; each other dataset is only requested by the
+      // screen(s) that display it.
+      const loadFor = (url: string, ...screens: ModuleKey[]) => (
+        screens.includes(activeModule) ? readApiResponse<any>(url, signal) : Promise.resolve(null)
+      );
       const [employeeJson, attendanceJson, leaveJson, eosbJson, payslipJson, exitChecklistJson, letterJson, exitInterviewJson, leaveTypesJson] = await Promise.all([
         readApiResponse<any>('/api/admin/employees?limit=100', signal),
-        readApiResponse<any>('/api/admin/hr/attendance?limit=100', signal),
-        readApiResponse<any>('/api/admin/hr/leave?limit=100', signal),
-        readApiResponse<any>('/api/admin/hr/eosb?limit=100', signal),
-        readApiResponse<any>('/api/admin/hr/payslips?limit=20', signal),
-        readApiResponse<any>('/api/admin/hr/exit-checklist?limit=100', signal),
-        readApiResponse<any>('/api/admin/hr/letters?limit=100', signal),
-        readApiResponse<any>('/api/admin/hr/exit-interviews?limit=100', signal),
-        readApiResponse<any>('/api/hr/leave-types', signal),
+        loadFor('/api/admin/hr/attendance?limit=100', 'attendance-management'),
+        loadFor('/api/admin/hr/leave?limit=100', 'leave-management'),
+        loadFor('/api/admin/hr/eosb?limit=100', 'eosb'),
+        loadFor('/api/admin/hr/payslips?limit=20', 'payroll-management', 'payslip-generation', 'eosb'),
+        loadFor('/api/admin/hr/exit-checklist?limit=100', 'exit-checklist'),
+        loadFor('/api/admin/hr/letters?limit=100', 'letters'),
+        loadFor('/api/admin/hr/exit-interviews?limit=100', 'exit-interview'),
+        loadFor('/api/hr/leave-types', 'leave-management'),
       ]);
       return { employeeJson, attendanceJson, leaveJson, eosbJson, payslipJson, exitChecklistJson, letterJson, exitInterviewJson, leaveTypesJson };
     },
@@ -2948,7 +2954,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
           const Icon = item.icon;
           const active = item.key === activeModule;
           return (
-            <a
+            <Link
               key={item.key}
               href={item.href}
               className={`rounded-lg border p-3 transition-colors ${active ? 'border-blue-300 bg-blue-50 text-blue-800' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}
@@ -2958,7 +2964,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
                 <span className="text-xs font-semibold">{item.number}</span>
               </div>
               <div className="mt-2 text-sm font-medium">{item.title}</div>
-            </a>
+            </Link>
           );
         })}
       </div>

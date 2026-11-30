@@ -20,10 +20,12 @@ export async function GET(request: NextRequest) {
   if (isAuthError(auth)) return auth;
   try {
     await ensureDB();
-    const rates = await CrmExchangeRate.findAll({ order: [['currency_code', 'ASC']] });
-    const mappings = await CrmBranchExchangeRateMap.findAll({
-      include: [{ model: CrmBranch, as: 'branch', attributes: ['id', 'branch'] }],
-    });
+    const [rates, mappings] = await Promise.all([
+      CrmExchangeRate.findAll({ order: [['currency_code', 'ASC']] }),
+      CrmBranchExchangeRateMap.findAll({
+        include: [{ model: CrmBranch, as: 'branch', attributes: ['id', 'branch'] }],
+      }),
+    ]);
 
     return NextResponse.json({
       rates: rates.map((r) => r.get({ plain: true })),

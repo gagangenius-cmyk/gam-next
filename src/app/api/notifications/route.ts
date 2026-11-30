@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
     if (isRead !== null) { conditions.push('n.is_read = :isRead'); replacements.isRead = isRead === 'true' ? 1 : 0; }
     if (priority) { conditions.push('n.priority = :priority'); replacements.priority = priority; }
 
-    const notificationRows = await sequelize.query<any>(`
+    const notificationRowsQuery = sequelize.query<any>(`
       SELECT n.*, e.name AS employeeName, e.email AS employeeEmail
       FROM crm_notifications n
       LEFT JOIN crm_employee e ON n.user_id = e.id
@@ -42,25 +42,15 @@ export async function GET(request: NextRequest) {
       LIMIT :limit
     `, { replacements, type: QueryTypes.SELECT });
 
-    const notifications = notificationRows.map((notification) => ({
-      ...notification,
-      isRead: Boolean(notification.is_read),
-      createdAt: notification.created_at,
-      updatedAt: notification.updated_at,
-      relatedId: notification.related_id,
-      relatedType: notification.related_type,
-      link: notification.link || null
-    }));
-
     // Get unread count
-    const [{ unreadCount }] = await sequelize.query<any>(`
+    const unreadCountQuery = sequelize.query<any>(`
       SELECT COUNT(*) AS unreadCount
       FROM crm_notifications
       WHERE user_id = :userId AND is_read = 0
     `, { replacements: { userId: Number(userId) }, type: QueryTypes.SELECT });
 
     // Get upcoming follow-ups and meetings
-    const upcomingFollowUps = await sequelize.query(`
+    const upcomingFollowUpsQuery = sequelize.query(`
       SELECT
         r.id,
         r.lead_id AS leadId,
@@ -80,7 +70,7 @@ export async function GET(request: NextRequest) {
       LIMIT 5
     `, { replacements: { userId: Number(userId) }, type: QueryTypes.SELECT });
 
-    const upcomingMeetings = await sequelize.query(`
+    const upcomingMeetingsQuery = sequelize.query(`
       SELECT
         a.id,
         a.leadid AS leadId,
@@ -104,6 +94,20 @@ export async function GET(request: NextRequest) {
       ORDER BY scheduledAt ASC
       LIMIT 5
     `, { replacements: { userId: Number(userId) }, type: QueryTypes.SELECT });
+
+    const [notificationRows, [{ unreadCount }], upcomingFollowUps, upcomingMeetings] = await Promise.all([
+      notificationRowsQuery, unreadCountQuery, upcomingFollowUpsQuery, upcomingMeetingsQuery,
+    ]);
+
+    const notifications = notificationRows.map((notification) => ({
+      ...notification,
+      isRead: Boolean(notification.is_read),
+      createdAt: notification.created_at,
+      updatedAt: notification.updated_at,
+      relatedId: notification.related_id,
+      relatedType: notification.related_type,
+      link: notification.link || null
+    }));
 
     return NextResponse.json({
       notifications,
@@ -252,7 +256,8 @@ export async function PUT(request: NextRequest) {
 }
 
 async function createThirtyMinuteReminderNotifications(userId: number) {
-  await sequelize.query(`
+  // The two inserts are independent, so send them together.
+  const followUpInsert = sequelize.query(`
     INSERT INTO crm_notifications (user_id, type, title, message, related_id, related_type, link, is_read, priority, created_at, updated_at)
     SELECT
       r.user_id,
@@ -286,7 +291,7 @@ async function createThirtyMinuteReminderNotifications(userId: number) {
       )
   `, { replacements: { userId }, type: QueryTypes.INSERT });
 
-  await sequelize.query(`
+  const appointmentInsert = sequelize.query(`
     INSERT INTO crm_notifications (user_id, type, title, message, related_id, related_type, link, is_read, priority, created_at, updated_at)
     SELECT
       a.counsilorid,
@@ -320,4 +325,6 @@ async function createThirtyMinuteReminderNotifications(userId: number) {
           AND n.message LIKE CONCAT('%Appointment #', a.id, '%')
       )
   `, { replacements: { userId }, type: QueryTypes.INSERT });
+
+  await Promise.all([followUpInsert, appointmentInsert]);
 }

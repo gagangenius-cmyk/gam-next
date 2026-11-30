@@ -45,12 +45,12 @@ export async function GET(request: NextRequest) {
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
-    const [countRow] = await sequelize.query<{ total: number }>(
+    const countQuery = sequelize.query<{ total: number }>(
       `SELECT COUNT(*) AS total FROM crm_employee e LEFT JOIN crm_department d ON d.id = e.department ${where}`,
       { replacements, type: QueryTypes.SELECT }
     );
 
-    const [summary] = await sequelize.query<{ total: number; active: number; inactive: number; missingVisaDates: number; departments: number }>(
+    const summaryQuery = sequelize.query<{ total: number; active: number; inactive: number; missingVisaDates: number; departments: number }>(
       `SELECT COUNT(*) AS total,
         SUM(CASE WHEN e.status=1 THEN 1 ELSE 0 END) AS active,
         SUM(CASE WHEN e.status!=1 THEN 1 ELSE 0 END) AS inactive,
@@ -60,7 +60,7 @@ export async function GET(request: NextRequest) {
       { replacements, type: QueryTypes.SELECT }
     );
 
-    const data = await sequelize.query(
+    const dataQuery = sequelize.query(
       `SELECT e.id, e.name, COALESCE(e.email,'') AS email,
         COALESCE(e.cemail,'') AS cemail,
         COALESCE(e.mobile,'') AS mobile, COALESCE(e.cmobile,'') AS cmobile,
@@ -88,6 +88,8 @@ export async function GET(request: NextRequest) {
        LIMIT :limit OFFSET :offset`,
       { replacements, type: QueryTypes.SELECT }
     );
+
+    const [[countRow], [summary], data] = await Promise.all([countQuery, summaryQuery, dataQuery]);
 
     const total = Number(countRow?.total || 0);
     return NextResponse.json({

@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
 
   const minutes = await getAppSettingNumber('alerts.meeting_toast_minutes');
 
-  const followUps = await sequelize.query<{ id: number; lead_id: number; at: string; message: string | null; lead_name: string | null }>(
+  const followUpsQuery = sequelize.query<{ id: number; lead_id: number; at: string; message: string | null; lead_name: string | null }>(
     `SELECT r.id, r.lead_id, r.reminder_date AS at, r.message, TRIM(CONCAT(COALESCE(l.fname, ''), ' ', COALESCE(l.lname, ''))) AS lead_name
        FROM crm_follow_up_reminders r LEFT JOIN crm_forum_leads l ON l.id = r.lead_id
       WHERE r.user_id = :userId AND r.status IN ('pending', 'rescheduled')
@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     { replacements: { userId: auth.id, minutes }, type: QueryTypes.SELECT },
   );
 
-  const appointments = await sequelize.query<{ id: number; leadid: number; at: string; lead_name: string | null }>(
+  const appointmentsQuery = sequelize.query<{ id: number; leadid: number; at: string; lead_name: string | null }>(
     `SELECT a.id, a.leadid, STR_TO_DATE(CONCAT(a.date, ' ', a.appointtime), '%Y-%m-%d %H:%i:%s') AS at,
             TRIM(CONCAT(COALESCE(l.fname, ''), ' ', COALESCE(l.lname, ''))) AS lead_name
        FROM appointments a LEFT JOIN crm_forum_leads l ON l.id = a.leadid
@@ -31,6 +31,8 @@ export async function GET(request: NextRequest) {
       ORDER BY at ASC LIMIT 20`,
     { replacements: { userId: auth.id, minutes }, type: QueryTypes.SELECT },
   );
+
+  const [followUps, appointments] = await Promise.all([followUpsQuery, appointmentsQuery]);
 
   const items = [
     ...appointments.map((a) => ({ key: `appt-${a.id}`, kind: 'Meeting', leadId: a.leadid, leadName: a.lead_name || `Lead #${a.leadid}`, at: a.at, note: null as string | null })),

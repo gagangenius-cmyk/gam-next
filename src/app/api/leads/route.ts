@@ -489,14 +489,12 @@ export async function GET(request: NextRequest) {
     }
 
     // Get total count
-    const countResult = await sequelize.query<CountResult>(`
+    const countQuery = sequelize.query<CountResult>(`
       SELECT COUNT(*) as total FROM crm_forum_leads l ${whereClause}
     `, {
       replacements,
       type: QueryTypes.SELECT
     })
-
-    const total = Number(countResult[0]?.total || 0)
 
     // Get leads with pagination
     const buildLeadsQuery = (withWorkflow: boolean) => `
@@ -546,24 +544,28 @@ export async function GET(request: NextRequest) {
       LIMIT ? OFFSET ?
     `;
 
-    let leads: any[];
-    try {
-      leads = await sequelize.query<any>(buildLeadsQuery(true), {
-        replacements: [...replacements, limit, offset],
-        type: QueryTypes.SELECT
-      });
-    } catch (queryErr: any) {
-      const errMsg = String(queryErr?.message || queryErr?.original?.message || '');
-      if (errMsg.includes('crm_opportunity_workflow_reviews') || errMsg.includes('ER_NO_SUCH_TABLE')) {
-        console.warn('Workflow reviews table missing, retrying without it');
-        leads = await sequelize.query<any>(buildLeadsQuery(false), {
+    const fetchPage = async (): Promise<any[]> => {
+      try {
+        return await sequelize.query<any>(buildLeadsQuery(true), {
           replacements: [...replacements, limit, offset],
           type: QueryTypes.SELECT
         });
-      } else {
-        throw queryErr;
+      } catch (queryErr: any) {
+        const errMsg = String(queryErr?.message || queryErr?.original?.message || '');
+        if (errMsg.includes('crm_opportunity_workflow_reviews') || errMsg.includes('ER_NO_SUCH_TABLE')) {
+          console.warn('Workflow reviews table missing, retrying without it');
+          return await sequelize.query<any>(buildLeadsQuery(false), {
+            replacements: [...replacements, limit, offset],
+            type: QueryTypes.SELECT
+          });
+        } else {
+          throw queryErr;
+        }
       }
-    }
+    };
+
+    const [countResult, leads] = await Promise.all([countQuery, fetchPage()]);
+    const total = Number(countResult[0]?.total || 0)
 
     const finalLeads = Array.isArray(leads) ? leads : [];
 

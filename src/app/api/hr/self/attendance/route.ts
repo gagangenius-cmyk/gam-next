@@ -18,8 +18,10 @@ export async function GET(request: NextRequest) {
     const employeeId = String(auth.id);
     const { searchParams } = new URL(request.url);
     const limit = Number.parseInt(searchParams.get('limit') || '14', 10);
-    const today = await HRService.getMyTodayAttendance(employeeId);
-    const history = await HRService.listMyAttendanceHistory(employeeId, limit);
+    const [today, history] = await Promise.all([
+      HRService.getMyTodayAttendance(employeeId),
+      HRService.listMyAttendanceHistory(employeeId, limit),
+    ]);
 
     return NextResponse.json({ today: today.attendance, breaks: today.breaks, history });
   } catch (error) {

@@ -28,13 +28,15 @@ export async function GET(request: NextRequest) {
     const canSeeOthers = hasAnyHrPermission(auth, ['hr.view']);
     const employeeId = canSeeOthers ? (searchParams.get('employee_id') || undefined) : String(auth.id);
     const year = Number.parseInt(searchParams.get('year') || String(new Date().getFullYear()), 10);
-    const requests = await HRService.listLeaveManagementRequests({
-      employeeId,
-      status: searchParams.get('status') || undefined,
-      year,
-      limit: Number.parseInt(searchParams.get('limit') || '100', 10),
-    });
-    const balances = await HRService.getLeaveBalances(employeeId, year);
+    const [requests, balances] = await Promise.all([
+      HRService.listLeaveManagementRequests({
+        employeeId,
+        status: searchParams.get('status') || undefined,
+        year,
+        limit: Number.parseInt(searchParams.get('limit') || '100', 10),
+      }),
+      HRService.getLeaveBalances(employeeId, year),
+    ]);
 
     return NextResponse.json({
       requests,

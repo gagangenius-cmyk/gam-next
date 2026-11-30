@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { Trash2, Plus, RefreshCw, CalendarDays } from 'lucide-react';
@@ -20,7 +22,26 @@ interface Branch {
 }
 
 export default function HolidaysPage() {
-  const [holidays, setHolidays] = useState<Holiday[]>([]);
+  const queryClient = useQueryClient();
+  const holidaysQuery = useQuery({
+    queryKey: ['hr', 'holidays'],
+    queryFn: async ({ signal }) => {
+      const json = await apiClient<{ data?: Holiday[] }>('/api/admin/hr/holidays', { signal });
+      return json.data || [];
+    },
+    staleTime: 0,
+    retry: false,
+  });
+  const branchesQuery = useQuery({
+    queryKey: ['hr', 'holidays', 'branches'],
+    queryFn: async ({ signal }) => {
+      const json = await apiClient<{ branches?: Branch[] }>('/api/branches', { signal });
+      return json.branches || [];
+    },
+    staleTime: 0,
+    retry: false,
+  });
+  const holidays = holidaysQuery.data || [];
   const { sorted: sortedHolidays, sortKey: holidaySortKey, sortDirection: holidaySortDirection, toggleSort: toggleHolidaySort } = useSortableData(
     holidays,
     {
@@ -29,56 +50,49 @@ export default function HolidaysPage() {
       scope: (h) => h.branchName || 'Company-wide',
     },
   );
-  const [branches, setBranches] = useState<Branch[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [form, setForm] = useState({ holiday_date: '', name: '', branch_id: '' });
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-
-  const load = async () => {
-    setIsLoading(true);
-    try {
-      const res = await fetch('/api/admin/hr/holidays');
-      const json = await res.json();
-      if (res.ok) setHolidays(json.data || []);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    load();
-    fetch('/api/branches').then((res) => res.json()).then((json) => setBranches(json.branches || [])).catch(() => {});
-  }, []);
+  const createHolidayMutation = useMutation({
+    mutationFn: (body: { holiday_date: string; name: string; branch_id: string | null }) =>
+      apiClient('/api/admin/hr/holidays', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['hr', 'holidays'] });
+    },
+  });
+  const deleteHolidayMutation = useMutation({
+    mutationFn: (id: string) => apiClient(`/api/admin/hr/holidays/${id}`, { method: 'DELETE' }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ['hr', 'holidays'] });
+    },
+  });
+  const branches = branchesQuery.data || [];
+  const isLoading = holidaysQuery.isLoading || holidaysQuery.isFetching;
+  const isSubmitting = createHolidayMutation.isPending;
 
   const handleAdd = async () => {
     if (!form.holiday_date || !form.name.trim()) {
       setMessage({ type: 'error', text: 'Date and name are required' });
       return;
     }
-    setIsSubmitting(true);
     setMessage(null);
     try {
-      const res = await fetch('/api/admin/hr/holidays', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ holiday_date: form.holiday_date, name: form.name.trim(), branch_id: form.branch_id || null }),
+      await createHolidayMutation.mutateAsync({
+        holiday_date: form.holiday_date,
+        name: form.name.trim(),
+        branch_id: form.branch_id || null,
       });
-      const json = await res.json();
-      if (res.ok) {
-        setForm({ holiday_date: '', name: '', branch_id: '' });
-        await load();
-      } else {
-        setMessage({ type: 'error', text: json.error || 'Failed to add holiday' });
-      }
-    } finally {
-      setIsSubmitting(false);
+      setForm({ holiday_date: '', name: '', branch_id: '' });
+    } catch (error) {
+      setMessage({ type: 'error', text: error instanceof Error ? error.message : 'Failed to add holiday' });
     }
   };
 
-  const handleDelete = async (id: string) => {
-    await fetch(`/api/admin/hr/holidays/${id}`, { method: 'DELETE' });
-    await load();
+  const handleDelete = (id: string) => {
+    deleteHolidayMutation.mutate(id);
   };
 
   return (

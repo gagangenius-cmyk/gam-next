@@ -1,7 +1,7 @@
 'use client';
-
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { apiClient } from '@/lib/apiClient';
 
 interface AnalyticsData {
   campaignsByStatus: Record<string, number>;
@@ -28,23 +28,16 @@ function CountRow({ counts }: { counts: Record<string, number> }) {
 }
 
 export default function BroadcastAnalyticsPage() {
-  const [data, setData] = useState<AnalyticsData | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch('/api/broadcast/analytics');
-        const json = await res.json();
-        if (!res.ok || !json.success) throw new Error(json.error || 'Failed to load analytics');
-        if (!cancelled) setData(json);
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load analytics');
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
+  const analyticsQuery = useQuery({
+    queryKey: ['admin', 'broadcast', 'analytics'],
+    queryFn: async () => {
+      const data = await apiClient<AnalyticsData & { success: boolean; error?: string }>('/api/broadcast/analytics');
+      if (!data.success) throw new Error(data.error || 'Failed to load analytics');
+      return data;
+    },
+  });
+  const data = analyticsQuery.data ?? null;
+  const error = analyticsQuery.error instanceof Error ? analyticsQuery.error.message : null;
 
   return (
     <div className="flex flex-col gap-4 p-3 lg:p-4">

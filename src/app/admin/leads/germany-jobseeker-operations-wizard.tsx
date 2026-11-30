@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import {
   Globe, GraduationCap, Languages, Scale, DollarSign, Shield, Calendar,
@@ -107,25 +108,14 @@ export default function GermanyJobSeekerOperationsWizard({ opportunityId, leadId
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const stagesQuery = useOperationStages('germany-jobseeker', leadId, opportunityId);
+  const saveStageMutation = useSaveOperationStage('germany-jobseeker', leadId, opportunityId);
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const params = new URLSearchParams({ leadId: String(leadId) });
-        if (opportunityId) params.set('opportunityId', String(opportunityId));
-        const res = await fetch(`/api/admin/operations/germany-jobseeker/save?${params.toString()}`);
-        const json = await res.json();
-        const saved = json?.data?.caseDetails;
-        if (saved && !cancelled) setCaseDetails((prev) => ({ ...prev, ...saved }));
-      } catch (error) {
-        console.error('Failed to load Germany Job Seeker case:', error);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [leadId, opportunityId]);
+    setLoading(stagesQuery.isLoading);
+    const saved = stagesQuery.data?.data?.caseDetails;
+    if (saved) setCaseDetails((prev) => ({ ...prev, ...saved }));
+  }, [stagesQuery.data, stagesQuery.isLoading]);
 
   const stageProgress = () => {
     const done = Object.values(caseDetails.stageChecklist).filter(Boolean).length;
@@ -136,18 +126,7 @@ export default function GermanyJobSeekerOperationsWizard({ opportunityId, leadId
     setSaving(true);
     setSaveError('');
     try {
-      const res = await fetch('/api/admin/operations/germany-jobseeker/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          leadId,
-          opportunityId: opportunityId || null,
-          stage: 'caseDetails',
-          data: caseDetails,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to save case');
+      await saveStageMutation.mutateAsync({ stage: 'caseDetails', data: caseDetails });
       window.toast.success('Germany Job Seeker case saved successfully!');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to save case';

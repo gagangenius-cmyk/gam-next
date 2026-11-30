@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { Bell, Lock, MessageCircle, RefreshCw, Save, SlidersHorizontal } from 'lucide-react';
 import CrmControlsPanel from '@/components/settings/CrmControlsPanel';
 import { useAuth } from '@/contexts/AuthContext';
@@ -24,9 +26,9 @@ const defaultPreferences: Preferences = {
 
 export default function SettingsPage() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<'notifications' | 'whatsapp' | 'security' | 'crm'>('notifications');
   const [preferences, setPreferences] = useState<Preferences>(defaultPreferences);
-  const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -34,20 +36,18 @@ export default function SettingsPage() {
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [passwordMessage, setPasswordMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const load = async () => {
-    setIsLoading(true);
-    try {
-      const res = await fetch('/api/settings');
-      const json = await res.json();
-      if (res.ok && json.preferences) setPreferences(json.preferences);
-    } catch {
-      setMessage({ type: 'error', text: 'Failed to load settings' });
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => { load(); }, []);
+  const preferencesQuery = useQuery({
+    queryKey: ['admin', 'settings', 'preferences'],
+    queryFn: () => apiClient<{ preferences?: Preferences }>('/api/settings'),
+    retry: false,
+  });
+  const isLoading = preferencesQuery.isPending;
+  useEffect(() => {
+    if (preferencesQuery.data?.preferences) setPreferences(preferencesQuery.data.preferences);
+  }, [preferencesQuery.data]);
+  useEffect(() => {
+    if (preferencesQuery.error) setMessage({ type: 'error', text: 'Failed to load settings' });
+  }, [preferencesQuery.error]);
 
   const togglePreference = (key: keyof Preferences) => {
     setPreferences((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -57,21 +57,28 @@ export default function SettingsPage() {
     setIsSaving(true);
     setMessage(null);
     try {
-      const res = await fetch('/api/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(preferences),
-      });
-      const json = await res.json();
-      setMessage(res.ok
-        ? { type: 'success', text: 'Notification preferences saved.' }
-        : { type: 'error', text: json.error || 'Failed to save preferences' });
+      await savePreferencesMutation.mutateAsync(preferences);
     } catch {
-      setMessage({ type: 'error', text: 'Failed to save preferences' });
+      // The mutation's onError handler updates the existing inline message.
     } finally {
       setIsSaving(false);
     }
   };
+  const savePreferencesMutation = useMutation({
+    mutationFn: (nextPreferences: Preferences) => apiClient('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(nextPreferences),
+    }),
+    onSuccess: async () => {
+      setMessage({ type: 'success', text: 'Notification preferences saved.' });
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'settings', 'preferences'] });
+    },
+    onError: (error) => setMessage({
+      type: 'error',
+      text: error instanceof Error ? error.message : 'Failed to save preferences',
+    }),
+  });
 
   const handleChangePassword = async () => {
     setPasswordMessage(null);

@@ -1,7 +1,9 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { useAuth } from '@/contexts/AuthContext';
 
 interface ContractWizardProps {
@@ -96,88 +98,71 @@ export default function ContractWizard({ leadId, onContractGenerated }: Contract
   const [contracts, setContracts] = useState<ExistingContract[]>([]);
   const [lastResult, setLastResult] = useState<{ contractNumber: string; agreementNumber: string; receiptNumber: string | null } | null>(null);
 
-  const loadContracts = useCallback(async () => {
-    try {
-      const response = await fetch(`/api/admin/contracts?leadId=${leadId}`);
-      if (response.ok) {
-        const data = await response.json();
-        setContracts(data.contracts || []);
-      }
-    } catch (error) {
-      console.error('Error loading existing contracts:', error);
-    }
-  }, [leadId]);
-
+  const queryClient = useQueryClient();
+  const contractKeys = {
+    contracts: ['lead-management', 'contract', 'contracts', leadId] as const,
+  };
+  const contractsQuery = useQuery({
+    queryKey: contractKeys.contracts,
+    staleTime: 0,
+    queryFn: async ({ signal }) => {
+      const data = await apiClient<{ contracts?: ExistingContract[] }>(`/api/admin/contracts?leadId=${leadId}`, { signal, cache: 'no-store' });
+      return data.contracts || [];
+    },
+  });
+  const countriesQuery = useQuery({
+    queryKey: ['lead-management', 'contract', 'countries'],
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<LookupOption[]>('/api/countries', { signal, cache: 'no-store' }),
+  });
+  const branchesQuery = useQuery({
+    queryKey: ['lead-management', 'contract', 'branches'],
+    staleTime: 5 * 60 * 1000,
+    queryFn: async ({ signal }) => {
+      const data = await apiClient<{ branches?: Array<{ id: number; branch?: string; name?: string }> }>('/api/branches?limit=200&status=1', { signal, cache: 'no-store' });
+      return (data.branches || []).map((b) => ({ id: b.id, name: b.branch || b.name || `Branch #${b.id}` }));
+    },
+  });
+  useEffect(() => { if (contractsQuery.data) setContracts(contractsQuery.data); }, [contractsQuery.data]);
+  useEffect(() => { if (countriesQuery.data) setCountries(countriesQuery.data); }, [countriesQuery.data]);
+  useEffect(() => { if (branchesQuery.data) setBranches(branchesQuery.data); }, [branchesQuery.data]);
   useEffect(() => {
-    (async () => {
-      try {
-        const [countriesRes, branchesRes] = await Promise.all([
-          fetch('/api/countries'),
-          fetch('/api/branches?limit=200&status=1'),
-        ]);
-        if (countriesRes.ok) setCountries(await countriesRes.json());
-        if (branchesRes.ok) {
-          const branchData = await branchesRes.json();
-          setBranches((branchData.branches || []).map((b: { id: number; branch?: string; name?: string }) => ({ id: b.id, name: b.branch || b.name || `Branch #${b.id}` })));
-        }
-      } catch (error) {
-        console.error('Error loading lookup data:', error);
-      } finally {
-        setLoading(false);
-      }
-    })();
-    loadContracts();
-  }, [leadId, loadContracts]);
+    setLoading(contractsQuery.isLoading || countriesQuery.isLoading || branchesQuery.isLoading);
+  }, [contractsQuery.isLoading, countriesQuery.isLoading, branchesQuery.isLoading]);
+  const loadContracts = () => queryClient.invalidateQueries({ queryKey: contractKeys.contracts });
 
   // Service is scoped to the selected country, same Country -> Program
   // dependency used by the Add Lead form and the Opportunity Flow wizard.
+  const servicesQuery = useQuery({
+    queryKey: ['lead-management', 'contract', 'programs', contractData.countryInterest],
+    enabled: Boolean(contractData.countryInterest),
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<LookupOption[]>(`/api/country-programs?countryId=${contractData.countryInterest}`, { signal, cache: 'no-store' }),
+  });
+  const programTypesQuery = useQuery({
+    queryKey: ['lead-management', 'contract', 'program-types', contractData.countryInterest, contractData.serviceId],
+    enabled: Boolean(contractData.countryInterest && contractData.serviceId),
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<LookupOption[]>(`/api/program-types?countryId=${contractData.countryInterest}&programId=${contractData.serviceId}`, { signal, cache: 'no-store' }),
+  });
+  const counselorsQuery = useQuery({
+    queryKey: ['lead-management', 'contract', 'counsellors', contractData.branchId],
+    enabled: Boolean(contractData.branchId),
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<LookupOption[]>(`/api/employees/active?role=counsellor&branch=${contractData.branchId}`, { signal, cache: 'no-store' }),
+  });
   useEffect(() => {
-    if (!contractData.countryInterest) {
-      setServices([]);
-      return;
-    }
-    (async () => {
-      try {
-        const response = await fetch(`/api/country-programs?countryId=${contractData.countryInterest}`);
-        setServices(response.ok ? await response.json() : []);
-      } catch (error) {
-        console.error('Error loading services:', error);
-        setServices([]);
-      }
-    })();
-  }, [contractData.countryInterest]);
-
+    if (!contractData.countryInterest) setServices([]);
+    else if (servicesQuery.data) setServices(servicesQuery.data);
+  }, [contractData.countryInterest, servicesQuery.data]);
   useEffect(() => {
-    if (!contractData.countryInterest || !contractData.serviceId) {
-      setProgramTypes([]);
-      return;
-    }
-    (async () => {
-      try {
-        const response = await fetch(`/api/program-types?countryId=${contractData.countryInterest}&programId=${contractData.serviceId}`);
-        setProgramTypes(response.ok ? await response.json() : []);
-      } catch (error) {
-        console.error('Error loading program types:', error);
-        setProgramTypes([]);
-      }
-    })();
-  }, [contractData.countryInterest, contractData.serviceId]);
-
+    if (!contractData.countryInterest || !contractData.serviceId) setProgramTypes([]);
+    else if (programTypesQuery.data) setProgramTypes(programTypesQuery.data);
+  }, [contractData.countryInterest, contractData.serviceId, programTypesQuery.data]);
   useEffect(() => {
-    if (!contractData.branchId) {
-      setCounselors([]);
-      return;
-    }
-    (async () => {
-      try {
-        const response = await fetch(`/api/employees/active?role=counsellor&branch=${contractData.branchId}`);
-        setCounselors(response.ok ? await response.json() : []);
-      } catch (error) {
-        console.error('Error loading counselors:', error);
-        setCounselors([]);
-      }
-    })();
-  }, [contractData.branchId]);
+    if (!contractData.branchId) setCounselors([]);
+    else if (counselorsQuery.data) setCounselors(counselorsQuery.data);
+  }, [contractData.branchId, counselorsQuery.data]);
 
   const handleNext = () => setCurrentStep((s) => s + 1);
   const handlePrevious = () => setCurrentStep((s) => s - 1);
@@ -189,29 +174,34 @@ export default function ContractWizard({ leadId, onContractGenerated }: Contract
     if (field === 'discountAmount') setDiscountStatus('none');
   };
 
+  const discountMutation = useMutation({
+    mutationFn: (payload: Record<string, any>) => apiClient<any>('/api/discount-approvals', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    }),
+  });
+  const contractMutation = useMutation({
+    mutationFn: (payload: Record<string, any>) => apiClient<any>('/api/admin/contracts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    }),
+  });
+
   const requestDiscountApproval = async () => {
     const discount = Number(contractData.discountAmount) || 0;
     const total = Number(contractData.totalAmount) || 0;
     if (discount <= 0) return;
     setRequestingDiscount(true);
     try {
-      const response = await fetch('/api/discount-approvals', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          leadId,
-          discountType: 'fixed',
-          discountAmount: discount,
-          originalAmount: total,
-          discountedAmount: total - discount,
-          currency: 'AED',
-          reason: `Discount requested while adding a new contract for lead #${leadId}`,
-          requestedBy: user?.id || 1,
-          status: 'pending',
-        }),
+      const result = await discountMutation.mutateAsync({
+        leadId,
+        discountType: 'fixed',
+        discountAmount: discount,
+        originalAmount: total,
+        discountedAmount: total - discount,
+        currency: 'AED',
+        reason: `Discount requested while adding a new contract for lead #${leadId}`,
+        requestedBy: user?.id || 1,
+        status: 'pending',
       });
-      if (response.ok) {
-        const result = await response.json();
         const resolvedStatus: 'pending' | 'approved' = result.data?.status === 'approved' ? 'approved' : 'pending';
         setDiscountStatus(resolvedStatus);
         window.toast.success(
@@ -219,10 +209,6 @@ export default function ContractWizard({ leadId, onContractGenerated }: Contract
             ? 'Discount applied — auto-approved (0-20%), no sign-off needed.'
             : 'Discount request submitted. A Branch Manager or CEO must approve it in Discount Management before this contract can be created.'
         );
-      } else {
-        const errorBody = await response.json().catch(() => null);
-        window.toast.error(errorBody?.error || 'Failed to submit discount request');
-      }
     } catch (error) {
       console.error('Error requesting discount:', error);
       window.toast.error('Error requesting discount approval');
@@ -244,10 +230,7 @@ export default function ContractWizard({ leadId, onContractGenerated }: Contract
 
     setSubmitting(true);
     try {
-      const response = await fetch('/api/admin/contracts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const result = await contractMutation.mutateAsync({
           leadId,
           branchId: Number(contractData.branchId),
           countryInterest: contractData.countryInterest ? Number(contractData.countryInterest) : null,
@@ -266,11 +249,7 @@ export default function ContractWizard({ leadId, onContractGenerated }: Contract
             transactionId: initialPayment.transactionId || undefined,
             notes: initialPayment.notes || undefined,
           } : undefined,
-        }),
       });
-
-      const result = await response.json();
-      if (response.ok) {
         setLastResult({
           contractNumber: result.contract?.contractNumber || '',
           agreementNumber: result.agreement?.agreementNumber || '',
@@ -279,9 +258,6 @@ export default function ContractWizard({ leadId, onContractGenerated }: Contract
         onContractGenerated(result.contractId);
         await loadContracts();
         setCurrentStep(4);
-      } else {
-        window.toast.error(result.error || 'Failed to generate contract');
-      }
     } catch (error) {
       console.error('Error generating contract:', error);
       window.toast.error('Failed to generate contract. Please try again.');
@@ -297,6 +273,13 @@ export default function ContractWizard({ leadId, onContractGenerated }: Contract
     setPaymentTarget(contract);
   };
 
+  const receiptMutation = useMutation({
+    mutationFn: ({ contractId, payload }: { contractId: number; payload: Record<string, any> }) =>
+      apiClient<any>(`/api/contracts/${contractId}/receipts`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      }),
+  });
+
   const submitAdditionalReceipt = async () => {
     if (!paymentTarget) return;
     const amount = Number(paymentForm.amount);
@@ -311,24 +294,18 @@ export default function ContractWizard({ leadId, onContractGenerated }: Contract
     }
     setPaymentSaving(true);
     try {
-      const response = await fetch(`/api/contracts/${paymentTarget.id}/receipts`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const result = await receiptMutation.mutateAsync({
+        contractId: paymentTarget.id,
+        payload: {
           amount,
           paymentMethod: paymentForm.method,
           transactionId: paymentForm.reference.trim() || undefined,
           notes: paymentForm.notes.trim() || undefined,
-        }),
+        },
       });
-      const result = await response.json();
-      if (response.ok) {
         window.toast.success(`Receipt ${result.receiptNumber} recorded.`);
         setPaymentTarget(null);
         await loadContracts();
-      } else {
-        window.toast.error(result.error || 'Failed to record receipt');
-      }
     } catch (error) {
       console.error('Error recording receipt:', error);
       window.toast.error('Failed to record receipt');

@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/contexts/AuthContext';
 import { isBranchManagerOrCeo, isCeo, isFoe } from '@/lib/roleChecks';
@@ -35,9 +37,6 @@ interface BalanceRow {
 export default function BalancePaymentsPage() {
   const { user } = useAuth();
   const router = useRouter();
-  const [rows, setRows] = useState<BalanceRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
   const debouncedSearch = useDebounce(search, 350);
@@ -48,28 +47,31 @@ export default function BalancePaymentsPage() {
       ? 'Showing outstanding balances for your branch.'
       : 'Showing outstanding balances from your own opportunities.';
 
-  const fetchRows = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
+  const balancePaymentsQuery = useQuery({
+    queryKey: ['admin', 'balance-payments', {
+      page: pagination.page,
+      limit: pagination.limit,
+      search: debouncedSearch,
+    }],
+    queryFn: async () => {
       const params = new URLSearchParams({
         page: String(pagination.page),
         limit: String(pagination.limit),
       });
       if (debouncedSearch) params.set('search', debouncedSearch);
-      const res = await fetch(`/api/admin/balance-payments?${params}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to load balance payments');
-      setRows(json.data || []);
-      setPagination((prev) => ({ ...prev, total: json.pagination?.total ?? 0, totalPages: json.pagination?.totalPages ?? 0 }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load balance payments');
-    } finally {
-      setLoading(false);
-    }
-  }, [pagination.page, pagination.limit, debouncedSearch]);
-
-  useEffect(() => { fetchRows(); }, [fetchRows]);
+      return apiClient<{
+        data?: BalanceRow[];
+        pagination?: { total?: number; totalPages?: number };
+      }>(`/api/admin/balance-payments?${params}`);
+    },
+    retry: false,
+    staleTime: 0,
+  });
+  const rows = balancePaymentsQuery.data?.data ?? [];
+  const loading = balancePaymentsQuery.isFetching;
+  const error = balancePaymentsQuery.error instanceof Error ? balancePaymentsQuery.error.message : '';
+  const total = balancePaymentsQuery.data?.pagination?.total ?? 0;
+  const totalPages = balancePaymentsQuery.data?.pagination?.totalPages ?? 0;
 
   const fmt = (n: number, currency?: string) => `${currency || 'AED'} ${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -98,7 +100,7 @@ export default function BalancePaymentsPage() {
           <p className="mt-1 text-sm text-gray-500">{scopeLabel}</p>
         </div>
         <button
-          onClick={fetchRows}
+          onClick={() => void balancePaymentsQuery.refetch()}
           className="inline-flex items-center gap-2 rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-600 hover:bg-gray-50"
         >
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /> Refresh
@@ -172,7 +174,7 @@ export default function BalancePaymentsPage() {
         </div>
         <div className="flex items-center justify-between px-4 py-3 border-t border-gray-200">
           <p className="text-sm text-gray-600">
-            Page {pagination.page} of {Math.max(pagination.totalPages, 1)} — {pagination.total} outstanding balances
+            Page {pagination.page} of {Math.max(totalPages, 1)} — {total} outstanding balances
           </p>
           <div className="flex items-center gap-2">
             <button
@@ -183,8 +185,8 @@ export default function BalancePaymentsPage() {
               <ChevronLeft className="w-4 h-4" /> Previous
             </button>
             <button
-              onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(prev.totalPages || prev.page, prev.page + 1) }))}
-              disabled={pagination.page >= pagination.totalPages}
+              onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(totalPages || prev.page, prev.page + 1) }))}
+              disabled={pagination.page >= totalPages}
               className="inline-flex items-center gap-1 px-3 py-1.5 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Next <ChevronRight className="w-4 h-4" />

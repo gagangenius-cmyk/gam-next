@@ -1,7 +1,8 @@
 'use client'
-
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { apiClient } from '@/lib/apiClient'
 import { useSortableData } from '@/components/ui/sortable-th'
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList'
 import { Button } from '@/components/ui/button'
@@ -57,44 +58,20 @@ interface DmTaskRecord {
 export default function AllTaskListPage() {
   const { hasPermission } = useAuth()
   const canReassign = hasPermission('operations.task_reassign') || hasPermission('operations.manage')
-  const [tasks, setTasks] = useState<Task[]>([])
-  const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [priorityFilter, setPriorityFilter] = useState('')
   const [assignedFilter, setAssignedFilter] = useState('')
   const [reassigningTaskId, setReassigningTaskId] = useState<number | null>(null)
   const [reassignError, setReassignError] = useState<string | null>(null)
-
+  const queryClient = useQueryClient()
   const handleReassign = async (taskId: number, employee: { id: number; name: string }) => {
     setReassignError(null)
     try {
-      const response = await fetch('/api/admin/tasks', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: taskId, asignTo: employee.id }),
-      })
-      if (!response.ok) throw new Error('Failed to reassign task')
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, assignedTo: employee.id, assignedToName: employee.name } : t)))
+      await reassignMutation.mutateAsync({ taskId, employee })
       setReassigningTaskId(null)
     } catch (error) {
       setReassignError(error instanceof Error ? error.message : 'Failed to reassign task')
-    }
-  }
-
-  const fetchTasks = async () => {
-    try {
-      const response = await fetch('/api/admin/tasks?limit=100')
-      if (!response.ok) {
-        throw new Error('Failed to fetch tasks')
-      }
-      const result = await response.json()
-      setTasks((result.data || []).map(mapTaskRecord))
-    } catch (error) {
-      console.error('Error fetching tasks:', error)
-      setTasks([])
-    } finally {
-      setLoading(false)
     }
   }
 
@@ -125,9 +102,35 @@ export default function AllTaskListPage() {
     }
   }
 
+  const tasksQuery = useQuery({
+    queryKey: ['admin', 'tasks', { limit: 100 }],
+    queryFn: async () => {
+      const result = await apiClient<{ data?: DmTaskRecord[] }>('/api/admin/tasks?limit=100')
+      return (result.data || []).map(mapTaskRecord)
+    },
+    retry: false,
+  })
+  const tasks = tasksQuery.data ?? []
+  const loading = tasksQuery.isPending
   useEffect(() => {
-    fetchTasks()
-  }, [])
+    if (tasksQuery.error) console.error('Error fetching tasks:', tasksQuery.error)
+  }, [tasksQuery.error])
+  const reassignMutation = useMutation({
+    mutationFn: ({ taskId, employee }: { taskId: number; employee: { id: number; name: string } }) =>
+      apiClient('/api/admin/tasks', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: taskId, asignTo: employee.id }),
+      }),
+    onSuccess: async (_data, { taskId, employee }) => {
+      queryClient.setQueryData<Task[]>(['admin', 'tasks', { limit: 100 }], (previous) =>
+        previous?.map((task) => task.id === taskId
+          ? { ...task, assignedTo: employee.id, assignedToName: employee.name }
+          : task),
+      )
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'tasks'] })
+    },
+  })
 
   const getStatusBadge = (status: string) => {
     switch (status) {

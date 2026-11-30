@@ -3,7 +3,9 @@
 import { escapeHtml } from '@/lib/escapeHtml';
 import { localToday } from '@/lib/dubaiDate';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useEffect } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import DOMPurify from 'dompurify';
 import { Search, Download, Printer, Eye, Edit2, X, User, RefreshCw, Mail } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -425,27 +427,33 @@ interface EmployeeResult {
 
 function useEmployeeSearch() {
   const [query, setQuery]     = useState('');
-  const [results, setResults] = useState<EmployeeResult[]>([]);
-  const [loading, setLoading] = useState(false);
-
-  const search = useCallback(async (q: string) => {
-    if (q.length < 2) { setResults([]); return; }
-    setLoading(true);
-    try {
-      const r = await fetch(`/api/employees?search=${encodeURIComponent(q)}&limit=10&status=1`);
-      if (!r.ok) throw new Error();
-      const data = await r.json();
-      setResults(data.employees || []);
-    } catch { setResults([]); }
-    finally { setLoading(false); }
-  }, []);
+  const [debouncedQuery, setDebouncedQuery] = useState(query);
 
   useEffect(() => {
-    const t = setTimeout(() => search(query), 300);
+    const t = setTimeout(() => setDebouncedQuery(query), 300);
     return () => clearTimeout(t);
-  }, [query, search]);
+  }, [query]);
 
-  return { query, setQuery, results, loading };
+  const employeeQuery = useQuery({
+    queryKey: ['hr', 'letters', 'employee-search', debouncedQuery],
+    enabled: debouncedQuery.length >= 2,
+    queryFn: async ({ signal }) => {
+      const data = await apiClient<{ employees?: EmployeeResult[] }>(
+        `/api/employees?search=${encodeURIComponent(debouncedQuery)}&limit=10&status=1`,
+        { signal },
+      );
+      return data.employees || [];
+    },
+    staleTime: 0,
+    retry: false,
+  });
+
+  return {
+    query,
+    setQuery,
+    results: debouncedQuery.length >= 2 ? employeeQuery.data || [] : [],
+    loading: debouncedQuery.length >= 2 && employeeQuery.isFetching,
+  };
 }
 
 // ── FIELD HELPER ──────────────────────────────────────────────────────────
@@ -463,27 +471,39 @@ const selectCls = inputCls;
 // ── MAIN MODULE ────────────────────────────────────────────────────────────
 export default function DMCLettersModule() {
   const { currencyCode } = useAuth();
+  const queryClient = useQueryClient();
   const [form, setForm]           = useState<FormState>(defaultForm);
   const [mode, setMode]           = useState<'form' | 'preview'>('form');
   const [generating, setGenerating] = useState(false);
   const [emailing, setEmailing]   = useState(false);
   const [emailRecipient, setEmailRecipient] = useState('');
-  const [history, setHistory]     = useState<{id:number;templateId:string;name:string;date:string;refNo:string}[]>([]);
-
-  useEffect(() => {
-    fetch('/api/admin/hr/letter-log')
-      .then((res) => res.json())
-      .then((json) => {
-        setHistory((json.history || []).map((row: any) => ({
-          id: row.id,
-          templateId: row.template_id,
-          name: row.employee_name,
-          date: row.letter_date || row.created_at,
-          refNo: row.ref_number,
-        })));
-      })
-      .catch(() => setHistory([]));
-  }, []);
+  const historyQuery = useQuery({
+    queryKey: ['hr', 'letters', 'letter-log'],
+    queryFn: async ({ signal }) => {
+      const json = await apiClient<{ history?: any[] }>('/api/admin/hr/letter-log', { signal });
+      return (json.history || []).map((row: any) => ({
+        id: row.id,
+        templateId: row.template_id,
+        name: row.employee_name,
+        date: row.letter_date || row.created_at,
+        refNo: row.ref_number,
+      }));
+    },
+    staleTime: 0,
+    retry: false,
+  });
+  const history = historyQuery.data || [];
+  const addHistoryMutation = useMutation({
+    mutationFn: (entry: { templateId: string; templateName: string; employeeName: string; refNumber: string; letterDate: string | null }) =>
+      apiClient('/api/admin/hr/letter-log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(entry),
+      }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['hr', 'letters', 'letter-log'] });
+    },
+  });
   const previewRef                = useRef<HTMLDivElement>(null);
   const emp                       = useEmployeeSearch();
 
@@ -596,17 +616,19 @@ export default function DMCLettersModule() {
 
   const addToHistory = () => {
     const refNo = `GN/DB/HR/${new Date().getFullYear()}/${form.refSeq.padStart(3,'0')}`;
-    setHistory(p => [{ id: Date.now(), templateId: form.templateId, name: form.empName || '—', date: form.date, refNo }, ...p.slice(0,49)]);
-    fetch('/api/admin/hr/letter-log', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    queryClient.setQueryData(
+      ['hr', 'letters', 'letter-log'],
+      (previous: typeof history = []) => [
+        { id: Date.now(), templateId: form.templateId, name: form.empName || '—', date: form.date, refNo },
+        ...previous.slice(0, 49),
+      ],
+    );
+    void addHistoryMutation.mutateAsync({
         templateId: form.templateId,
         templateName: currentTemplate?.name || '',
         employeeName: form.empName || '—',
         refNumber: refNo,
         letterDate: form.date || null,
-      }),
     }).catch(() => {});
   };
 

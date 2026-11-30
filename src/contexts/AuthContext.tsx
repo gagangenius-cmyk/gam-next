@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 interface User {
   id: number;
@@ -31,6 +32,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -55,6 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
 
     const redirectToLogin = () => {
+      queryClient.clear();
       localStorage.removeItem('user');
       localStorage.removeItem('token');
       setUser(null);
@@ -77,7 +80,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         window.fetch = originalFetch;
       }
     };
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     // Check for existing session on mount
@@ -109,6 +112,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [user, token]);
 
   const login = (userData: User, userToken: string) => {
+    queryClient.clear();
     setUser(userData);
     setToken(userToken);
     localStorage.setItem('user', JSON.stringify(userData));
@@ -128,6 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       console.error('Logout API error:', error);
     } finally {
       // Clear local storage regardless of API result
+      queryClient.clear();
       setUser(null);
       setToken(null);
       localStorage.removeItem('user');

@@ -1,7 +1,8 @@
 'use client';
 
 import { localToday } from '@/lib/dubaiDate';
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -9,6 +10,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { isCeo, isFinanceOrAccounts, isBranchManagerOrCeo } from '@/lib/roleChecks';
 import TotalsBar from '@/components/shared/TotalsBar';
 import { Receipt } from 'lucide-react';
+import { apiClient } from '@/lib/apiClient';
+import { accountsQueryKeys } from '../queryKeys';
 
 interface SalesRow {
   id: number; name: string; client: string;
@@ -53,8 +56,37 @@ export default function SalesReportPage() {
   const canSeeBranchFilter = fullAccess;
 
   const [filters, setFilters] = useState(emptyFilters);
-  const [pagination, setPagination] = useState({ page: 1, limit: 25, total: 0, totalPages: 1 });
-  const [rows, setRows] = useState<SalesRow[]>([]);
+  const [pagination, setPagination] = useState({ page: 1, limit: 25 });
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const reportQuery = useQuery({
+    queryKey: accountsQueryKeys.salesReportList({
+      page: pagination.page,
+      limit: pagination.limit,
+      dateFrom: filters.dateFrom,
+      dateTo: filters.dateTo,
+      branchId: filters.branchId,
+      counselorId: filters.counselorId,
+      search: appliedSearch,
+    }),
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({
+        page: String(pagination.page),
+        limit: String(pagination.limit),
+        ...(filters.dateFrom && { dateFrom: filters.dateFrom }),
+        ...(filters.dateTo && { dateTo: filters.dateTo }),
+        ...(filters.branchId && { branchId: filters.branchId }),
+        ...(filters.counselorId && { counselorId: filters.counselorId }),
+        ...(appliedSearch && { search: appliedSearch }),
+      });
+      return apiClient<{
+        data: SalesRow[];
+        summary: Summary;
+        filters: FilterOptions;
+        pagination: { total: number; totalPages: number };
+      }>(`/api/admin/accounts/sales-report?${params}`, { signal });
+    },
+  });
+  const rows = reportQuery.data?.data ?? [];
   const { sorted: sortedRows, sortKey: salesSortKey, sortDirection: salesSortDirection, toggleSort: toggleSalesSort } = useSortableData(
     rows,
     {
@@ -72,52 +104,23 @@ export default function SalesReportPage() {
       date: (r) => r.date,
     },
   );
-  const [summary, setSummary] = useState<Summary | null>(null);
-  const [filterOptions, setFilterOptions] = useState<FilterOptions>({ branches: [], counselors: [] });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const summary = reportQuery.data?.summary ?? null;
+  const filterOptions = reportQuery.data?.filters ?? { branches: [], counselors: [] };
+  const resultPagination = reportQuery.data?.pagination ?? { total: 0, totalPages: 1 };
+  const loading = reportQuery.isPending;
+  const [actionError, setActionError] = useState('');
+  const error = actionError || (reportQuery.error instanceof Error ? reportQuery.error.message : '');
   const [showRatesPanel, setShowRatesPanel] = useState(false);
   const [expandedSaleId, setExpandedSaleId] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
 
-  const fetchReport = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({
-        page: String(pagination.page),
-        limit: String(pagination.limit),
-        ...(filters.dateFrom && { dateFrom: filters.dateFrom }),
-        ...(filters.dateTo && { dateTo: filters.dateTo }),
-        ...(filters.branchId && { branchId: filters.branchId }),
-        ...(filters.counselorId && { counselorId: filters.counselorId }),
-        ...(filters.search && { search: filters.search }),
-      });
-      const res = await fetch(`/api/admin/accounts/sales-report?${params}`);
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || 'Failed to load sales report');
-      setRows(result.data);
-      setSummary(result.summary);
-      setFilterOptions(result.filters);
-      setPagination((p) => ({ ...p, total: result.pagination.total, totalPages: result.pagination.totalPages }));
-    } catch (e: any) {
-      setError(e.message || 'Failed to load sales report');
-    } finally {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pagination.page, pagination.limit, filters.dateFrom, filters.dateTo, filters.branchId, filters.counselorId]);
-
-  useEffect(() => { fetchReport(); }, [fetchReport]);
-
   // Debounced search, same pattern as the Currency page.
   useEffect(() => {
     const t = setTimeout(() => {
-      if (pagination.page === 1) fetchReport();
-      else setPagination((p) => ({ ...p, page: 1 }));
+      setAppliedSearch(filters.search);
+      setPagination((p) => p.page === 1 ? p : ({ ...p, page: 1 }));
     }, 400);
     return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters.search]);
 
   const updateFilter = (key: keyof typeof filters, value: string) => {
@@ -127,7 +130,7 @@ export default function SalesReportPage() {
 
   const handleDownloadExcel = async () => {
     setExporting(true);
-    setError('');
+    setActionError('');
     try {
       const exportLimit = 200;
       const baseParams = {
@@ -191,7 +194,7 @@ export default function SalesReportPage() {
       const stamp = localToday();
       await downloadWorkbook(workbook, `sales-report-${stamp}.xlsx`);
     } catch (e: any) {
-      setError(e.message || 'Failed to export sales report');
+      setActionError(e.message || 'Failed to export sales report');
     } finally {
       setExporting(false);
     }
@@ -422,7 +425,7 @@ export default function SalesReportPage() {
             >
               {[25, 50, 100, 200].map((v) => <option key={v} value={v}>{v}</option>)}
             </SearchableSelect>
-            entries &mdash; {pagination.total} total
+            entries &mdash; {resultPagination.total} total
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -430,10 +433,10 @@ export default function SalesReportPage() {
               disabled={pagination.page === 1}
               className="px-3 py-1 border border-gray-300 rounded disabled:opacity-40 hover:bg-gray-50"
             >Previous</button>
-            <span>Page {pagination.page} of {pagination.totalPages || 1}</span>
+            <span>Page {pagination.page} of {resultPagination.totalPages || 1}</span>
             <button
-              onClick={() => setPagination((p) => ({ ...p, page: Math.min(p.totalPages, p.page + 1) }))}
-              disabled={pagination.page >= pagination.totalPages}
+              onClick={() => setPagination((p) => ({ ...p, page: Math.min(resultPagination.totalPages, p.page + 1) }))}
+              disabled={pagination.page >= resultPagination.totalPages}
               className="px-3 py-1 border border-gray-300 rounded disabled:opacity-40 hover:bg-gray-50"
             >Next</button>
           </div>
@@ -451,29 +454,72 @@ export default function SalesReportPage() {
 }
 
 function ExchangeRatesPanel({ branches, onClose }: { branches: { id: number; name: string }[]; onClose: () => void }) {
-  const [rates, setRates] = useState<ExchangeRate[]>([]);
-  const [mappings, setMappings] = useState<BranchMapping[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [error, setError] = useState('');
   const [newRate, setNewRate] = useState({ currency_code: '', rate_to_aed: '' });
-  const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch('/api/admin/accounts/exchange-rates');
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error);
-      setRates(result.rates);
-      setMappings(result.mappings);
-    } catch (e: any) {
-      setError(e.message || 'Failed to load exchange rates');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
+  const ratesQuery = useQuery({
+    queryKey: accountsQueryKeys.exchangeRates(),
+    queryFn: ({ signal }) => apiClient<{
+      rates: ExchangeRate[];
+      mappings: BranchMapping[];
+    }>('/api/admin/accounts/exchange-rates', { signal }),
+  });
+  const rates = ratesQuery.data?.rates ?? [];
+  const mappings = ratesQuery.data?.mappings ?? [];
+  const loading = ratesQuery.isPending;
+  const errorMessage = error || (ratesQuery.error instanceof Error ? ratesQuery.error.message : '');
+  const invalidateRates = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: accountsQueryKeys.exchangeRates() }),
+      queryClient.invalidateQueries({ queryKey: accountsQueryKeys.salesReport() }),
+    ]);
+  };
+  const addRateMutation = useMutation({
+    mutationFn: (rate: { currency_code: string; rate_to_aed: number }) => apiClient(
+      '/api/admin/accounts/exchange-rates',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(rate),
+      },
+    ),
+    onSuccess: async () => {
+      setNewRate({ currency_code: '', rate_to_aed: '' });
+      await invalidateRates();
+    },
+  });
+  const updateRateMutation = useMutation({
+    mutationFn: ({ id, rate_to_aed }: { id: number; rate_to_aed: number }) => apiClient(
+      '/api/admin/accounts/exchange-rates',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, rate_to_aed }),
+      },
+    ),
+    onSuccess: invalidateRates,
+  });
+  const deleteRateMutation = useMutation({
+    mutationFn: (id: number) => apiClient(`/api/admin/accounts/exchange-rates?id=${id}`, { method: 'DELETE' }),
+    onSuccess: invalidateRates,
+  });
+  const mappingMutation = useMutation({
+    mutationFn: ({ branchId, exchangeRateId }: { branchId: number; exchangeRateId: string }) => apiClient(
+      exchangeRateId
+        ? '/api/admin/accounts/exchange-rates/map'
+        : `/api/admin/accounts/exchange-rates/map?branchId=${branchId}`,
+      exchangeRateId
+        ? {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ branch_id: branchId, exchange_rate_id: Number(exchangeRateId) }),
+        }
+        : { method: 'DELETE' },
+    ),
+    onSuccess: invalidateRates,
+  });
+  const busy = addRateMutation.isPending || updateRateMutation.isPending
+    || deleteRateMutation.isPending || mappingMutation.isPending;
 
   const mappingByBranch = useMemo(() => {
     const map = new Map<number, number>();
@@ -483,70 +529,40 @@ function ExchangeRatesPanel({ branches, onClose }: { branches: { id: number; nam
 
   const handleAddRate = async () => {
     if (!newRate.currency_code.trim() || !newRate.rate_to_aed) return;
-    setBusy(true);
     setError('');
     try {
-      const res = await fetch('/api/admin/accounts/exchange-rates', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ currency_code: newRate.currency_code.trim(), rate_to_aed: Number(newRate.rate_to_aed) }),
+      await addRateMutation.mutateAsync({
+        currency_code: newRate.currency_code.trim(),
+        rate_to_aed: Number(newRate.rate_to_aed),
       });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || 'Failed to add rate');
-      setNewRate({ currency_code: '', rate_to_aed: '' });
-      await load();
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to add rate');
     }
   };
 
   const handleRateChange = async (id: number, rate_to_aed: number) => {
-    setBusy(true);
     try {
-      await fetch('/api/admin/accounts/exchange-rates', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, rate_to_aed }),
-      });
-      await load();
-    } finally {
-      setBusy(false);
+      await updateRateMutation.mutateAsync({ id, rate_to_aed });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to update rate');
     }
   };
 
   const handleDeleteRate = async (id: number) => {
     if (!confirm('Delete this exchange rate?')) return;
-    setBusy(true);
     setError('');
     try {
-      const res = await fetch(`/api/admin/accounts/exchange-rates?id=${id}`, { method: 'DELETE' });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || 'Failed to delete rate');
-      await load();
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
+      await deleteRateMutation.mutateAsync(id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to delete rate');
     }
   };
 
   const handleMapChange = async (branchId: number, exchangeRateId: string) => {
-    setBusy(true);
     try {
-      if (!exchangeRateId) {
-        await fetch(`/api/admin/accounts/exchange-rates/map?branchId=${branchId}`, { method: 'DELETE' });
-      } else {
-        await fetch('/api/admin/accounts/exchange-rates/map', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ branch_id: branchId, exchange_rate_id: Number(exchangeRateId) }),
-        });
-      }
-      await load();
-    } finally {
-      setBusy(false);
+      await mappingMutation.mutateAsync({ branchId, exchangeRateId });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to update branch mapping');
     }
   };
 
@@ -558,7 +574,7 @@ function ExchangeRatesPanel({ branches, onClose }: { branches: { id: number; nam
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-2xl leading-none">&times;</button>
         </div>
 
-        {error && <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-sm mb-4">{error}</div>}
+        {errorMessage && <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-3 py-2 text-sm mb-4">{errorMessage}</div>}
 
         {loading ? (
           <div className="flex justify-center py-8"><div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600" /></div>

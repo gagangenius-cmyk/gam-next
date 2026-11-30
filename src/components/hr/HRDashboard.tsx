@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import type { ComponentType } from 'react';
 import {
@@ -189,32 +191,18 @@ const deltaLabel = (deltaValue: WorkforceDelta) => {
 
 export default function HRDashboard() {
   const { hasPermission } = useAuth();
-  const [data, setData] = useState<HRDashboardData>(emptyDashboardData);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const dashboardQuery = useQuery({
+    queryKey: ['hr', 'dashboard'],
+    queryFn: ({ signal }) => apiClient<HRDashboardData>('/api/admin/hr/dashboard', { signal }),
+    staleTime: 0,
+    retry: false,
+  });
+  const data = dashboardQuery.data || emptyDashboardData;
+  const loading = dashboardQuery.isLoading || dashboardQuery.isFetching;
+  const error = dashboardQuery.isError
+    ? 'Live dashboard data is unavailable. No database records are shown.'
+    : '';
   const [departmentChartMode, setDepartmentChartMode] = useState<'grouped' | 'stacked'>('grouped');
-
-  const loadDashboard = async () => {
-    setLoading(true);
-    setError('');
-
-    try {
-      const response = await fetch('/api/admin/hr/dashboard');
-      if (!response.ok) throw new Error('Dashboard API returned an error');
-      const dashboard = await response.json();
-      setData(dashboard);
-    } catch (loadError) {
-      console.error('Failed to load HR dashboard:', loadError);
-      setData(emptyDashboardData);
-      setError('Live dashboard data is unavailable. No database records are shown.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadDashboard();
-  }, []);
 
   const totalWorkforce = Math.max(data.workforceStrength.totalEmployees, 1);
   const workLocationSegments = data.onshoreOffshore.segments?.length
@@ -267,7 +255,7 @@ export default function HRDashboard() {
           </p>
         </div>
         <button
-          onClick={loadDashboard}
+          onClick={() => dashboardQuery.refetch()}
           className="inline-flex items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
         >
           <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />

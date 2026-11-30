@@ -1,7 +1,8 @@
 'use client';
 
 import { localToday } from '@/lib/dubaiDate';
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -10,6 +11,8 @@ import { isCeo, isFinanceOrAccounts } from '@/lib/roleChecks';
 import { uploadFileToBlob } from '@/lib/uploadToBlob';
 import TotalsBar from '@/components/shared/TotalsBar';
 import { Receipt, CheckCircle, RotateCcw, Trash2, Percent, FileSpreadsheet } from 'lucide-react';
+import { apiClient } from '@/lib/apiClient';
+import { accountsQueryKeys } from '../queryKeys';
 
 interface ExpenseRow {
   id: number; date: string; particular: string; amount: number; vat: number; total: number;
@@ -28,7 +31,35 @@ export default function ExpensesPage() {
   const canExport = isCeo(user as any);
   const canManage = canExport || isFinanceOrAccounts(user as any);
 
-  const [rows, setRows] = useState<ExpenseRow[]>([]);
+  const [filters, setFilters] = useState(emptyFilters);
+  const [pagination, setPagination] = useState({ page: 1, limit: 25 });
+  const expensesQuery = useQuery({
+    queryKey: accountsQueryKeys.expenseList({
+      page: pagination.page,
+      limit: pagination.limit,
+      ...filters,
+    }),
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({
+        page: String(pagination.page),
+        limit: String(pagination.limit),
+        ...(filters.dateFrom && { dateFrom: filters.dateFrom }),
+        ...(filters.dateTo && { dateTo: filters.dateTo }),
+        ...(filters.branchId && { branchId: filters.branchId }),
+        ...(filters.coaAccountId && { coaAccountId: filters.coaAccountId }),
+        ...(filters.approved && { approved: filters.approved }),
+      });
+      return apiClient<{
+        data: ExpenseRow[];
+        summary?: { amount: number; vat: number; total: number; count: number } | null;
+        pagination: { total: number; totalPages: number };
+      }>(`/api/admin/accounts/expenses?${params}`, { signal });
+    },
+  });
+  const rows = expensesQuery.data?.data ?? [];
+  const summary = expensesQuery.data?.summary ?? null;
+  const resultPagination = expensesQuery.data?.pagination ?? { total: 0, totalPages: 1 };
+  const loading = expensesQuery.isPending;
   const { sorted: sortedRows, sortKey: expenseSortKey, sortDirection: expenseSortDirection, toggleSort: toggleExpenseSort } = useSortableData(
     rows,
     {
@@ -42,73 +73,86 @@ export default function ExpensesPage() {
       status: (r) => (r.approved ? 'Approved' : 'Pending'),
     },
   );
-  const [coaAccounts, setCoaAccounts] = useState<CoaAccount[]>([]);
-  const [branches, setBranches] = useState<BranchOption[]>([]);
-  const [filters, setFilters] = useState(emptyFilters);
-  const [pagination, setPagination] = useState({ page: 1, limit: 25, total: 0, totalPages: 1 });
-  const [summary, setSummary] = useState<{ amount: number; vat: number; total: number; count: number } | null>(null);
-  const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const error = actionError || (expensesQuery.error instanceof Error ? expensesQuery.error.message : '');
   const [showAddModal, setShowAddModal] = useState(false);
   const [formData, setFormData] = useState(emptyForm);
   const [formError, setFormError] = useState('');
-  const [formBusy, setFormBusy] = useState(false);
   const [attachment, setAttachment] = useState<{ url: string; name: string } | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [amountCurrency, setAmountCurrency] = useState('AED');
-
-  useEffect(() => {
-    fetch('/api/lead-filter-options')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => { if (json?.branches) setBranches(json.branches.map((b: any) => ({ id: Number(b.value), name: b.label }))); })
-      .catch(() => {});
-    fetch('/api/admin/accounts/coa')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => { if (json?.data) setCoaAccounts(json.data.filter((a: CoaAccount) => a.status === 1)); })
-      .catch(() => {});
-  }, []);
-
-  // Amount currency follows the selected branch's country (e.g. Dubai -> AED,
-  // India -> INR), same branch -> currency mapping used across Sales Report/PNL.
-  useEffect(() => {
-    if (!formData.branch) { setAmountCurrency('AED'); return; }
-    let cancelled = false;
-    fetch(`/api/branch-currency?branchId=${formData.branch}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => { if (!cancelled) setAmountCurrency(json?.currencyCode || 'AED'); })
-      .catch(() => { if (!cancelled) setAmountCurrency('AED'); });
-    return () => { cancelled = true; };
-  }, [formData.branch]);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({
-        page: String(pagination.page),
-        limit: String(pagination.limit),
-        ...(filters.dateFrom && { dateFrom: filters.dateFrom }),
-        ...(filters.dateTo && { dateTo: filters.dateTo }),
-        ...(filters.branchId && { branchId: filters.branchId }),
-        ...(filters.coaAccountId && { coaAccountId: filters.coaAccountId }),
-        ...(filters.approved && { approved: filters.approved }),
-      });
-      const res = await fetch(`/api/admin/accounts/expenses?${params}`);
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || 'Failed to load expenses');
-      setRows(result.data);
-      setSummary(result.summary ?? null);
-      setPagination((p) => ({ ...p, total: result.pagination.total, totalPages: result.pagination.totalPages }));
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-     
-  }, [pagination.page, pagination.limit, filters]);
-
-  useEffect(() => { load(); }, [load]);
+  const branchesQuery = useQuery({
+    queryKey: accountsQueryKeys.leadFilterOptions(),
+    queryFn: async ({ signal }) => {
+      const result = await apiClient<{ branches?: Array<{ value: string | number; label: string }> }>(
+        '/api/lead-filter-options',
+        { signal },
+      );
+      return result.branches?.map((branch) => ({ id: Number(branch.value), name: branch.label })) ?? [];
+    },
+  });
+  const coaQuery = useQuery({
+    queryKey: accountsQueryKeys.chartOfAccounts(),
+    queryFn: async ({ signal }) => {
+      const result = await apiClient<{ data?: CoaAccount[] }>('/api/admin/accounts/coa', { signal });
+      return result.data ?? [];
+    },
+  });
+  const branches = branchesQuery.data ?? [];
+  const coaAccounts = coaQuery.data?.filter((account) => account.status === 1) ?? [];
+  const currencyQuery = useQuery({
+    queryKey: accountsQueryKeys.branchCurrency(formData.branch),
+    queryFn: async ({ signal }) => {
+      const result = await apiClient<{ currencyCode?: string }>(
+        `/api/branch-currency?branchId=${formData.branch}`,
+        { signal },
+      );
+      return result.currencyCode || 'AED';
+    },
+    enabled: !!formData.branch,
+  });
+  const amountCurrency = currencyQuery.data || 'AED';
+  const queryClient = useQueryClient();
+  const invalidateExpenses = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: accountsQueryKeys.expenses() }),
+      queryClient.invalidateQueries({ queryKey: accountsQueryKeys.pnl() }),
+    ]);
+  };
+  const saveMutation = useMutation({
+    mutationFn: (body: Record<string, unknown>) => apiClient('/api/admin/accounts/expenses', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+    onSuccess: async () => {
+      closeForm();
+      await invalidateExpenses();
+    },
+  });
+  const approvalMutation = useMutation({
+    mutationFn: ({ id, approve }: { id: number; approve: boolean }) => apiClient('/api/admin/accounts/expenses', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, is_approval: approve ? 1 : 0, mgmt_approval: approve ? 1 : 0 }),
+    }),
+    onSuccess: invalidateExpenses,
+  });
+  const vatMutation = useMutation({
+    mutationFn: ({ id, includeVat }: { id: number; includeVat: boolean }) => apiClient(
+      '/api/admin/accounts/expenses',
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, includeVat }),
+      },
+    ),
+    onSuccess: invalidateExpenses,
+  });
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiClient(`/api/admin/accounts/expenses?id=${id}`, { method: 'DELETE' }),
+    onSuccess: invalidateExpenses,
+  });
 
   const openAdd = () => { setFormData(emptyForm); setFormError(''); setAttachment(null); setShowAddModal(true); };
   const closeForm = () => setShowAddModal(false);
@@ -129,65 +173,40 @@ export default function ExpensesPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
-    setFormBusy(true);
     try {
-      const res = await fetch('/api/admin/accounts/expenses', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...formData,
-          amount: Number(formData.amount),
-          coa_account_id: formData.coa_account_id || null,
-          receipt: attachment?.url || '',
-        }),
+      await saveMutation.mutateAsync({
+        ...formData,
+        amount: Number(formData.amount),
+        coa_account_id: formData.coa_account_id || null,
+        receipt: attachment?.url || '',
       });
-      const result = await res.json();
-      if (!res.ok) { setFormError(result.error || 'Failed to save'); return; }
-      closeForm();
-      load();
-    } catch {
-      setFormError('Network error');
-    } finally {
-      setFormBusy(false);
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Network error');
     }
   };
 
-  const handleApprove = async (id: number, approve: boolean) => {
-    await fetch('/api/admin/accounts/expenses', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, is_approval: approve ? 1 : 0, mgmt_approval: approve ? 1 : 0 }),
-    });
-    load();
-  };
+  const handleApprove = (id: number, approve: boolean) => approvalMutation.mutate({ id, approve });
 
   const handleToggleVat = async (row: ExpenseRow) => {
     const removing = row.vat > 0;
     if (!confirm(removing ? 'Remove VAT from this expense?' : "Add VAT to this expense at the branch's VAT rate?")) return;
-    const res = await fetch('/api/admin/accounts/expenses', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: row.id, includeVat: !removing }),
-    });
-    if (!res.ok) {
-      const result = await res.json().catch(() => ({}));
-      setError(result.error || 'Failed to update VAT');
-      return;
+    try {
+      await vatMutation.mutateAsync({ id: row.id, includeVat: !removing });
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Failed to update VAT');
     }
-    load();
   };
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = (id: number) => {
     if (!confirm('Delete this expense?')) return;
-    const res = await fetch(`/api/admin/accounts/expenses?id=${id}`, { method: 'DELETE' });
-    if (res.ok) load();
+    deleteMutation.mutate(id);
   };
 
   const handleExport = async () => {
     if (!canExport) return;
 
     setExporting(true);
-    setError('');
+    setActionError('');
     try {
       const exportLimit = 200;
       const filterParams = {
@@ -234,7 +253,7 @@ export default function ExpensesPage() {
         `expenses-${localToday()}.xlsx`,
       );
     } catch (e: any) {
-      setError(e.message || 'Failed to export expenses');
+      setActionError(e.message || 'Failed to export expenses');
     } finally {
       setExporting(false);
     }
@@ -252,7 +271,7 @@ export default function ExpensesPage() {
             <button
               type="button"
               onClick={handleExport}
-              disabled={exporting || pagination.total === 0}
+              disabled={exporting || resultPagination.total === 0}
               className="inline-flex items-center gap-2 bg-green-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <FileSpreadsheet className="h-4 w-4" />
@@ -374,12 +393,12 @@ export default function ExpensesPage() {
 
       <div className="bg-white rounded-lg shadow p-4">
         <div className="flex items-center justify-between text-sm text-gray-600">
-          <div>{pagination.total} total</div>
+          <div>{resultPagination.total} total</div>
           <div className="flex items-center gap-2">
             <button onClick={() => setPagination((p) => ({ ...p, page: Math.max(1, p.page - 1) }))} disabled={pagination.page === 1}
               className="px-3 py-1 border border-gray-300 rounded disabled:opacity-40 hover:bg-gray-50">Previous</button>
-            <span>Page {pagination.page} of {pagination.totalPages || 1}</span>
-            <button onClick={() => setPagination((p) => ({ ...p, page: Math.min(p.totalPages, p.page + 1) }))} disabled={pagination.page >= pagination.totalPages}
+            <span>Page {pagination.page} of {resultPagination.totalPages || 1}</span>
+            <button onClick={() => setPagination((p) => ({ ...p, page: Math.min(resultPagination.totalPages, p.page + 1) }))} disabled={pagination.page >= resultPagination.totalPages}
               className="px-3 py-1 border border-gray-300 rounded disabled:opacity-40 hover:bg-gray-50">Next</button>
           </div>
         </div>
@@ -444,8 +463,8 @@ export default function ExpensesPage() {
               {formError && <p className="text-sm text-red-600">{formError}</p>}
               <div className="flex justify-end gap-3 pt-2">
                 <button type="button" onClick={closeForm} className="px-4 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50">Cancel</button>
-                <button type="submit" disabled={formBusy || uploading} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
-                  {formBusy ? 'Saving…' : 'Add Expense'}
+                <button type="submit" disabled={saveMutation.isPending || uploading} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
+                  {saveMutation.isPending ? 'Saving…' : 'Add Expense'}
                 </button>
               </div>
             </form>

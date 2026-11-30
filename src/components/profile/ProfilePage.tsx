@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { User, Mail, Phone, RefreshCw, Camera, Briefcase, Building2, CalendarDays, UserCog, IdCard, HeartPulse } from 'lucide-react';
 import { uploadFileToBlob } from '@/lib/uploadToBlob';
 import InlineEditField from './InlineEditField';
@@ -59,42 +61,40 @@ const overviewField = (icon: React.ReactNode, label: string, value: string) => (
 );
 
 export default function ProfilePage() {
+  const queryClient = useQueryClient();
   const [profile, setProfile] = useState<Profile>(emptyProfile);
-  const [isLoading, setIsLoading] = useState(true);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const avatarInputRef = useRef<HTMLInputElement>(null);
 
-  const load = async () => {
-    setIsLoading(true);
-    try {
-      const res = await fetch('/api/profile');
-      const json = await res.json();
-      if (res.ok && json.profile) {
-        setProfile(json.profile);
-      } else {
-        setMessage({ type: 'error', text: json.error || 'Failed to load profile' });
-      }
-    } catch {
-      setMessage({ type: 'error', text: 'Failed to load profile' });
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => { load(); }, []);
+  const profileQuery = useQuery({
+    queryKey: ['profile', 'current'],
+    queryFn: () => apiClient<{ profile: Profile }>('/api/profile'),
+  });
+  useEffect(() => {
+    if (profileQuery.data?.profile) setProfile(profileQuery.data.profile);
+    if (profileQuery.isError) setMessage({ type: 'error', text: 'Failed to load profile' });
+  }, [profileQuery.data, profileQuery.isError]);
+  const profileMutation = useMutation({
+    mutationFn: ({ field, value }: { field: keyof Profile; value: string }) => apiClient<{ profile?: Profile }>('/api/profile', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ [field]: value }),
+    }),
+    onSuccess: async (_result, { field, value }) => {
+      setProfile((prev) => ({ ...prev, [field]: value }));
+      queryClient.setQueryData<{ profile: Profile }>(['profile', 'current'], (previous) =>
+        previous?.profile ? { ...previous, profile: { ...previous.profile, [field]: value } } : previous,
+      );
+      await queryClient.invalidateQueries({ queryKey: ['profile', 'current'] });
+    },
+  });
+  const isLoading = profileQuery.isPending;
 
   // Each field saves itself independently (API accepts partial updates), so an
   // edit to one field never risks clobbering another field's in-flight edit.
   const saveField = async (field: keyof Profile, value: string) => {
-    const res = await fetch('/api/profile', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ [field]: value }),
-    });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error || 'Failed to update profile');
-    setProfile((prev) => ({ ...prev, [field]: value }));
+    await profileMutation.mutateAsync({ field, value });
   };
 
   const handleAvatarChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -108,18 +108,8 @@ export default function ProfilePage() {
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const blob = await uploadFileToBlob(file, `avatars/${profile.id}/${Date.now()}_${safeName}`);
 
-      const res = await fetch('/api/profile', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ photo: blob.url }),
-      });
-      const json = await res.json();
-      if (res.ok) {
-        setMessage({ type: 'success', text: 'Profile photo updated.' });
-        load();
-      } else {
-        setMessage({ type: 'error', text: json.error || 'Failed to update profile photo' });
-      }
+      await profileMutation.mutateAsync({ field: 'photo', value: blob.url });
+      setMessage({ type: 'success', text: 'Profile photo updated.' });
     } catch {
       setMessage({ type: 'error', text: 'Failed to upload profile photo' });
     } finally {

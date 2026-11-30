@@ -1,9 +1,10 @@
 'use client';
-
 import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { Save } from 'lucide-react';
-
 type Settings = Record<string, string>;
+type AppSettingsResponse = { settings: Settings; yourIp?: string; canEdit?: boolean };
 
 const SURCHARGES: Array<[string, string]> = [
   ['payments.surcharge.payment_link', 'Payment link'],
@@ -14,18 +15,37 @@ const SURCHARGES: Array<[string, string]> = [
 
 // CEO-adjustable CRM controls: office-network lock, overdue e-mail threshold, reminder lead time, payment surcharges.
 export default function CrmControlsPanel() {
+  const queryClient = useQueryClient();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [yourIp, setYourIp] = useState('');
   const [canEdit, setCanEdit] = useState(false);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const settingsQuery = useQuery({
+    queryKey: ['admin', 'app-settings'],
+    queryFn: () => apiClient<AppSettingsResponse>('/api/admin/app-settings'),
+  });
   useEffect(() => {
-    fetch('/api/admin/app-settings')
-      .then((r) => r.json())
-      .then((j) => { setSettings(j.settings); setYourIp(j.yourIp || ''); setCanEdit(!!j.canEdit); })
-      .catch(() => setMsg({ ok: false, text: 'Failed to load CRM controls' }));
-  }, []);
+    if (settingsQuery.data) {
+      setSettings(settingsQuery.data.settings);
+      setYourIp(settingsQuery.data.yourIp || '');
+      setCanEdit(!!settingsQuery.data.canEdit);
+    } else if (settingsQuery.isError) {
+      setMsg({ ok: false, text: 'Failed to load CRM controls' });
+    }
+  }, [settingsQuery.data, settingsQuery.isError]);
+  const saveMutation = useMutation({
+    mutationFn: (nextSettings: Settings) => apiClient<AppSettingsResponse>('/api/admin/app-settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ settings: nextSettings }),
+    }),
+    onSuccess: async (result) => {
+      setSettings(result.settings);
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'app-settings'] });
+    },
+  });
 
   if (!settings) return <p className="text-sm text-slate-500">{msg ? msg.text : 'Loading…'}</p>;
   const set = (key: string, value: string) => setSettings((p) => ({ ...(p as Settings), [key]: value }));
@@ -34,10 +54,7 @@ export default function CrmControlsPanel() {
     setSaving(true);
     setMsg(null);
     try {
-      const res = await fetch('/api/admin/app-settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings }) });
-      const j = await res.json();
-      if (!res.ok) throw new Error(j.error || 'Failed to save');
-      setSettings(j.settings);
+      await saveMutation.mutateAsync(settings);
       setMsg({ ok: true, text: 'CRM controls saved.' });
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : 'Failed to save' });

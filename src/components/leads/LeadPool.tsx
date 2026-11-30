@@ -2,7 +2,9 @@
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useMemo } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { useDebounce } from '@/hooks/useDebounce';
 import { getPusherClient, leadPoolChannelName, type LeadPoolEventPayload } from '@/lib/pusherClient';
 import {
@@ -93,10 +95,13 @@ function fmtDate(d: string) {
 }
 
 const LIMIT = 50;
+const leadPoolQueryKeys = {
+  lists: () => ['lead-management', 'lead-pool', 'list'] as const,
+  list: (params: string) => [...leadPoolQueryKeys.lists(), params] as const,
+  filterOptions: () => ['lead-management', 'lead-pool', 'filter-options'] as const,
+};
 
 export default function LeadPool() {
-  const [data, setData]               = useState<PoolData | null>(null);
-  const [loading, setLoading]         = useState(true);
   const [error, setError]             = useState('');
   const [success, setSuccess]         = useState('');
 
@@ -113,9 +118,6 @@ export default function LeadPool() {
   const [marketFilter, setMarket]       = useState('');
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [page, setPage]                 = useState(1);
-  const [serviceOptions, setServiceOptions] = useState<FilterOption[]>([]);
-  const [sourceOptions, setSourceOptions]   = useState<FilterOption[]>([]);
-  const [statusOptions, setStatusOptions]   = useState<FilterOption[]>([]);
 
   // Selection
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -123,7 +125,6 @@ export default function LeadPool() {
 
   // Transfer
   const [counsellorId, setCounsellorId]       = useState('');
-  const [transferring, setTransferring]       = useState(false);
   const [confirmVisible, setConfirmVisible]   = useState(false);
 
   // Self-serve claim
@@ -131,44 +132,85 @@ export default function LeadPool() {
   const [newArrivals, setNewArrivals] = useState(0);
 
   const debouncedSearch = useDebounce(search, 350);
-  const loadRef = useRef<(p?: number) => Promise<void>>(async () => {});
+  const queryClient = useQueryClient();
+  const params = useMemo(() => new URLSearchParams({
+    page: String(page),
+    limit: String(LIMIT),
+    ...(debouncedSearch && { search: debouncedSearch }),
+    ...(statusFilter && { status: statusFilter }),
+    ...(assignedFilter && { assigned: assignedFilter }),
+    ...(dateFrom && { dateFrom }),
+    ...(dateTo && { dateTo }),
+    ...(priorityFilter && { priority: priorityFilter }),
+    ...(branchFilter && { branch: branchFilter }),
+    ...(nationalityFilter && { nationality: nationalityFilter }),
+    ...(serviceFilter && { serviceInterest: serviceFilter }),
+    ...(marketFilter && { marketSource: marketFilter }),
+  }).toString(), [
+    page, debouncedSearch, statusFilter, assignedFilter, dateFrom, dateTo,
+    priorityFilter, branchFilter, nationalityFilter, serviceFilter, marketFilter,
+  ]);
+  const poolQuery = useQuery({
+    queryKey: leadPoolQueryKeys.list(params),
+    staleTime: 0,
+    queryFn: ({ signal }) => apiClient<PoolData>(`/api/admin/lead-pool?${params}`, { signal }),
+  });
+  const data = poolQuery.data ?? null;
+  const loading = poolQuery.isFetching;
+  const filterOptionsQuery = useQuery({
+    queryKey: leadPoolQueryKeys.filterOptions(),
+    queryFn: ({ signal }) => apiClient<{
+      services?: FilterOption[];
+      sources?: FilterOption[];
+      statuses?: FilterOption[];
+    }>('/api/lead-filter-options', { signal }),
+  });
+  const serviceOptions = filterOptionsQuery.data?.services ?? [];
+  const sourceOptions = filterOptionsQuery.data?.sources ?? [];
+  const statusOptions = filterOptionsQuery.data?.statuses ?? [];
 
-  const load = useCallback(async (p = 1) => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({
-        page: String(p),
-        limit: String(LIMIT),
-        ...(debouncedSearch && { search: debouncedSearch }),
-        ...(statusFilter    && { status: statusFilter }),
-        ...(assignedFilter  && { assigned: assignedFilter }),
-        ...(dateFrom        && { dateFrom }),
-        ...(dateTo          && { dateTo }),
-        ...(priorityFilter  && { priority: priorityFilter }),
-        ...(branchFilter    && { branch: branchFilter }),
-        ...(nationalityFilter && { nationality: nationalityFilter }),
-        ...(serviceFilter   && { serviceInterest: serviceFilter }),
-        ...(marketFilter    && { marketSource: marketFilter }),
-      });
-      const res = await fetch(`/api/admin/lead-pool?${params}`);
-      if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        throw new Error(j.error || `HTTP ${res.status}`);
-      }
-      setData(await res.json());
-      setSelectedIds(new Set());
-      setSelectAllDb(false);
-    } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Failed to load');
-    } finally {
-      setLoading(false);
-    }
+  useEffect(() => {
+    setPage(1);
   }, [debouncedSearch, statusFilter, assignedFilter, dateFrom, dateTo, priorityFilter, branchFilter, nationalityFilter, serviceFilter, marketFilter]);
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setSelectAllDb(false);
+  }, [params]);
 
-  // Initial load
-  useEffect(() => { load(1); setPage(1); }, [load]);
-  useEffect(() => { loadRef.current = load; }, [load]);
+  useEffect(() => {
+    if (poolQuery.isFetching) setError('');
+    else if (poolQuery.isError) setError(poolQuery.error instanceof Error ? poolQuery.error.message : 'Failed to load');
+  }, [poolQuery.isFetching, poolQuery.isError, poolQuery.error]);
+
+  const claimMutation = useMutation({
+    mutationFn: (leadId: number) => apiClient<{ leadName?: string }>('/api/admin/lead-pool/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ leadId }),
+    }),
+    onSuccess: async (result, leadId) => {
+      queryClient.setQueriesData<PoolData>({ queryKey: leadPoolQueryKeys.lists() }, (previous) => {
+        if (!previous || !previous.leads.some((lead) => lead.id === leadId)) return previous;
+        return {
+          ...previous,
+          leads: previous.leads.filter((lead) => lead.id !== leadId),
+          total: Math.max(0, previous.total - 1),
+        };
+      });
+      setSuccess(`${result.leadName || 'Lead'} is now yours.`);
+      await queryClient.invalidateQueries({ queryKey: leadPoolQueryKeys.lists() });
+    },
+  });
+  const transferMutation = useMutation({
+    mutationFn: (body: Record<string, unknown>) => apiClient<{ transferred: number; counsellorName: string }>('/api/admin/lead-pool', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: leadPoolQueryKeys.lists() });
+    },
+  });
 
   // Real-time: claims/releases in this branch's pool show up live for anyone
   // else watching it, instead of only becoming visible on the next manual
@@ -189,7 +231,9 @@ export default function LeadPool() {
         next.delete(payload.leadId);
         return next;
       });
-      setData((prev) => prev ? { ...prev, leads: prev.leads.filter((l) => l.id !== payload.leadId) } : prev);
+      queryClient.setQueriesData<PoolData>({ queryKey: leadPoolQueryKeys.lists() }, (previous) =>
+        previous ? { ...previous, leads: previous.leads.filter((lead) => lead.id !== payload.leadId) } : previous,
+      );
     };
     const handleNew = () => setNewArrivals((n) => n + 1);
     channel.bind('lead-pool:claimed', handleClaimed);
@@ -201,45 +245,23 @@ export default function LeadPool() {
       pusher.unsubscribe(leadPoolChannelName(branchId));
     };
      
-  }, [data?.userBranch]);
+  }, [data?.userBranch, queryClient]);
 
   const handleClaim = async (lead: Lead) => {
     setClaimingId(lead.id);
     setError('');
     try {
-      const res = await fetch('/api/admin/lead-pool/claim', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ leadId: lead.id }),
-      });
-      const j = await res.json();
-      if (!res.ok) throw new Error(j.error || 'Failed to claim lead');
-      setData((prev) => prev ? { ...prev, leads: prev.leads.filter((l) => l.id !== lead.id), total: Math.max(0, prev.total - 1) } : prev);
-      setSuccess(`${j.leadName || 'Lead'} is now yours.`);
+      await claimMutation.mutateAsync(lead.id);
     } catch (e: unknown) {
       // Someone else claimed it first — refresh so the list matches reality
       // instead of leaving a now-stale row with a button that will just fail again.
       setError(e instanceof Error ? e.message : 'Failed to claim lead');
-      loadRef.current(page);
-    } finally {
+      await queryClient.invalidateQueries({ queryKey: leadPoolQueryKeys.lists() });
+    }
+    finally {
       setClaimingId(null);
     }
   };
-
-  // Service/Market Source filter options - loaded from the real crm_service/
-  // crm_source tables (their IDs don't line up with a small fixed 1-8 range,
-  // so these can't be hardcoded without silently matching zero leads).
-  useEffect(() => {
-    fetch('/api/lead-filter-options')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (!json) return;
-        setServiceOptions(json.services || []);
-        setSourceOptions(json.sources || []);
-        setStatusOptions(json.statuses || []);
-      })
-      .catch(() => {});
-  }, []);
 
   const handleSearchChange = (value: string) => {
     setSearch(value);
@@ -297,13 +319,9 @@ export default function LeadPool() {
   const handleTransfer = async () => {
     if (!counsellorId) { setError('Please select a counsellor'); return; }
 
-    setTransferring(true);
     setError('');
     try {
-      const res = await fetch('/api/admin/lead-pool', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(selectAllDb ? {
+      const result = await transferMutation.mutateAsync(selectAllDb ? {
           // Spans every page matching the current filters, not just the page
           // loaded in the browser — the server re-runs these same filters
           // rather than being handed a page-limited list of IDs.
@@ -317,30 +335,23 @@ export default function LeadPool() {
         } : {
           leadIds: Array.from(selectedIds),
           counsellorId: Number(counsellorId),
-        }),
       });
-      const j = await res.json();
-      if (!res.ok) throw new Error(j.error || 'Transfer failed');
-      setSuccess(`${j.transferred} lead${j.transferred !== 1 ? 's' : ''} transferred to ${j.counsellorName}`);
+      setSuccess(`${result.transferred} lead${result.transferred !== 1 ? 's' : ''} transferred to ${result.counsellorName}`);
       clearSelection();
       setCounsellorId('');
       setConfirmVisible(false);
-      load(page);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Transfer failed');
-    } finally {
-      setTransferring(false);
     }
   };
 
   const goPage = (p: number) => {
     setPage(p);
-    load(p);
   };
 
   const applyFilters = () => {
-    setPage(1);
-    load(1);
+    if (page === 1) void poolQuery.refetch();
+    else setPage(1);
   };
 
   const resetFilters = () => {
@@ -376,7 +387,7 @@ export default function LeadPool() {
         <div className="flex items-center gap-3">
           {newArrivals > 0 && (
             <button
-              onClick={() => { setNewArrivals(0); load(page); }}
+              onClick={() => { setNewArrivals(0); void poolQuery.refetch(); }}
               className="flex items-center gap-1.5 text-sm px-3 py-1.5 rounded-full bg-[var(--cmg-blue-soft)] text-[var(--cmg-blue)] font-medium hover:opacity-80"
             >
               <Sparkles className="w-3.5 h-3.5" />
@@ -728,10 +739,10 @@ export default function LeadPool() {
                   </span>
                   <button
                     onClick={handleTransfer}
-                    disabled={transferring}
+                    disabled={transferMutation.isPending}
                     className="flex items-center gap-2 bg-[#9A6A2B] hover:bg-[#6B4518] disabled:opacity-70 text-white text-sm font-medium px-4 py-2 rounded-lg"
                   >
-                    {transferring ? (
+                    {transferMutation.isPending ? (
                       <span className="flex items-center gap-2">
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Transferring…
                       </span>

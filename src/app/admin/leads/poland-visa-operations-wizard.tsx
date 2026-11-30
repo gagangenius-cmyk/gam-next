@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { uploadOperationFiles } from '@/lib/operationsData';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
+import { useOperationLeadSearch } from './leadManagementQueries';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   User, FileText, Briefcase, FileSignature, Shield, Video, DollarSign,
@@ -270,6 +271,7 @@ export default function PolandVisaOperationsWizard({
 
   const [stageData, setStageData] = useState<Record<string, any>>({});
   const { data: savedStages } = useOperationStages('poland-visa', leadId, opportunityId);
+  const { data: clientSearch } = useOperationLeadSearch('poland-visa', leadId);
   const saveStage = useSaveOperationStage('poland-visa', leadId, opportunityId);
 
   useEffect(() => {
@@ -298,10 +300,8 @@ export default function PolandVisaOperationsWizard({
 
     (async () => {
       try {
-        const params = new URLSearchParams({ module: 'poland-visa', leadId: String(leadId), limit: '1' });
-        const response = await fetch(`/api/admin/operations/search?${params.toString()}`, { cache: 'no-store' });
-        if (!response.ok) return;
-        const result = await response.json();
+        const result = clientSearch;
+        if (!result) return;
         const row = result.data?.[0];
         if (!row || cancelled) return;
 
@@ -336,7 +336,7 @@ export default function PolandVisaOperationsWizard({
     })();
 
     return () => { cancelled = true; };
-  }, [leadId, clientName]);
+  }, [leadId, clientName, clientSearch]);
 
   const saveStageData = async () => {
     try {

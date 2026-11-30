@@ -1,13 +1,15 @@
 'use client';
-
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { CrmAccountsAttributes } from '@/models';
 import { useAuth } from '@/contexts/AuthContext';
 import { isCeo } from '@/lib/roleChecks';
 import { Eye, Pencil, Trash2, Landmark } from 'lucide-react';
+import { apiClient } from '@/lib/apiClient';
+import { accountsQueryKeys } from './queryKeys';
 
 const emptyAccountForm = {
   account_no: '',
@@ -20,9 +22,8 @@ const emptyAccountForm = {
 
 export default function AccountsManagement() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const canDelete = isCeo(user as any);
-  const [accounts, setAccounts] = useState<CrmAccountsAttributes[]>([]);
-  const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedAccount, setSelectedAccount] = useState<CrmAccountsAttributes | null>(null);
   const [showModal, setShowModal] = useState(false);
@@ -30,26 +31,39 @@ export default function AccountsManagement() {
   const [editingAccount, setEditingAccount] = useState<CrmAccountsAttributes | null>(null);
   const [accountForm, setAccountForm] = useState(emptyAccountForm);
   const [accountFormError, setAccountFormError] = useState('');
-  const [accountFormBusy, setAccountFormBusy] = useState(false);
-
+  const accountsQuery = useQuery({
+    queryKey: accountsQueryKeys.bankAccounts(),
+    queryFn: async ({ signal }) => {
+      const result = await apiClient<{ data?: CrmAccountsAttributes[] }>('/api/admin/accounts?limit=100', { signal });
+      return result.data || [];
+    },
+  });
+  const accounts = accountsQuery.data ?? [];
+  const loading = accountsQuery.isPending;
   useEffect(() => {
-    fetchAccounts();
-  }, []);
-
-  const fetchAccounts = async () => {
-    try {
-      setLoading(true);
-      const response = await fetch('/api/admin/accounts?limit=100');
-      const data = await response.json();
-      if (response.ok) {
-        setAccounts(data.data || []);
-      }
-    } catch (error) {
-      console.error('Error fetching accounts:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+    if (accountsQuery.error) console.error('Error fetching accounts:', accountsQuery.error);
+  }, [accountsQuery.error]);
+  const saveAccountMutation = useMutation({
+    mutationFn: ({ editingAccount, accountForm }: {
+      editingAccount: CrmAccountsAttributes | null;
+      accountForm: typeof emptyAccountForm;
+    }) => apiClient('/api/admin/accounts', {
+      method: editingAccount ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(editingAccount ? { id: editingAccount.id, ...accountForm } : accountForm),
+    }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: accountsQueryKeys.bankAccounts() });
+    },
+  });
+  const deleteAccountMutation = useMutation({
+    mutationFn: (id: number) => apiClient(`/api/admin/accounts?id=${id}`, { method: 'DELETE' }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: accountsQueryKeys.bankAccounts() });
+      setShowModal(false);
+      setSelectedAccount(null);
+    },
+  });
 
   const filteredAccounts = accounts.filter(account =>
     account.account_no?.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -107,32 +121,16 @@ export default function AccountsManagement() {
       setAccountFormError('Account number and bank name are required');
       return;
     }
-    setAccountFormBusy(true);
     try {
-      const response = await fetch('/api/admin/accounts', {
-        method: editingAccount ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editingAccount ? { id: editingAccount.id, ...accountForm } : accountForm),
-      });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setAccountFormError(result.error || 'Failed to save account');
-        return;
-      }
-      await fetchAccounts();
+      await saveAccountMutation.mutateAsync({ editingAccount, accountForm });
       closeAccountForm();
-    } catch {
-      setAccountFormError('Network error while saving account');
-    } finally {
-      setAccountFormBusy(false);
+    } catch (error) {
+      setAccountFormError(error instanceof Error ? error.message : 'Network error while saving account');
     }
   };
 
   const handleDeleteAccount = async (id: number) => {
-    await fetch(`/api/admin/accounts?id=${id}`, { method: 'DELETE' });
-    await fetchAccounts();
-    setShowModal(false);
-    setSelectedAccount(null);
+    await deleteAccountMutation.mutateAsync(id);
   };
 
   if (loading) {
@@ -398,10 +396,10 @@ export default function AccountsManagement() {
               </button>
               <button 
                 onClick={handleSaveAccount}
-                disabled={accountFormBusy}
+                disabled={saveAccountMutation.isPending}
                 className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors disabled:opacity-50"
               >
-                {accountFormBusy ? 'Saving...' : editingAccount ? 'Update Account' : 'Add Account'}
+                {saveAccountMutation.isPending ? 'Saving...' : editingAccount ? 'Update Account' : 'Add Account'}
               </button>
             </div>
           </div>

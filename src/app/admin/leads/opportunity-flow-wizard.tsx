@@ -2,7 +2,8 @@
 
 import { localToday } from '@/lib/dubaiDate';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Lead } from '@/types/lead';
 import { useAuth } from '@/contexts/AuthContext';
@@ -14,6 +15,7 @@ import { uploadFileToBlob } from '@/lib/uploadToBlob';
 import { getBranchTaxInfo } from '@/lib/branchTax';
 import { getLeadBranchDetails, getBranchReceiptConfig, printReceipt, getAdminFeeAmount, getAdminFeeVatRate } from '@/lib/receiptTemplate';
 import { getDiscountTier, getDiscountPercentage, DEFAULT_DISCOUNT_TIER_THRESHOLDS, type DiscountTierThresholds } from '@/lib/discountApproval';
+import { apiClient, ApiRequestError } from '@/lib/apiClient';
 import {
   Search, Plus, Edit, Trash2, Download, Upload, CheckCircle, XCircle, Clock,
   AlertCircle, FileText, Send, Eye, User, Calendar, DollarSign, FileSignature,
@@ -132,6 +134,45 @@ interface RetentionData {
   notes: string;
 }
 
+interface OpportunityFlowOpportunity {
+  id?: number | string;
+  opportunityName?: string;
+  estimatedValue?: number | string | null;
+  priority?: string;
+  description?: string;
+  serviceRequired?: string;
+  serviceType?: string;
+}
+
+interface OpportunityFlowLead extends Lead {
+  opportunity_stage?: string | null;
+  opportunity_id?: number | string | null;
+  resolved_opportunity_id?: number | string | null;
+}
+
+interface OpportunityFlowAgreementRecord {
+  id?: number;
+  agreementNumber?: string;
+  agreementType?: string;
+  title?: string;
+  agreementTitle?: string;
+  type?: string;
+  termsAndConditions?: string;
+  terms?: string;
+  startDate?: string;
+  endDate?: string;
+  totalAmount?: number | string;
+  companyName?: string;
+  companyAddress?: string;
+  status?: AgreementData['status'];
+}
+
+interface OpportunityFlowDocumentRecord {
+  category?: string;
+  documentType?: string;
+  filePath?: string;
+}
+
 const stepVariants = {
   hidden: { opacity: 0, x: 50 },
   visible: { opacity: 1, x: 0 },
@@ -140,6 +181,53 @@ const stepVariants = {
 
 const FLOW_STAGE_IDS = ['prospect', 'quotation', 'payment', 'accounts', 'documents', 'agreement', 'signed-agreement', 'retained', 'retention-rejected', 'closed'];
 const COUNSELOR_SUMMARY_MIN_CHARS = 100;
+const opportunityFlowQueryKeys = {
+  root: ['opportunity-flow-wizard'] as const,
+  lead: (leadId: number) => ['opportunity-flow-wizard', 'lead', leadId] as const,
+  opportunities: (leadId: number) => ['opportunity-flow-wizard', 'opportunities', leadId] as const,
+  discounts: (leadId: number) => ['opportunity-flow-wizard', 'discounts', leadId] as const,
+  compliance: (leadId: number, opportunityId: number) => ['opportunity-flow-wizard', 'compliance', leadId, opportunityId] as const,
+  workflow: (opportunityId: number) => ['opportunity-flow-wizard', 'workflow', opportunityId] as const,
+  agreements: (opportunityId: number) => ['opportunity-flow-wizard', 'agreements', opportunityId] as const,
+  generatedAgreement: (opportunityId: number) => ['opportunity-flow-wizard', 'generated-agreement', opportunityId] as const,
+  documents: (opportunityId: number) => ['opportunity-flow-wizard', 'documents', opportunityId] as const,
+  payments: (opportunityId: number) => ['opportunity-flow-wizard', 'payments', opportunityId] as const,
+};
+
+interface OpportunityFlowWrite {
+  url: string;
+  method: 'POST' | 'PUT' | 'DELETE';
+  body?: unknown;
+  headers?: HeadersInit;
+  cache?: RequestCache;
+}
+
+function useOpportunityFlowWriteMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: ['opportunity-flow-wizard', 'write'],
+    mutationFn: ({ url, method, body, headers, cache }: OpportunityFlowWrite) =>
+      apiClient<Record<string, unknown>>(url, {
+        method,
+        headers: {
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          ...headers,
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        ...(cache ? { cache } : {}),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: opportunityFlowQueryKeys.root }),
+  });
+}
+
+function fetchOpportunityFlowData<T>(queryClient: QueryClient, queryKey: QueryKey, url: string) {
+  return queryClient.fetchQuery({
+    queryKey,
+    staleTime: 0,
+    retry: false,
+    queryFn: ({ signal }) => apiClient<T>(url, { signal, cache: 'no-store' }),
+  });
+}
 
 // Agreement expiry is the service's own validity period (crm_service.validity,
 // e.g. "18 Months" for Canada/Australia vs "6 Months" for a visit visa)
@@ -155,8 +243,18 @@ const computeAgreementEndDate = (startDate: string, programValidity?: string | n
 export default function OpportunityFlowWizard({ leadId, initialStage, initialOpportunityId }: OpportunityFlowWizardProps) {
   const resolvedInitialStage = initialStage && FLOW_STAGE_IDS.includes(initialStage) ? initialStage : 'prospect';
   const { user, currencyCode } = useAuth();
+  const queryClient = useQueryClient();
+  const writeMutation = useOpportunityFlowWriteMutation();
+  const initializedLeadId = useRef<number | null>(null);
+  const leadQuery = useQuery({
+    queryKey: opportunityFlowQueryKeys.lead(leadId),
+    enabled: Boolean(leadId),
+    staleTime: 0,
+    retry: false,
+    queryFn: ({ signal }) => apiClient<OpportunityFlowLead>(`/api/leads/${leadId}`, { signal, cache: 'no-store' }),
+  });
   const [activeStage, setActiveStage] = useState<string>(resolvedInitialStage);
-  const [lead, setLead] = useState<Lead | null>(null);
+  const [lead, setLead] = useState<OpportunityFlowLead | null>(null);
   const [loading, setLoading] = useState(true);
   const [completedOpportunityId, setCompletedOpportunityId] = useState<number | null>(initialOpportunityId || null);
   // Opportunity flow is always editable, even once a deal is marked
@@ -357,12 +455,19 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
   };
 
   useEffect(() => {
+    if (!leadId || leadQuery.isLoading) return;
+    if (!leadQuery.data) {
+      setLoading(false);
+      if (leadQuery.error) console.error('Error fetching lead:', leadQuery.error);
+      return;
+    }
+    if (initializedLeadId.current === leadId) return;
+    initializedLeadId.current = leadId;
+
     const fetchLeadData = async () => {
       try {
         setLoading(true);
-        const response = await fetch(`/api/leads/${leadId}`);
-        if (!response.ok) throw new Error('Failed to fetch lead');
-        const leadData = await response.json();
+        const leadData = leadQuery.data;
         setLead(leadData);
         hydrateFlowFromLead(leadData);
         // Resume on whichever stage this lead was last left on, rather than
@@ -378,10 +483,14 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
           setCompletedOpportunityId(Number(leadData.opportunity_id));
         }
 
-        let latestOpportunity: any = null;
-        const opportunitiesResponse = await fetch(`/api/opportunities?leadId=${leadId}`);
-        if (opportunitiesResponse.ok) {
-          const opportunities = await opportunitiesResponse.json();
+        let latestOpportunity: OpportunityFlowOpportunity | null = null;
+        try {
+          const opportunities = await queryClient.fetchQuery({
+            queryKey: opportunityFlowQueryKeys.opportunities(leadId),
+            staleTime: 0,
+            retry: false,
+            queryFn: ({ signal }) => apiClient<OpportunityFlowOpportunity[]>(`/api/opportunities?leadId=${leadId}`, { signal, cache: 'no-store' }),
+          });
           // A lead can have several opportunities (the conversion flow's own one, plus ones that
           // Add Service / contract-flow creates directly as 'won'). The wizard is the conversion
           // flow, so it must work on the lead's own flow opportunity (lead.opportunity_id) and only
@@ -390,10 +499,11 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
           // lead.opportunity_id - the signed agreement went to a different opportunity than the one
           // whose documents and payments had been verified.
           latestOpportunity = Array.isArray(opportunities)
-            ? (opportunities.find((o: any) => Number(o.id) === Number((leadData as any)?.opportunity_id)) || opportunities[0] || null)
+            ? (opportunities.find((o) => Number(o.id) === Number((leadData as any)?.opportunity_id)) || opportunities[0] || null)
             : null;
-          if (latestOpportunity?.id && !initialOpportunityId) {
-            setCompletedOpportunityId(Number(latestOpportunity.id));
+          const hydratedOpportunity = latestOpportunity;
+          if (hydratedOpportunity?.id && !initialOpportunityId) {
+            setCompletedOpportunityId(Number(hydratedOpportunity.id));
             // The opportunity's own saved product/amount/details are authoritative
             // once it exists — hydrateFlowFromLead (above) only fills blanks from
             // the lead's *current* fields, which can drift from what was actually
@@ -403,25 +513,34 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
             // product details.
             setProspectData(prev => ({
               ...prev,
-              opportunityName: latestOpportunity.opportunityName || prev.opportunityName,
-              estimatedValue: latestOpportunity.estimatedValue !== undefined && latestOpportunity.estimatedValue !== null
-                ? String(latestOpportunity.estimatedValue)
+              opportunityName: hydratedOpportunity.opportunityName || prev.opportunityName,
+              estimatedValue: hydratedOpportunity.estimatedValue !== undefined && hydratedOpportunity.estimatedValue !== null
+                ? String(hydratedOpportunity.estimatedValue)
                 : prev.estimatedValue,
-              priority: normalizePriorityForWizard(latestOpportunity.priority || prev.priority),
-              description: latestOpportunity.description || prev.description,
-              serviceRequired: latestOpportunity.serviceRequired || latestOpportunity.serviceType || prev.serviceRequired,
+              priority: normalizePriorityForWizard(hydratedOpportunity.priority || prev.priority),
+              description: hydratedOpportunity.description || prev.description,
+              serviceRequired: hydratedOpportunity.serviceRequired || hydratedOpportunity.serviceType || prev.serviceRequired,
             }));
           }
+        } catch {
+          // Keep the remaining lead-related lookups available if opportunities cannot be loaded.
         }
 
-        const discountResponse = await fetch(`/api/discount-approvals?leadId=${leadId}`);
-        if (discountResponse.ok) {
-          const discountData = await discountResponse.json();
+        try {
+          const discountData = await queryClient.fetchQuery({
+            queryKey: opportunityFlowQueryKeys.discounts(leadId),
+            staleTime: 0,
+            retry: false,
+            queryFn: ({ signal }) => apiClient<{ data?: Array<{ id?: number; status?: RetentionData['discountStatus']; discountAmount?: number | string }> }>(
+              `/api/discount-approvals?leadId=${leadId}`,
+              { signal, cache: 'no-store' },
+            ),
+          });
           const latestDiscount = discountData.data?.[0];
           if (latestDiscount) {
             setRetentionData(prev => ({
               ...prev,
-              discountApprovalId: latestDiscount.id,
+              discountApprovalId: latestDiscount.id ?? prev.discountApprovalId,
               discountStatus: latestDiscount.status || 'pending',
             }));
             // Restore the approved/pending discount amount into the quotation so
@@ -440,18 +559,36 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
               });
             }
           }
+        } catch {
+          // Discount state is optional during initial hydration.
         }
 
         const complianceOpportunityId = initialOpportunityId || Number(latestOpportunity?.id) || Number((leadData as any)?.opportunity_id);
-        const complianceResponse = await fetch(getComplianceApprovalsUrl(complianceOpportunityId));
-        if (complianceResponse.ok) {
-          const complianceData = await complianceResponse.json();
+        try {
+          const complianceData = await queryClient.fetchQuery({
+            queryKey: opportunityFlowQueryKeys.compliance(leadId, complianceOpportunityId || 0),
+            staleTime: 0,
+            retry: false,
+            queryFn: ({ signal }) => apiClient<{ data?: Array<{
+              id?: number;
+              status?: RetentionData['agreementComplianceStatus'];
+              reviewedBy?: string;
+              reviewNotes?: string;
+              reviewedAt?: string;
+              clientSignature?: string;
+              signedAgreementUrl?: string;
+              signatureDate?: string;
+            }> }>(
+              getComplianceApprovalsUrl(complianceOpportunityId),
+              { signal, cache: 'no-store' },
+            ),
+          });
           const latestCompliance = complianceData.data?.[0];
           if (latestCompliance) {
             const status = latestCompliance.status || 'pending';
             setRetentionData(prev => ({
               ...prev,
-              complianceApprovalId: latestCompliance.id,
+              complianceApprovalId: latestCompliance.id ?? prev.complianceApprovalId,
               agreementComplianceStatus: status,
               retentionStatus: status === 'approved' ? 'approved' : status === 'rejected' ? 'rejected' : 'pending',
               complianceManager: latestCompliance.reviewedBy || prev.complianceManager,
@@ -474,12 +611,21 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
               uploadedTocrm: prev.uploadedTocrm || Boolean(latestCompliance.signedAgreementUrl),
             }));
           }
+        } catch {
+          // Compliance state is optional during initial hydration.
         }
 
         if (complianceOpportunityId) {
-          const workflowResponse = await fetch(`/api/crm-workflow/${complianceOpportunityId}`);
-          if (workflowResponse.ok) {
-            const workflowJson = await workflowResponse.json();
+          try {
+            const workflowJson = await queryClient.fetchQuery({
+              queryKey: opportunityFlowQueryKeys.workflow(complianceOpportunityId),
+              staleTime: 0,
+              retry: false,
+              queryFn: ({ signal }) => apiClient<{ data?: { finance_status?: string | null; compliance_status?: string | null } }>(
+                `/api/crm-workflow/${complianceOpportunityId}`,
+                { signal, cache: 'no-store' },
+              ),
+            });
             const financeStatus = workflowJson.data?.finance_status || null;
             const complianceStatus = workflowJson.data?.compliance_status || null;
             setFinanceReviewStatus({ financeStatus, complianceStatus });
@@ -498,6 +644,8 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
                 applyStageProgress('accounts');
               }
             }
+          } catch {
+            // Workflow review status is optional during initial hydration.
           }
         }
       } catch (error) {
@@ -507,8 +655,8 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
       }
     };
 
-    if (leadId) fetchLeadData();
-  }, [leadId]);
+    fetchLeadData();
+  }, [leadId, leadQuery.data, leadQuery.error, leadQuery.isLoading, queryClient]);
 
   // ── Payment type for package selection ──
   const [paymentType, setPaymentType] = useState<'upfront' | 'monthly' | 'stage' | 'premium'>('stage');
@@ -527,60 +675,43 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
   };
 
   // ── Auto-fetch fee: service + country from lead (branch as enhancement; falls back without it) ──
-  useEffect(() => {
-    // Prefer explicit serviceId from Prospect stage; fall back to lead's service_interest
-    const leadAny = lead as any;
-    const serviceId = prospectData.serviceId || String(leadAny?.service_interest || '');
-    const countryId = Number(leadAny?.country_interest || 0);
-    const branchId  = Number(leadAny?.branch || leadAny?.dmBranch?.id || 0);
-
-    if (!serviceId) {
-      setFeeData(null);
-      return;
-    }
-
-    let cancelled = false;
-    const fetchFee = async () => {
-      setFeeLoading(true);
-      try {
-        // First try: service + country + branch (most specific)
-        if (branchId && countryId) {
-          const params = new URLSearchParams({ service: String(serviceId), country: String(countryId), branch: String(branchId) });
-          const res  = await fetch(`/api/admin/fees/lookup?${params}`);
-          const json = await res.json();
-          if (!cancelled && json.data) { setFeeData(json.data); return; }
+  const feeLead = lead as any;
+  const feeServiceId = prospectData.serviceId || String(feeLead?.service_interest || '');
+  const feeCountryId = Number(feeLead?.country_interest || 0);
+  const feeBranchId = Number(feeLead?.branch || feeLead?.dmBranch?.id || 0);
+  const feeQuery = useQuery({
+    queryKey: ['opportunity-flow-wizard', 'fee', feeServiceId, feeCountryId, feeBranchId],
+    enabled: Boolean(feeServiceId),
+    staleTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const candidates: Array<Record<string, string>> = [
+        ...(feeBranchId && feeCountryId ? [{ service: feeServiceId, country: String(feeCountryId), branch: String(feeBranchId) }] : []),
+        ...(feeBranchId ? [{ service: feeServiceId, branch: String(feeBranchId) }] : []),
+        ...(feeCountryId ? [{ service: feeServiceId, country: String(feeCountryId) }] : []),
+        { service: feeServiceId },
+      ];
+      for (const candidate of candidates) {
+        try {
+          const params = new URLSearchParams(candidate);
+          const response = await apiClient<{ data?: FeeRecord }>(`/api/admin/fees/lookup?${params}`, { signal, cache: 'no-store' });
+          if (response.data) return response.data;
+        } catch {
+          // Continue through the existing specificity fallbacks.
         }
-        // Next: service + branch (catches branch-priced services with no country match, e.g. common-price services)
-        if (branchId) {
-          const params = new URLSearchParams({ service: String(serviceId), branch: String(branchId) });
-          const res  = await fetch(`/api/admin/fees/lookup?${params}`);
-          const json = await res.json();
-          if (!cancelled && json.data) { setFeeData(json.data); return; }
-        }
-        // Fallback: service + country only (as set when creating the lead)
-        if (countryId) {
-          const params = new URLSearchParams({ service: String(serviceId), country: String(countryId) });
-          const res  = await fetch(`/api/admin/fees/lookup?${params}`);
-          const json = await res.json();
-          if (!cancelled && json.data) { setFeeData(json.data); return; }
-        }
-        // Last resort: service only
-        const params = new URLSearchParams({ service: String(serviceId) });
-        const res  = await fetch(`/api/admin/fees/lookup?${params}`);
-        const json = await res.json();
-        if (!cancelled) setFeeData(json.data || null);
-      } catch (err) {
-        console.error('Fee lookup error:', err);
-        if (!cancelled) setFeeData(null);
-      } finally {
-        if (!cancelled) setFeeLoading(false);
       }
-    };
-
-    fetchFee();
-    return () => { cancelled = true; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [prospectData.serviceId, (lead as any)?.service_interest, (lead as any)?.country_interest, (lead as any)?.branch]);
+      return null;
+    },
+  });
+  useEffect(() => {
+    setFeeLoading(feeQuery.isFetching);
+    if (!feeServiceId) setFeeData(null);
+    else if (feeQuery.isSuccess) setFeeData(feeQuery.data);
+    else if (feeQuery.isError) {
+      console.error('Fee lookup error:', feeQuery.error);
+      setFeeData(null);
+    }
+  }, [feeQuery.data, feeQuery.error, feeQuery.isError, feeQuery.isFetching, feeQuery.isSuccess, feeServiceId]);
 
   // ── Pick up an agreement already generated elsewhere in this flow ──
   // The Payment stage's first save silently creates the opportunity (and a
@@ -590,36 +721,38 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
   // a real agreement already exists, and the user couldn't see/download it
   // until they clicked Save again. Fetch it as soon as the opportunity id is
   // known, but don't clobber an agreement already loaded/edited locally.
+  const existingAgreementQuery = useQuery({
+    queryKey: opportunityFlowQueryKeys.agreements(completedOpportunityId || 0),
+    enabled: Boolean(completedOpportunityId && !agreementData.agreementId),
+    staleTime: 0,
+    retry: false,
+    queryFn: ({ signal }) => apiClient<OpportunityFlowAgreementRecord[] | { data?: OpportunityFlowAgreementRecord[] }>(
+      `/api/opportunity-agreements?opportunityId=${completedOpportunityId}`,
+      { signal, cache: 'no-store' },
+    ),
+  });
   useEffect(() => {
-    if (!completedOpportunityId || agreementData.agreementId) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/opportunity-agreements?opportunityId=${completedOpportunityId}`);
-        if (!res.ok) return;
-        const agreements = await res.json();
-        const existing = Array.isArray(agreements) ? agreements[0] : agreements?.data?.[0];
-        if (!existing || cancelled) return;
-        setAgreementData((prev) => ({
-          ...prev,
-          agreementId: existing.id ?? prev.agreementId,
-          agreementNumber: existing.agreementNumber ?? prev.agreementNumber,
-          agreementType: existing.agreementType ?? prev.agreementType,
-          agreementTitle: existing.title ?? existing.agreementTitle ?? prev.agreementTitle,
-          terms: existing.termsAndConditions ?? existing.terms ?? prev.terms,
-          startDate: existing.startDate ? String(existing.startDate).split('T')[0] : prev.startDate,
-          endDate: existing.endDate ? String(existing.endDate).split('T')[0] : prev.endDate,
-          amount: existing.totalAmount ? String(existing.totalAmount) : prev.amount,
-          companyName: existing.companyName ?? prev.companyName,
-          companyAddress: existing.companyAddress ?? prev.companyAddress,
-          status: existing.status ?? prev.status,
-        }));
-      } catch (err) {
-        console.error('Error fetching existing agreement:', err);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [completedOpportunityId, agreementData.agreementId]);
+    const response = existingAgreementQuery.data;
+    const existing = Array.isArray(response) ? response[0] : response?.data?.[0];
+    if (existing) {
+      setAgreementData((prev) => ({
+        ...prev,
+        agreementId: existing.id ?? prev.agreementId,
+        agreementNumber: existing.agreementNumber ?? prev.agreementNumber,
+        agreementType: existing.agreementType ?? prev.agreementType,
+        agreementTitle: existing.title ?? existing.agreementTitle ?? prev.agreementTitle,
+        terms: existing.termsAndConditions ?? existing.terms ?? prev.terms,
+        startDate: existing.startDate ? String(existing.startDate).split('T')[0] : prev.startDate,
+        endDate: existing.endDate ? String(existing.endDate).split('T')[0] : prev.endDate,
+        amount: existing.totalAmount ? String(existing.totalAmount) : prev.amount,
+        companyName: existing.companyName ?? prev.companyName,
+        companyAddress: existing.companyAddress ?? prev.companyAddress,
+        status: existing.status ?? prev.status,
+      }));
+    } else if (existingAgreementQuery.isError) {
+      console.error('Error fetching existing agreement:', existingAgreementQuery.error);
+    }
+  }, [existingAgreementQuery.data, existingAgreementQuery.error, existingAgreementQuery.isError]);
 
   // ── Pick up mandatory documents already uploaded in an earlier session ──
   // idProof/passportCopy only ever live as in-memory File objects, which are
@@ -630,34 +763,37 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
   // URL (uploadedDocUrls) so the Documents stage can link back to what's
   // already on file instead of showing a blank re-upload box with no sign
   // anything was ever uploaded.
+  const existingDocumentsQuery = useQuery({
+    queryKey: opportunityFlowQueryKeys.documents(completedOpportunityId || 0),
+    enabled: Boolean(completedOpportunityId && !documentData.allMandatoryDocsUploaded),
+    staleTime: 0,
+    retry: false,
+    queryFn: ({ signal }) => apiClient<OpportunityFlowDocumentRecord[] | { data?: OpportunityFlowDocumentRecord[] }>(
+      `/api/opportunity-documents?opportunityId=${completedOpportunityId}&status=uploaded`,
+      { signal, cache: 'no-store' },
+    ),
+  });
   useEffect(() => {
-    if (!completedOpportunityId || documentData.allMandatoryDocsUploaded) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/opportunity-documents?opportunityId=${completedOpportunityId}&status=uploaded`);
-        if (!res.ok) return;
-        const documents = await res.json();
-        const list: any[] = Array.isArray(documents) ? documents : documents?.data || [];
-        const categories = new Set(list.map((doc) => doc.category || doc.documentType));
-        const hasAllMandatory = ['id_proof', 'passport', 'counsellor_sheet'].every((category) => categories.has(category));
-        const uploadedDocUrls: Record<string, string> = {};
-        list.forEach((doc) => {
-          const category = doc.category || doc.documentType;
-          if (category && doc.filePath) uploadedDocUrls[category] = doc.filePath;
-        });
-        if (!cancelled && Object.keys(uploadedDocUrls).length > 0) {
-          setDocumentData((prev) => ({ ...prev, uploadedDocUrls: { ...prev.uploadedDocUrls, ...uploadedDocUrls } }));
-        }
-        if (hasAllMandatory && !cancelled) {
-          setDocumentData((prev) => ({ ...prev, allMandatoryDocsUploaded: true }));
-        }
-      } catch (err) {
-        console.error('Error fetching existing documents:', err);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [completedOpportunityId, documentData.allMandatoryDocsUploaded]);
+    const response = existingDocumentsQuery.data;
+    const list = Array.isArray(response) ? response : response?.data || [];
+    if (!list.length) {
+      if (existingDocumentsQuery.isError) console.error('Error fetching existing documents:', existingDocumentsQuery.error);
+      return;
+    }
+    const categories = new Set(list.map((doc) => doc.category || doc.documentType));
+    const hasAllMandatory = ['id_proof', 'passport', 'counsellor_sheet'].every((category) => categories.has(category));
+    const uploadedDocUrls: Record<string, string> = {};
+    list.forEach((doc) => {
+      const category = doc.category || doc.documentType;
+      if (category && doc.filePath) uploadedDocUrls[category] = doc.filePath;
+    });
+    if (Object.keys(uploadedDocUrls).length > 0) {
+      setDocumentData((prev) => ({ ...prev, uploadedDocUrls: { ...prev.uploadedDocUrls, ...uploadedDocUrls } }));
+    }
+    if (hasAllMandatory) {
+      setDocumentData((prev) => ({ ...prev, allMandatoryDocsUploaded: true }));
+    }
+  }, [existingDocumentsQuery.data, existingDocumentsQuery.error, existingDocumentsQuery.isError]);
 
   const hydrateFlowFromLead = (leadData: Lead & Record<string, any>) => {
     const clientName = `${leadData.fname || ''} ${leadData.lname || ''}`.trim() || `Lead #${leadData.id}`;
@@ -792,15 +928,16 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
 
       // Block compliance submission until accounts team has verified a payment via Finance > Payment Verification
       try {
-        const pvRes = await fetch(`/api/admin/payment-verification?leadId=${leadId}`);
-        if (pvRes.ok) {
-          const pvData = await pvRes.json();
-          const paymentsArr: Array<{ accountantStatus?: string }> = pvData.data ?? pvData.payments ?? [];
-          const hasVerified = paymentsArr.some((p) => p.accountantStatus === 'verified');
-          if (!hasVerified) {
-            window.toast.warning('Payment must be verified by the accounts team before submitting for compliance approval.\n\nGo to Finance → Payment Verification to verify this client\'s payment.');
-            return;
-          }
+        const pvData = await fetchOpportunityFlowData<{ data?: Array<{ accountantStatus?: string }>; payments?: Array<{ accountantStatus?: string }> }>(
+          queryClient,
+          ['opportunity-flow-wizard', 'payment-verification', leadId],
+          `/api/admin/payment-verification?leadId=${leadId}`,
+        );
+        const paymentsArr: Array<{ accountantStatus?: string }> = pvData.data ?? pvData.payments ?? [];
+        const hasVerified = paymentsArr.some((p) => p.accountantStatus === 'verified');
+        if (!hasVerified) {
+          window.toast.warning('Payment must be verified by the accounts team before submitting for compliance approval.\n\nGo to Finance → Payment Verification to verify this client\'s payment.');
+          return;
         }
       } catch {
         // Non-blocking: if the check fails, allow to proceed
@@ -838,10 +975,10 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
   // shouldn't block the counselor from continuing the flow itself.
   const persistCurrentStage = async (stageId: string) => {
     try {
-      await fetch(`/api/leads/${leadId}`, {
+      await writeMutation.mutateAsync({
+        url: `/api/leads/${leadId}`,
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ opportunity_stage: stageId }),
+        body: { opportunity_stage: stageId },
       });
     } catch (error) {
       console.error('Error persisting opportunity stage:', error);
@@ -878,17 +1015,12 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
       };
 
       console.log('Saving stage data:', dataToSave);
-      const response = await fetch('/api/admin/opportunities/save', {
+      const result = await writeMutation.mutateAsync({
+        url: '/api/admin/opportunities/save',
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(dataToSave)
+        body: dataToSave,
       });
 
-      if (!response.ok) {
-        throw new Error('Failed to save stage data');
-      }
-
-      const result = await response.json();
       console.log('Stage data saved successfully:', result);
       return true;
     } catch (error) {
@@ -940,15 +1072,17 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
   // the auto-approve tier's own debounce) while the tab is already open.
   const refreshDiscountApproval = async (): Promise<'not_required' | 'pending' | 'approved' | 'rejected'> => {
     try {
-      const discountResponse = await fetch(`/api/discount-approvals?leadId=${leadId}`, { cache: 'no-store' });
-      if (!discountResponse.ok) return retentionData.discountStatus;
-      const discountData = await discountResponse.json();
+      const discountData = await fetchOpportunityFlowData<{ data?: Array<{ id?: number; status?: string }> }>(
+        queryClient,
+        opportunityFlowQueryKeys.discounts(leadId),
+        `/api/discount-approvals?leadId=${leadId}`,
+      );
       const latestDiscount = discountData.data?.[0];
       if (!latestDiscount) return retentionData.discountStatus;
       const resolvedStatus = (latestDiscount.status || 'pending') as 'not_required' | 'pending' | 'approved' | 'rejected';
       setRetentionData(prev => ({
         ...prev,
-        discountApprovalId: latestDiscount.id,
+        discountApprovalId: latestDiscount.id ?? prev.discountApprovalId,
         discountStatus: resolvedStatus,
       }));
       return resolvedStatus;
@@ -1024,37 +1158,32 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
         ...(retentionData.discountApprovalId ? { supersedesId: retentionData.discountApprovalId } : {}),
       };
 
-      const response = await fetch('/api/discount-approvals', {
+      const response = await writeMutation.mutateAsync({
+        url: '/api/discount-approvals',
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(discountData)
+        body: discountData,
       });
 
-      if (response.ok) {
-        const discount = await response.json();
-        // 0-20% discounts are auto-approved server-side (see /api/discount-approvals
-        // POST) — the server tells us which via data.status, so the flow isn't
-        // blocked waiting on an approval that was never actually required.
-        const resolvedStatus: 'pending' | 'approved' = discount.data?.status === 'approved' ? 'approved' : 'pending';
-        setRetentionData(prev => ({
-          ...prev,
-          discountApprovalId: discount.data?.id || discount.id,
-          discountStatus: resolvedStatus
-        }));
-        window.toast.success(
-          resolvedStatus === 'approved'
-            ? 'Discount applied — 0-20% discounts are auto-approved, no sign-off needed.'
-            : isReapply
-              ? 'Correction submitted. The previous request was replaced and this one now needs Branch Manager or CEO approval.'
-              : 'Discount request submitted. Branch Manager or CEO must approve it in Discount Management before you can continue past the payment stage.'
-        );
-      } else {
-        const errorBody = await response.json().catch(() => null);
-        window.toast.error(errorBody?.error || 'Failed to submit discount request');
-      }
+      const discount = response as { data?: { status?: string; id?: number }; id?: number };
+      // 0-20% discounts are auto-approved server-side (see /api/discount-approvals
+      // POST) — the server tells us which via data.status, so the flow isn't
+      // blocked waiting on an approval that was never actually required.
+      const resolvedStatus: 'pending' | 'approved' = discount.data?.status === 'approved' ? 'approved' : 'pending';
+      setRetentionData(prev => ({
+        ...prev,
+        discountApprovalId: discount.data?.id ?? discount.id ?? prev.discountApprovalId,
+        discountStatus: resolvedStatus
+      }));
+      window.toast.success(
+        resolvedStatus === 'approved'
+          ? 'Discount applied — 0-20% discounts are auto-approved, no sign-off needed.'
+          : isReapply
+            ? 'Correction submitted. The previous request was replaced and this one now needs Branch Manager or CEO approval.'
+            : 'Discount request submitted. Branch Manager or CEO must approve it in Discount Management before you can continue past the payment stage.'
+      );
     } catch (error) {
       console.error('Error requesting discount:', error);
-      window.toast.error('Error requesting discount');
+      window.toast.error(error instanceof ApiRequestError ? error.message : 'Error requesting discount');
     } finally {
       setRequestingDiscount(false);
     }
@@ -1073,32 +1202,28 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
         reassignmentDate: new Date()
       };
 
-      const response = await fetch('/api/lead-reassignments', {
+      const response = await writeMutation.mutateAsync({
+        url: '/api/lead-reassignments',
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(reassignmentData)
+        body: reassignmentData,
       });
 
-      if (response.ok) {
-        const reassignment = await response.json();
-        setRetentionData(prev => ({ ...prev, reassignmentId: reassignment.id }));
-        window.toast.success('Lead reassignment submitted successfully!');
-      } else {
-        window.toast.error('Failed to submit lead reassignment');
-      }
+      const reassignment = response as { id?: number };
+      setRetentionData(prev => ({ ...prev, reassignmentId: reassignment.id ?? prev.reassignmentId }));
+      window.toast.success('Lead reassignment submitted successfully!');
     } catch (error) {
       console.error('Error processing reassignment:', error);
-      window.toast.error('Error processing reassignment');
+      window.toast.error(error instanceof ApiRequestError ? 'Failed to submit lead reassignment' : 'Error processing reassignment');
     }
   };
 
   const submitComplianceApproval = async () => {
     if (retentionData.agreementComplianceStatus === 'approved' || retentionData.agreementComplianceStatus === 'pending') return;
 
-    const response = await fetch('/api/opportunity-compliance-approvals', {
+    const result = await writeMutation.mutateAsync({
+      url: '/api/opportunity-compliance-approvals',
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      body: {
         leadId,
         opportunityId: completedOpportunityId || (lead as any)?.opportunity_id || null,
         signedAgreementUrl: signedAgreementData.documentUrl,
@@ -1111,18 +1236,13 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
         conversationSummary: agreementData.counselorConversationSummary,
         submittedBy: user?.id || lead?.assignTo || 1,
         status: 'pending'
-      })
+      },
     });
 
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({}));
-      throw new Error(error.error || 'Failed to submit signed agreement for compliance review');
-    }
-
-    const result = await response.json();
+    const approvalResult = result as { data?: { id?: number } };
     setRetentionData(prev => ({
       ...prev,
-      complianceApprovalId: result.data?.id || prev.complianceApprovalId,
+      complianceApprovalId: approvalResult.data?.id || prev.complianceApprovalId,
       agreementComplianceStatus: 'pending',
       retentionStatus: 'pending',
     }));
@@ -1130,13 +1250,18 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
 
   const handleRefreshComplianceStatus = async () => {
     try {
-      const response = await fetch(getComplianceApprovalsUrl(initialOpportunityId || completedOpportunityId || Number((lead as any)?.opportunity_id)));
-      if (!response.ok) {
-        window.toast.error('Failed to refresh compliance status');
-        return;
-      }
-
-      const complianceData = await response.json();
+      const opportunityId = initialOpportunityId || completedOpportunityId || Number((lead as any)?.opportunity_id);
+      const complianceData = await fetchOpportunityFlowData<{ data?: Array<{
+        id?: number;
+        status?: RetentionData['agreementComplianceStatus'];
+        reviewedBy?: string;
+        reviewNotes?: string;
+        reviewedAt?: string;
+      }> }>(
+        queryClient,
+        opportunityFlowQueryKeys.compliance(leadId, opportunityId || 0),
+        getComplianceApprovalsUrl(opportunityId),
+      );
       const latestCompliance = complianceData.data?.[0];
       if (!latestCompliance) {
         window.toast.warning('No compliance review found yet.');
@@ -1146,7 +1271,7 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
       const status = latestCompliance.status || 'pending';
       setRetentionData(prev => ({
         ...prev,
-        complianceApprovalId: latestCompliance.id,
+        complianceApprovalId: latestCompliance.id ?? prev.complianceApprovalId,
         agreementComplianceStatus: status,
         retentionStatus: status === 'approved' ? 'approved' : status === 'rejected' ? 'rejected' : 'pending',
         complianceManager: latestCompliance.reviewedBy || prev.complianceManager,
@@ -1164,7 +1289,7 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
       }
     } catch (error) {
       console.error('Error refreshing compliance status:', error);
-      window.toast.error('Error refreshing compliance status');
+      window.toast.error(error instanceof ApiRequestError ? 'Failed to refresh compliance status' : 'Error refreshing compliance status');
     }
   };
 
@@ -1174,20 +1299,27 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
     if (existingOpportunityId) return existingOpportunityId;
     const branchDetails = getLeadBranchDetails(lead as any);
 
-    const existingResponse = await fetch(`/api/opportunities?leadId=${leadId}`);
-    if (existingResponse.ok) {
-      const opportunities = await existingResponse.json();
+    try {
+      const opportunities = await fetchOpportunityFlowData<OpportunityFlowOpportunity[]>(
+        queryClient,
+        opportunityFlowQueryKeys.opportunities(leadId),
+        `/api/opportunities?leadId=${leadId}`,
+      );
       const latestOpportunity = Array.isArray(opportunities) ? opportunities[0] : null;
       if (latestOpportunity?.id) {
         setCompletedOpportunityId(Number(latestOpportunity.id));
         return Number(latestOpportunity.id);
       }
+    } catch {
+      // Create the opportunity when none can be loaded.
     }
 
-    const createResponse = await fetch('/api/lead-to-opportunity', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify((() => {
+    let createResult: Record<string, unknown>;
+    try {
+      createResult = await writeMutation.mutateAsync({
+        url: '/api/lead-to-opportunity',
+        method: 'POST',
+        body: (() => {
         const totalAmount = Number(quotationData.total || effectivePaymentData.totalAmount || 0);
         const paidAmount = Math.min(Math.max(0, Number(effectivePaymentData.paidAmount || 0)), totalAmount);
         const remainingBalance = Math.max(totalAmount - paidAmount, 0);
@@ -1256,16 +1388,17 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
           summary: agreementData.counselorConversationSummary
         }
       };
-      })())
-    });
-
-    if (!createResponse.ok) {
-      const error = await createResponse.json().catch(() => ({}));
-      const details = Array.isArray(error.errors) ? `: ${error.errors.join(', ')}` : error.details ? `: ${error.details}` : '';
-      throw new Error(`${error.error || 'Failed to create opportunity for operations'}${details}`);
+        })(),
+      });
+    } catch (error) {
+      const payload = error instanceof ApiRequestError && error.payload && typeof error.payload === 'object'
+        ? error.payload as { error?: string; errors?: unknown[]; details?: string }
+        : null;
+      const details = Array.isArray(payload?.errors) ? `: ${payload.errors.join(', ')}` : payload?.details ? `: ${payload.details}` : '';
+      throw new Error(`${payload?.error || 'Failed to create opportunity for operations'}${details}`);
     }
 
-    const result = await createResponse.json();
+    const result = createResult as { data?: { opportunity?: { id?: number } } };
     const createdOpportunityId = Number(result.data?.opportunity?.id);
     if (!createdOpportunityId) {
       throw new Error('Opportunity conversion did not return an opportunity ID');
@@ -1280,11 +1413,16 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
     let existingAgreementNumber: string | null = null;
 
     if (!agreementId) {
-      const response = await fetch(`/api/opportunity-agreements?opportunityId=${opportunityId}`);
-      if (response.ok) {
-        const agreements = await response.json();
+      try {
+        const agreements = await fetchOpportunityFlowData<OpportunityFlowAgreementRecord[]>(
+          queryClient,
+          opportunityFlowQueryKeys.agreements(opportunityId),
+          `/api/opportunity-agreements?opportunityId=${opportunityId}`,
+        );
         agreementId = Number(agreements?.[0]?.id || 0) || null;
         existingAgreementNumber = agreements?.[0]?.agreementNumber || null;
+      } catch {
+        // Continue by creating a new agreement when none can be loaded.
       }
     }
 
@@ -1313,31 +1451,31 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
       companyAddress: agreementData.companyAddress || branchDetails.branchAddress,
     };
 
-    const response = await fetch(
-      agreementId ? `/api/opportunity-agreements?id=${agreementId}` : '/api/opportunity-agreements',
-      {
-        method: agreementId ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(agreementId ? payload : {
+    const result = await writeMutation.mutateAsync({
+      url: agreementId ? `/api/opportunity-agreements?id=${agreementId}` : '/api/opportunity-agreements',
+      method: agreementId ? 'PUT' : 'POST',
+      body: agreementId ? payload : {
           ...payload,
           opportunityId,
           agreementNumber: newAgreementNumber,
           status: 'draft',
           createdBy: user?.id || lead?.assignTo || 1,
           uploadedBy: user?.id || lead?.assignTo || 1,
-        }),
-      },
-    );
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Failed to save agreement');
+        },
+    });
+    const agreementResult = result as {
+      data?: { id?: number; agreementNumber?: string };
+      id?: number;
+      agreementNumber?: string;
+    };
 
-    const savedId = Number(result.data?.id || result.id || agreementId || 0);
+    const savedId = Number(agreementResult.data?.id || agreementResult.id || agreementId || 0);
     // On create, the server assigns the real AG/{branch}/{product}/{date}/{seq}
     // number from the new row's own id (it can't be predicted client-side
     // before that id exists) — always prefer whatever it echoes back.
     const savedAgreementNumber = agreementId
-      ? (existingAgreementNumber || result.data?.agreementNumber || agreementData.agreementNumber || null)
-      : (result.data?.agreementNumber || result.agreementNumber || newAgreementNumber);
+      ? (existingAgreementNumber || agreementResult.data?.agreementNumber || agreementData.agreementNumber || null)
+      : (agreementResult.data?.agreementNumber || agreementResult.agreementNumber || newAgreementNumber);
     setAgreementData((current) => ({
       ...current,
       agreementId: savedId || current.agreementId,
@@ -1350,9 +1488,7 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
   const deleteAgreement = async () => {
     const agreementId = agreementData.agreementId;
     if (!agreementId) return;
-    const response = await fetch(`/api/opportunity-agreements?id=${agreementId}`, { method: 'DELETE' });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Failed to delete agreement');
+    await writeMutation.mutateAsync({ url: `/api/opportunity-agreements?id=${agreementId}`, method: 'DELETE' });
     setAgreementData((current) => ({ ...current, agreementId: null, status: 'draft' }));
   };
 
@@ -1378,9 +1514,17 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
       const branchDetails = getLeadBranchDetails(lead as any);
 
       let agreementResult: any = null;
-      const existingAgreementResponse = await fetch(`/api/agreement-generation?opportunityId=${opportunityId}`);
-      if (existingAgreementResponse.ok) {
-        const existingAgreementData = await existingAgreementResponse.json();
+      let existingAgreementData: { data?: any[] } | null = null;
+      try {
+        existingAgreementData = await fetchOpportunityFlowData<{ data?: any[] }>(
+          queryClient,
+          opportunityFlowQueryKeys.generatedAgreement(opportunityId),
+          `/api/agreement-generation?opportunityId=${opportunityId}`,
+        );
+      } catch (error) {
+        if (!(error instanceof ApiRequestError && error.status === 404)) throw error;
+      }
+      if (existingAgreementData) {
         const latestAgreement = Array.isArray(existingAgreementData.data) ? existingAgreementData.data[0] : null;
         if (latestAgreement) {
           // The agreement/receipt must print the client's actual legal name
@@ -1436,10 +1580,10 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
             // later lookup also see it, not just this in-memory value. Best-effort:
             // if this save fails, "Won" can still proceed with the stale content
             // (same as before this fix), rather than blocking retention on it.
-            fetch(`/api/opportunity-agreements?id=${latestAgreement.id}`, {
+            writeMutation.mutateAsync({
+              url: `/api/opportunity-agreements?id=${latestAgreement.id}`,
               method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ content }),
+              body: { content },
             }).catch((err) => console.error('Failed to persist refreshed agreement content:', err));
           }
 
@@ -1467,10 +1611,10 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
         const firstGenInitialPayment = String(Math.min(Math.max(0, Number(paymentData.paidAmount || 0)), Number(firstGenTotalAmount) || 0));
         const firstGenSecondPayment = String(Math.max(0, Number(firstGenTotalAmount) - Number(firstGenInitialPayment)));
 
-        const agreementResponse = await fetch('/api/agreement-generation', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        agreementResult = await writeMutation.mutateAsync({
+          url: '/api/agreement-generation',
+          method: 'POST',
+          body: {
           opportunityId,
           agreementData: {
             agreementType: agreementData.agreementType || 'service_agreement',
@@ -1492,23 +1636,16 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
             companyName: agreementData.companyName || branchDetails.companyName,
             companyAddress: agreementData.companyAddress || branchDetails.branchAddress
           },
-          templateId: null
-        })
-      });
-
-        if (!agreementResponse.ok) {
-          const agreementError = await agreementResponse.json();
-          throw new Error(agreementError.error || 'Failed to generate agreement');
-        }
-
-        agreementResult = await agreementResponse.json();
+            templateId: null,
+          },
+        });
       }
 
       // Update opportunity status to won
-      const opportunityStatusResponse = await fetch(`/api/opportunities/${opportunityId}`, {
+      await writeMutation.mutateAsync({
+        url: `/api/opportunities/${opportunityId}`,
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           status: 'won',
           actualCloseDate: new Date(),
           actualValue: quotationData.total || parseFloat(prospectData.estimatedValue) || 0,
@@ -1520,19 +1657,14 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
           agreementSigned: true,
           paymentReceived: true,
           documentsVerified: true
-        })
+        },
       });
-
-      if (!opportunityStatusResponse.ok) {
-        const opportunityStatusError = await opportunityStatusResponse.json().catch(() => ({}));
-        throw new Error(opportunityStatusError.error || 'Failed to update opportunity status');
-      }
       setCompletedOpportunityId(opportunityId);
 
-      const leadStatusResponse = await fetch(`/api/leads/${leadId}`, {
+      await writeMutation.mutateAsync({
+        url: `/api/leads/${leadId}`,
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           status: 'retained',
           convet: 'Client',
           opportunity_status: 'won',
@@ -1540,13 +1672,8 @@ export default function OpportunityFlowWizard({ leadId, initialStage, initialOpp
           opportunity_id: opportunityId,
           conversion_date: localToday(),
           conversion_reason: 'Successfully converted and retained client'
-        })
+        },
       });
-
-      if (!leadStatusResponse.ok) {
-        const leadStatusError = await leadStatusResponse.json().catch(() => ({}));
-        throw new Error(leadStatusError.error || 'Failed to update lead status after opportunity conversion');
-      }
 
       // Update stages
       const updatedStages = stages.map(stage =>
@@ -1972,6 +2099,8 @@ function validateStage(
 // Stage Components
 function ProspectStage({ lead, data, setData, onLeadUpdated, onSaveProspect, onNext, feeData, feeLoading, paymentType, setPaymentType, getFeePackageTotals }: any) {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const writeMutation = useOpportunityFlowWriteMutation();
   const { statuses: leadStatuses } = useLeadStatuses();
   // Same rule as the Edit Lead page and the PUT /api/leads/[id] server-side
   // check: once a lead is in the CRM, only Branch Manager/CEO may change its
@@ -1989,6 +2118,32 @@ function ProspectStage({ lead, data, setData, onLeadUpdated, onSaveProspect, onN
   const [remarksTotal, setRemarksTotal] = useState(0);
   const [loadingRemarks, setLoadingRemarks] = useState(false);
   const [loadingMoreRemarks, setLoadingMoreRemarks] = useState(false);
+  const activityQuery = useQuery({
+    queryKey: ['opportunity-flow-wizard', 'activity', Number(lead?.id || 0), 0, REMARKS_PAGE_SIZE],
+    enabled: Boolean(lead?.id),
+    staleTime: 0,
+    retry: false,
+    queryFn: ({ signal }) => apiClient<{
+      activityLog?: Array<{ id: number; action: string; remark: string; actorName?: string; created_at: string }>;
+      activityLogTotal?: number;
+    }>(`/api/leads/${lead.id}/activity?sections=activityLog&remarksLimit=${REMARKS_PAGE_SIZE}&remarksOffset=0`, { signal, cache: 'no-store' }),
+  });
+  const programCountryId = leadDraft.country_interest;
+  const programsQuery = useQuery({
+    queryKey: ['opportunity-flow-wizard', 'programs', programCountryId || 'all'],
+    staleTime: 0,
+    retry: false,
+    queryFn: ({ signal }) => apiClient<Array<{ id: number | string; name: string; validity?: string | null }>>(
+      programCountryId ? `/api/country-programs?countryId=${programCountryId}` : '/api/services',
+      { signal, cache: 'no-store' },
+    ),
+  });
+  const countriesQuery = useQuery({
+    queryKey: ['opportunity-flow-wizard', 'countries'],
+    staleTime: 0,
+    retry: false,
+    queryFn: ({ signal }) => apiClient<{ countries?: Array<{ id: number; name: string }> }>('/api/admin/lookup', { signal, cache: 'no-store' }),
+  });
 
   useEffect(() => {
     if (lead) setLeadDraft(lead);
@@ -2014,27 +2169,28 @@ function ProspectStage({ lead, data, setData, onLeadUpdated, onSaveProspect, onN
   // remarks (sections=activityLog skips the appointments/followUps/legacy-remarks
   // queries this page doesn't use) and only the first page, to keep page load light.
   useEffect(() => {
-    if (!lead?.id) return;
-    let cancelled = false;
-    setLoadingRemarks(true);
-    fetch(`/api/leads/${lead.id}/activity?sections=activityLog&remarksLimit=${REMARKS_PAGE_SIZE}&remarksOffset=0`)
-      .then((r) => r.json())
-      .then((json) => {
-        if (cancelled) return;
-        setRemarksLog(json.activityLog || []);
-        setRemarksTotal(Number(json.activityLogTotal) || 0);
-      })
-      .catch(() => { if (!cancelled) { setRemarksLog([]); setRemarksTotal(0); } })
-      .finally(() => { if (!cancelled) setLoadingRemarks(false); });
-    return () => { cancelled = true; };
-  }, [lead?.id]);
+    setLoadingRemarks(activityQuery.isFetching);
+    if (activityQuery.data) {
+      setRemarksLog(activityQuery.data.activityLog || []);
+      setRemarksTotal(Number(activityQuery.data.activityLogTotal) || 0);
+    } else if (activityQuery.isError) {
+      setRemarksLog([]);
+      setRemarksTotal(0);
+    }
+  }, [activityQuery.data, activityQuery.isError, activityQuery.isFetching]);
 
   const loadMoreRemarks = async () => {
     if (!lead?.id || loadingMoreRemarks) return;
     setLoadingMoreRemarks(true);
     try {
-      const res = await fetch(`/api/leads/${lead.id}/activity?sections=activityLog&remarksLimit=${REMARKS_PAGE_SIZE}&remarksOffset=${remarksLog.length}`);
-      const json = await res.json();
+      const json = await fetchOpportunityFlowData<{
+        activityLog?: Array<{ id: number; action: string; remark: string; actorName?: string; created_at: string }>;
+        activityLogTotal?: number;
+      }>(
+        queryClient,
+        ['opportunity-flow-wizard', 'activity', lead.id, remarksLog.length, REMARKS_PAGE_SIZE],
+        `/api/leads/${lead.id}/activity?sections=activityLog&remarksLimit=${REMARKS_PAGE_SIZE}&remarksOffset=${remarksLog.length}`,
+      );
       setRemarksLog((prev) => [...prev, ...(json.activityLog || [])]);
       setRemarksTotal(Number(json.activityLogTotal) || 0);
     } catch (error) {
@@ -2049,37 +2205,22 @@ function ProspectStage({ lead, data, setData, onLeadUpdated, onSaveProspect, onN
   // Lead form's Program Country -> Program dependency. Falls back to every
   // active service when no country is selected yet.
   useEffect(() => {
-    const loadPrograms = async () => {
-      try {
-        const countryId = leadDraft.country_interest;
-        const url = countryId ? `/api/country-programs?countryId=${countryId}` : '/api/services';
-        const response = await fetch(url);
-        setPrograms(response.ok ? await response.json() : []);
-      } catch (error) {
-        console.error('Error loading programs:', error);
-        setPrograms([]);
-      }
-    };
-    loadPrograms();
-  }, [leadDraft.country_interest]);
-
-  useEffect(() => {
-    fetch('/api/admin/lookup')
-      .then(r => r.json())
-      .then(d => setCountries(d.countries || []))
-      .catch(() => {});
-  }, []);
+    if (programsQuery.data) setPrograms(programsQuery.data);
+    else if (programsQuery.isError) {
+      console.error('Error loading programs:', programsQuery.error);
+      setPrograms([]);
+    }
+  }, [programsQuery.data, programsQuery.error, programsQuery.isError]);
+  useEffect(() => { if (countriesQuery.data) setCountries(countriesQuery.data.countries || []); }, [countriesQuery.data]);
 
   const saveLeadField = async (field: string) => {
     if (!lead?.id) return;
     try {
-      const response = await fetch(`/api/leads/${lead.id}`, {
+      const updatedLead = await writeMutation.mutateAsync({
+        url: `/api/leads/${lead.id}`,
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ [field]: leadDraft[field] ?? '' }),
+        body: { [field]: leadDraft[field] ?? '' },
       });
-      const updatedLead = await response.json();
-      if (!response.ok) throw new Error(updatedLead.error || 'Failed to save field');
       onLeadUpdated(updatedLead);
       setEditingLeadField(null);
     } catch (error) {
@@ -2127,18 +2268,14 @@ function ProspectStage({ lead, data, setData, onLeadUpdated, onSaveProspect, onN
     try {
       // Save status and priority to lead record
       if (lead?.id && (leadDraft.status || leadDraft.priority)) {
-        const leadUpdateRes = await fetch(`/api/leads/${lead.id}`, {
+        await writeMutation.mutateAsync({
+          url: `/api/leads/${lead.id}`,
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+          body: {
             status: leadDraft.status || undefined,
             priority: leadDraft.priority || undefined,
-          }),
+          },
         });
-        if (!leadUpdateRes.ok) {
-          const err = await leadUpdateRes.json().catch(() => ({}));
-          throw new Error(err.error || 'Failed to save status/priority');
-        }
       }
       // onSaveProspect (saveStageData) already shows its own error toast and
       // returns false - rather than throwing - on failure, so a plain
@@ -2164,10 +2301,10 @@ function ProspectStage({ lead, data, setData, onLeadUpdated, onSaveProspect, onN
   const handleContinueToQuotation = async () => {
     if (lead?.id) {
       try {
-        await fetch(`/api/leads/${lead.id}`, {
+        await writeMutation.mutateAsync({
+          url: `/api/leads/${lead.id}`,
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: leadDraft.status, priority: leadDraft.priority }),
+          body: { status: leadDraft.status, priority: leadDraft.priority },
         });
       } catch (error) {
         console.error('Error saving lead status/priority before continuing:', error);
@@ -2586,12 +2723,15 @@ function QuotationStage({ lead, data, setData, feeData, feeLoading, retentionDat
   // Management) - fetched so the counselor sees the real, current tier
   // instead of an assumed 20/30 split baked into the UI.
   const [tierThresholds, setTierThresholds] = useState<DiscountTierThresholds>(DEFAULT_DISCOUNT_TIER_THRESHOLDS);
+  const tierConfigQuery = useQuery({
+    queryKey: ['opportunity-flow-wizard', 'discount-tier-config'],
+    staleTime: 0,
+    retry: false,
+    queryFn: ({ signal }) => apiClient<{ data?: DiscountTierThresholds }>('/api/discount-approvals/tier-config', { signal, cache: 'no-store' }),
+  });
   useEffect(() => {
-    fetch('/api/discount-approvals/tier-config')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => { if (json?.data) setTierThresholds(json.data); })
-      .catch(() => {});
-  }, []);
+    if (tierConfigQuery.data?.data) setTierThresholds(tierConfigQuery.data.data);
+  }, [tierConfigQuery.data]);
   // Tax treatment depends on the lead's own branch, not the fee's billing
   // currency: Dubai/Abu Dhabi charge 5% VAT, India charges 18% GST, Qatar and
   // Kuwait charge nothing.
@@ -2979,12 +3119,20 @@ function QuotationStage({ lead, data, setData, feeData, feeLoading, retentionDat
 }
 
 function PaymentStage({ lead, data, setData, quotationTotal, quotationTax, quotationDiscount, opportunityId, onEnsureOpportunity, discountPending, discountStatus, onRefreshDiscount, onNext, onPrevious }: any) {
+  const queryClient = useQueryClient();
+  const writeMutation = useOpportunityFlowWriteMutation();
   // Gateway surcharge percentages come from the CEO's CRM Controls, never hard-coded.
   const [surcharges, setSurcharges] = useState<Record<string, string>>({});
   const [payExtra, setPayExtra] = useState(false);
+  const settingsQuery = useQuery({
+    queryKey: ['opportunity-flow-wizard', 'app-settings'],
+    staleTime: 0,
+    retry: false,
+    queryFn: ({ signal }) => apiClient<{ settings?: Record<string, string> }>('/api/admin/app-settings', { signal, cache: 'no-store' }),
+  });
   useEffect(() => {
-    fetch('/api/admin/app-settings').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j?.settings) setSurcharges(j.settings); }).catch(() => {});
-  }, []);
+    if (settingsQuery.data?.settings) setSurcharges(settingsQuery.data.settings);
+  }, [settingsQuery.data]);
   const surchargeKey = surchargeSettingKey(data.paymentMethod);
   const surchargePercent = surchargeKey ? Number(surcharges[surchargeKey]) || 0 : 0;
   const surchargeAmount = payExtra && surchargePercent > 0 ? Math.round(((Number(data.paidAmount) || 0) * surchargePercent) / 100 * 100) / 100 : 0;
@@ -3049,26 +3197,27 @@ function PaymentStage({ lead, data, setData, quotationTotal, quotationTax, quota
   // from view, and the user can be misled into clicking Save again - which
   // takes the "opportunity already exists" branch below and POSTs /api/receipts
   // unconditionally, creating a genuine duplicate payment/receipt.
+  const paymentsQuery = useQuery({
+    queryKey: opportunityFlowQueryKeys.payments(Number(opportunityId || 0)),
+    enabled: Boolean(opportunityId && !receipt),
+    staleTime: 0,
+    retry: false,
+    queryFn: ({ signal }) => apiClient<Array<Record<string, unknown>> | { data?: Array<Record<string, unknown>> }>(
+      `/api/opportunity-payments?opportunityId=${opportunityId}&_=${Date.now()}`,
+      { signal, cache: 'no-store' },
+    ),
+  });
   useEffect(() => {
-    if (!opportunityId || receipt) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/opportunity-payments?opportunityId=${opportunityId}&_=${Date.now()}`, { cache: 'no-store' });
-        if (!res.ok) return;
-        const payments = await res.json();
-        const latestPayment = Array.isArray(payments) ? payments[0] : payments?.data?.[0];
-        if (latestPayment && !cancelled) {
-          const normalizedPayment = normalizeReceiptForUi(latestPayment);
-          setReceipt(normalizedPayment);
-          syncPaymentDataFromReceipt(normalizedPayment);
-        }
-      } catch (error) {
-        console.error('Error re-hydrating receipt:', error);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [opportunityId]);
+    const response = paymentsQuery.data;
+    const latestPayment = Array.isArray(response) ? response[0] : response?.data?.[0];
+    if (latestPayment) {
+      const normalizedPayment = normalizeReceiptForUi(latestPayment);
+      setReceipt(normalizedPayment);
+      syncPaymentDataFromReceipt(normalizedPayment);
+    } else if (paymentsQuery.isError) {
+      console.error('Error re-hydrating receipt:', paymentsQuery.error);
+    }
+  }, [paymentsQuery.data, paymentsQuery.error, paymentsQuery.isError]);
 
   // The re-hydration effect above only runs once (it bails out once `receipt`
   // is set), so a receipt that gets verified by Accounts *after* it was
@@ -3079,9 +3228,11 @@ function PaymentStage({ lead, data, setData, quotationTotal, quotationTax, quota
     if (!opportunityId) return;
     setCheckingStatus(true);
     try {
-      const res = await fetch(`/api/opportunity-payments?opportunityId=${opportunityId}&_=${Date.now()}`, { cache: 'no-store' });
-      if (!res.ok) throw new Error('Failed to check verification status');
-      const payments = await res.json();
+      const payments = await fetchOpportunityFlowData<Array<Record<string, unknown>> | { data?: Array<Record<string, unknown>> }>(
+        queryClient,
+        opportunityFlowQueryKeys.payments(Number(opportunityId)),
+        `/api/opportunity-payments?opportunityId=${opportunityId}&_=${Date.now()}`,
+      );
       const list = Array.isArray(payments) ? payments : payments?.data || [];
       const latestPayment = receipt
         ? list.find((p: any) => p.id === receipt.id || p.paymentNumber === receipt.paymentNumber) || list[0]
@@ -3167,18 +3318,21 @@ function PaymentStage({ lead, data, setData, quotationTotal, quotationTax, quota
         // /api/lead-to-opportunity, which already recorded this exact payment
         // (it reads the same paymentData this stage holds) — fetch that
         // record back instead of submitting a second, duplicate payment.
-        const payRes = await fetch(`/api/opportunity-payments?opportunityId=${ensuredOpportunityId}`);
-        const payments = await payRes.json();
+        const payments = await fetchOpportunityFlowData<Array<Record<string, unknown>>>(
+          queryClient,
+          opportunityFlowQueryKeys.payments(Number(ensuredOpportunityId)),
+          `/api/opportunity-payments?opportunityId=${ensuredOpportunityId}`,
+        );
         const latestPayment = Array.isArray(payments) ? payments[0] : null;
         const normalizedPayment = latestPayment ? normalizeReceiptForUi(latestPayment) : null;
         setReceipt(normalizedPayment);
         if (normalizedPayment) syncPaymentDataFromReceipt(normalizedPayment);
         window.toast.success(`Receipt ${normalizedPayment?.paymentNumber || ''} created successfully!`);
       } else {
-        const res = await fetch('/api/receipts', {
+        const json = await writeMutation.mutateAsync({
+          url: '/api/receipts',
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+          body: {
             leadId: lead.id,
             opportunityId: ensuredOpportunityId,
             paymentData: {
@@ -3202,14 +3356,15 @@ function PaymentStage({ lead, data, setData, quotationTotal, quotationTax, quota
               discountAmount: Number(quotationDiscount) || 0,
               notes: '',
             },
-          }),
+          },
         });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || 'Failed to create receipt');
-        const normalizedPayment = normalizeReceiptForUi(json.data?.receipt || json.data || json);
+        const receiptResult = json as {
+          data?: { receipt?: Record<string, unknown>; receiptNumber?: string } & Record<string, unknown>;
+        } & Record<string, unknown>;
+        const normalizedPayment = normalizeReceiptForUi(receiptResult.data?.receipt || receiptResult.data || receiptResult);
         setReceipt(normalizedPayment);
         syncPaymentDataFromReceipt(normalizedPayment);
-        window.toast.success(`Receipt ${json.data?.receipt?.receiptNumber || ''} created successfully!`);
+        window.toast.success(`Receipt ${receiptResult.data?.receipt?.receiptNumber || ''} created successfully!`);
       }
     } catch (error: any) {
       console.error('Error saving payment:', error);
@@ -3600,35 +3755,53 @@ function AccountsStage({ lead, leadId, opportunityId, onNext, onPrevious }: any)
   const [refreshing, setRefreshing] = useState(false);
   const [printingId, setPrintingId] = useState<number | null>(null);
 
-  const fetchPayments = async (isManualRefresh = false) => {
-    if (isManualRefresh) setRefreshing(true);
-    try {
+  const paymentOpportunityId = Number(opportunityId || lead?.opportunity_id || 0) || null;
+  const paymentsQuery = useQuery({
+    queryKey: ['opportunity-flow-wizard', 'accounts-payments', Number(leadId), paymentOpportunityId || 0],
+    staleTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
       let resolvedOpportunityId = Number(opportunityId || lead?.opportunity_id || 0) || null;
       if (!resolvedOpportunityId) {
-        const oppRes = await fetch(`/api/opportunities?leadId=${leadId}&_=${Date.now()}`, { cache: 'no-store' });
-        const opps = await oppRes.json();
+        const opps = await apiClient<OpportunityFlowOpportunity[]>(
+          `/api/opportunities?leadId=${leadId}&_=${Date.now()}`,
+          { signal, cache: 'no-store' },
+        );
         const opp = Array.isArray(opps) ? opps[0] : null;
         resolvedOpportunityId = opp?.id ? Number(opp.id) : null;
       }
-      if (!resolvedOpportunityId) {
-        setPayments([]);
-        return;
-      }
+      if (!resolvedOpportunityId) return [];
 
-      const payRes = await fetch(`/api/opportunity-payments?opportunityId=${resolvedOpportunityId}&_=${Date.now()}`, { cache: 'no-store' });
-      const pays = await payRes.json();
+      const pays = await apiClient<Array<Record<string, unknown>> | { data?: Array<Record<string, unknown>> }>(
+        `/api/opportunity-payments?opportunityId=${resolvedOpportunityId}&_=${Date.now()}`,
+        { signal, cache: 'no-store' },
+      );
       const list = Array.isArray(pays) ? pays : pays.data || [];
 
       // Keep the wizard in sync with the Accounts team's verification screen:
       // both `accountantStatus` and `status` have been used historically for
       // review state, and receiptNumber is often stored as paymentNumber.
-      setPayments(list.map((p: any) => ({
+      return list.map((p: any) => ({
         ...p,
         accountantStatus: p.accountantStatus || (p.status === 'verified' || p.status === 'rejected' ? p.status : 'pending'),
         receiptNumber: p.receiptNumber || p.paymentNumber,
         paidAmount: p.paidAmount ?? p.amount ?? 0,
         remainingBalance: p.remainingBalance ?? p.balanceAmount ?? 0,
-      })));
+      }));
+    },
+  });
+
+  useEffect(() => {
+    setLoading(paymentsQuery.isLoading || paymentsQuery.isFetching);
+    if (paymentsQuery.data) setPayments(paymentsQuery.data);
+    if (paymentsQuery.isError) console.error('Error fetching payments:', paymentsQuery.error);
+  }, [paymentsQuery.data, paymentsQuery.error, paymentsQuery.isError, paymentsQuery.isFetching, paymentsQuery.isLoading]);
+
+  const fetchPayments = async (isManualRefresh = false) => {
+    if (isManualRefresh) setRefreshing(true);
+    try {
+      const result = await paymentsQuery.refetch();
+      if (result.error) throw result.error;
     } catch (err) {
       console.error('Error fetching payments:', err);
     } finally {
@@ -3636,11 +3809,6 @@ function AccountsStage({ lead, leadId, opportunityId, onNext, onPrevious }: any)
       if (isManualRefresh) setRefreshing(false);
     }
   };
-
-  useEffect(() => {
-    fetchPayments();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leadId, opportunityId]);
 
   const printReceiptPDF = (p: any) => {
     setPrintingId(p.id);
@@ -3823,6 +3991,7 @@ function AccountsStage({ lead, leadId, opportunityId, onNext, onPrevious }: any)
 }
 
 function DocumentsStage({ lead, leadId, onLeadUpdated, data, setData, opportunityId: initialOpportunityId, onEnsureOpportunity, uploadedBy, paymentProofFile, onNext, onPrevious }: any) {
+  const writeMutation = useOpportunityFlowWriteMutation();
   const [saving, setSaving] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<Record<string, 'idle' | 'uploading' | 'done' | 'error'>>({});
 
@@ -3854,10 +4023,10 @@ function DocumentsStage({ lead, leadId, onLeadUpdated, data, setData, opportunit
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
     const blob = await uploadFileToBlob(file, `opportunity-documents/${oppId}/${category}/${Date.now()}_${safeName}`);
 
-    const res = await fetch('/api/opportunity-documents', {
+    const result = await writeMutation.mutateAsync({
+      url: '/api/opportunity-documents',
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+      body: {
         opportunityId: oppId,
         documentType: category,
         documentName: file.name,
@@ -3869,14 +4038,9 @@ function DocumentsStage({ lead, leadId, onLeadUpdated, data, setData, opportunit
         status: 'uploaded',
         required: true,
         uploadedBy: uploadedBy || 1,
-      }),
+      },
     });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || `Upload failed for ${file.name}`);
-    }
-    const result = await res.json();
-    return result.filePath || blob.url;
+    return (result as { filePath?: string }).filePath || blob.url;
   };
 
   const handleSave = async () => {
@@ -3888,19 +4052,14 @@ function DocumentsStage({ lead, leadId, onLeadUpdated, data, setData, opportunit
       // opportunity-document row, so they're saved via the same lead-update
       // endpoint the Edit Lead page uses rather than /api/opportunity-documents.
       if (leadId) {
-        const leadUpdateRes = await fetch(`/api/leads/${leadId}`, {
+        const updatedLead = await writeMutation.mutateAsync({
+          url: `/api/leads/${leadId}`,
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ passportNumber: data.passportNumber, clientActualName: data.clientActualName }),
+          body: { passportNumber: data.passportNumber, clientActualName: data.clientActualName },
         });
-        if (!leadUpdateRes.ok) {
-          const err = await leadUpdateRes.json().catch(() => ({}));
-          throw new Error(err.error || 'Failed to save passport number and client actual name');
-        }
         // Keep the wizard's lead state in sync so the client's actual name is
         // immediately available to the Agreement/Signed Agreement stages and
         // any receipt printed afterward, without needing a full page reload.
-        const updatedLead = await leadUpdateRes.json();
         onLeadUpdated?.(updatedLead);
       }
 
@@ -4091,26 +4250,31 @@ function DocumentsStage({ lead, leadId, onLeadUpdated, data, setData, opportunit
 
 function AgreementStage({ lead, data, setData, quotationData, paidAmount, programValidity, opportunityId, onSaveAgreement, onDeleteAgreement, onNext, onPrevious }: any) {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const canDelete = isCeo(user as any);
   const [saving, setSaving] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [summarizing, setSummarizing] = useState(false);
+  const summarizeMutation = useMutation({
+    mutationFn: (id: number) => apiClient<{ summary?: string; error?: string }>(`/api/leads/${id}/summarize-case`, {
+      method: 'POST',
+    }),
+  });
   const counselorSummaryLength = data.counselorConversationSummary.trim().length;
 
   const handleSummarizeCase = async () => {
     if (!lead?.id) return;
     setSummarizing(true);
     try {
-      const response = await fetch(`/api/leads/${lead.id}/summarize-case`, { method: 'POST' });
-      const result = await response.json().catch(() => ({}));
-      if (response.ok && result.summary) {
+      const result = await summarizeMutation.mutateAsync(Number(lead.id));
+      if (result.summary) {
         setData({ ...data, counselorConversationSummary: result.summary });
       } else {
         window.toast.error(result.error || 'Failed to generate a summary.');
       }
     } catch (error) {
       console.error('Error summarizing case:', error);
-      window.toast.error('Failed to generate a summary.');
+      window.toast.error(error instanceof Error ? error.message : 'Failed to generate a summary.');
     } finally {
       setSummarizing(false);
     }
@@ -4237,10 +4401,21 @@ function AgreementStage({ lead, data, setData, quotationData, paidAmount, progra
     if (!num) return;
     setLookupLoading(true);
     try {
-      const res = await fetch(`/api/opportunity-agreements?agreementNumber=${encodeURIComponent(num)}`);
-      if (!res.ok) throw new Error('Not found');
-      const json = await res.json();
-      const agr = Array.isArray(json.data) ? json.data[0] : json.data ?? json;
+      const json = await fetchOpportunityFlowData<{
+        data?: OpportunityFlowAgreementRecord[] | OpportunityFlowAgreementRecord;
+      } | OpportunityFlowAgreementRecord[] | OpportunityFlowAgreementRecord>(
+        queryClient,
+        ['opportunity-flow-wizard', 'agreement-number', num],
+        `/api/opportunity-agreements?agreementNumber=${encodeURIComponent(num)}`,
+      );
+      let agr: OpportunityFlowAgreementRecord | undefined;
+      if (Array.isArray(json)) {
+        agr = json[0];
+      } else if ('data' in json) {
+        agr = Array.isArray(json.data) ? json.data[0] : json.data;
+      } else {
+        agr = json as OpportunityFlowAgreementRecord;
+      }
       if (!agr) { window.toast.warning(`No agreement found with number: ${num}`); return; }
       setData((prev: AgreementData) => ({
         ...prev,
@@ -4440,6 +4615,7 @@ function AgreementStage({ lead, data, setData, quotationData, paidAmount, progra
 }
 
 function SignedAgreementStage({ lead, data, setData, opportunityId, uploadedBy, complianceStatus, onSubmitCompliance, onNext, onPrevious }: any) {
+  const writeMutation = useOpportunityFlowWriteMutation();
   const [uploading, setUploading] = useState(false);
   const [submittingCompliance, setSubmittingCompliance] = useState(false);
   const [submittedUrl, setSubmittedUrl] = useState<string | null>(null);
@@ -4455,10 +4631,10 @@ function SignedAgreementStage({ lead, data, setData, opportunityId, uploadedBy, 
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const blob = await uploadFileToBlob(file, `opportunity-documents/${opportunityId}/signed_agreement/${Date.now()}_${safeName}`);
 
-      const res = await fetch('/api/opportunity-documents', {
+      const result = await writeMutation.mutateAsync({
+        url: '/api/opportunity-documents',
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           opportunityId,
           documentType: 'signed_agreement',
           documentName: file.name,
@@ -4470,16 +4646,12 @@ function SignedAgreementStage({ lead, data, setData, opportunityId, uploadedBy, 
           status: 'uploaded',
           required: true,
           uploadedBy: uploadedBy || 1,
-        }),
+        },
       });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Upload failed');
-      }
-      const result = await res.json();
+      const documentResult = result as { filePath?: string };
       setData({
         ...data,
-        documentUrl: result.filePath || blob.url,
+        documentUrl: documentResult.filePath || blob.url,
         uploadedTocrm: true,
       });
     } catch (err) {

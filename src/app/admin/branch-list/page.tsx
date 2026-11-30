@@ -2,6 +2,8 @@
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { apiClient } from '@/lib/apiClient'
 import { useSortableData } from '@/components/ui/sortable-th'
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList'
 import { Button } from '@/components/ui/button'
@@ -41,29 +43,19 @@ interface Branch {
 }
 
 export default function BranchListPage() {
-  const [branches, setBranches] = useState<Branch[]>([])
-  const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
   const [regionFilter, setRegionFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
-
+  const branchesQuery = useQuery({
+    queryKey: ['admin', 'branches'],
+    queryFn: () => apiClient<{ branches: Branch[] }>('/api/branches'),
+    retry: false,
+  })
+  const branches = branchesQuery.data?.branches ?? []
+  const loading = branchesQuery.isPending
   useEffect(() => {
-    fetchBranches()
-  }, [])
-
-  const fetchBranches = async () => {
-    try {
-      const response = await fetch('/api/branches')
-      if (response.ok) {
-        const data = await response.json()
-        setBranches(data.branches)
-      }
-    } catch (error) {
-      console.error('Error fetching branches:', error)
-    } finally {
-      setLoading(false)
-    }
-  }
+    if (branchesQuery.error) console.error('Error fetching branches:', branchesQuery.error)
+  }, [branchesQuery.error])
 
   const getStatusBadge = (status: number) => {
     return status === 1 

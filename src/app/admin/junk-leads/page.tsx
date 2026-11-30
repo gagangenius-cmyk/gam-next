@@ -1,6 +1,7 @@
 'use client';
-
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 
 interface JunkLead {
   id: number;
@@ -19,35 +20,25 @@ const PAGE_SIZE = 50;
 
 // Leads a counselor marked Junk. Marking a lead Junk closes it, so it drops out of the working lists and lands here.
 export default function JunkLeadsPage() {
-  const [rows, setRows] = useState<JunkLead[]>([]);
-  const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
+  const junkLeadsQuery = useQuery({
+  queryKey: ['admin', 'junk-leads', { page, from, to, search: search.trim() }],
+  queryFn: async () => {
       const p = new URLSearchParams({ page: String(page), limit: String(PAGE_SIZE) });
       if (from) p.set('from', from);
       if (to) p.set('to', to);
       if (search.trim()) p.set('search', search.trim());
-      const res = await fetch(`/api/admin/junk-leads?${p}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to load junk leads');
-      setRows(json.rows);
-      setTotal(json.total);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load junk leads');
-    } finally {
-      setLoading(false);
-    }
-  }, [page, from, to, search]);
-  useEffect(() => { load(); }, [load]);
+      return apiClient<{ rows: JunkLead[]; total: number }>(`/api/admin/junk-leads?${p}`);
+  },
+  retry: false,
+  });
+  const rows = junkLeadsQuery.data?.rows ?? [];
+  const total = junkLeadsQuery.data?.total ?? 0;
+  const loading = junkLeadsQuery.isPending || junkLeadsQuery.isFetching;
+  const error = junkLeadsQuery.error instanceof Error ? junkLeadsQuery.error.message : '';
 
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const field = 'rounded-md border border-slate-300 px-3 py-2 text-sm';

@@ -2,6 +2,8 @@
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { CrmB2b, CrmB2bAttributes } from '@/models';
@@ -12,8 +14,7 @@ import { Eye, Pencil, Trash2, Building2 } from 'lucide-react';
 export default function B2BManagement() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [b2bCompanies, setB2bCompanies] = useState<CrmB2bAttributes[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCompany, setSelectedCompany] = useState<CrmB2bAttributes | null>(null);
   const [showModal, setShowModal] = useState(false);
@@ -24,29 +25,23 @@ export default function B2BManagement() {
     created_by: 1,
   });
 
-  useEffect(() => {
-    fetchB2bCompanies();
-  }, []);
-
   const normalizeCompany = (company: any): CrmB2bAttributes => ({
     ...company,
     created: company.created ? new Date(company.created) : new Date(),
   });
-
-  const fetchB2bCompanies = async () => {
-    try {
-      setLoading(true);
-      const response = await fetch('/api/admin/b2b?limit=100');
-      const data = await response.json();
-      if (response.ok) {
-        setB2bCompanies((data.data || []).map(normalizeCompany));
-      }
-    } catch (error) {
-      console.error('Error fetching B2B companies:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const companiesQuery = useQuery({
+    queryKey: ['admin', 'b2b', { limit: 100 }],
+    queryFn: async () => {
+      const data = await apiClient<{ data?: any[] }>('/api/admin/b2b?limit=100');
+      return (data.data || []).map(normalizeCompany);
+    },
+    retry: false,
+  });
+  const b2bCompanies = companiesQuery.data ?? [];
+  const loading = companiesQuery.isPending;
+  useEffect(() => {
+    if (companiesQuery.error) console.error('Error fetching B2B companies:', companiesQuery.error);
+  }, [companiesQuery.error]);
 
   const filteredCompanies = b2bCompanies.filter(company =>
     company.name.toLowerCase().includes(searchTerm.toLowerCase())
@@ -70,39 +65,56 @@ export default function B2BManagement() {
 
   const handleAddCompany = async () => {
     if (newCompany.name.trim()) {
-      const response = await fetch('/api/admin/b2b', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...newCompany, name: newCompany.name.trim() }),
-      });
-      if (!response.ok) return;
-      await fetchB2bCompanies();
-      setNewCompany({
-        name: '',
-        status: 1,
-        created_by: 1,
-      });
-      setShowAddModal(false);
+      try {
+        await createCompanyMutation.mutateAsync({ ...newCompany, name: newCompany.name.trim() });
+        setNewCompany({ name: '', status: 1, created_by: 1 });
+        setShowAddModal(false);
+      } catch {
+        return;
+      }
     }
   };
-
   const handleEditCompany = async (id: number, updatedName: string, updatedStatus: number) => {
-    await fetch('/api/admin/b2b', {
+    try {
+      await updateCompanyMutation.mutateAsync({ id, name: updatedName, status: updatedStatus });
+    } catch {
+      // The legacy handler closes the editor regardless of the response status.
+    } finally {
+      setShowModal(false);
+      setSelectedCompany(null);
+    }
+  };
+  const handleDeleteCompany = async (id: number) => {
+    try {
+      await deleteCompanyMutation.mutateAsync(id);
+    } catch {
+      // The legacy handler closes the details modal regardless of the response status.
+    } finally {
+      setShowModal(false);
+      setSelectedCompany(null);
+    }
+  };
+  const invalidateCompanies = () => queryClient.invalidateQueries({ queryKey: ['admin', 'b2b'] });
+  const createCompanyMutation = useMutation({
+    mutationFn: (company: typeof newCompany) => apiClient('/api/admin/b2b', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(company),
+    }),
+    onSuccess: invalidateCompanies,
+  });
+  const updateCompanyMutation = useMutation({
+    mutationFn: (company: { id: number; name: string; status: number }) => apiClient('/api/admin/b2b', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, name: updatedName, status: updatedStatus }),
-    });
-    await fetchB2bCompanies();
-    setShowModal(false);
-    setSelectedCompany(null);
-  };
-
-  const handleDeleteCompany = async (id: number) => {
-    await fetch(`/api/admin/b2b?id=${id}`, { method: 'DELETE' });
-    await fetchB2bCompanies();
-    setShowModal(false);
-    setSelectedCompany(null);
-  };
+      body: JSON.stringify(company),
+    }),
+    onSuccess: invalidateCompanies,
+  });
+  const deleteCompanyMutation = useMutation({
+    mutationFn: (id: number) => apiClient(`/api/admin/b2b?id=${id}`, { method: 'DELETE' }),
+    onSuccess: invalidateCompanies,
+  });
 
   const getStatusColor = (status: number) => {
     return status === 1 ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800';

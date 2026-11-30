@@ -1,6 +1,7 @@
 'use client';
-
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { ListChecks, Search, ChevronLeft, ChevronRight, Info } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -33,36 +34,30 @@ const formatDateTime = (value: string) => {
 
 export default function AuditLogPage() {
   const { token } = useAuth();
-  const [rows, setRows] = useState<AuditEntry[]>([]);
-  const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [total, setTotal] = useState(0);
   const [entityType, setEntityType] = useState('');
   const [search, setSearch] = useState('');
   const [expandedId, setExpandedId] = useState<number | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
+  const auditLogQuery = useQuery({
+    queryKey: ['admin', 'audit-log', { page, entityType, search: search.trim() }],
+    queryFn: async () => {
       const params = new URLSearchParams({ page: String(page), limit: '25' });
       if (entityType) params.set('entityType', entityType);
       if (search.trim()) params.set('search', search.trim());
-      const res = await fetch(`/api/audit-log?${params}`, {
+      return apiClient<{
+        data?: AuditEntry[];
+        pagination?: { totalPages?: number; total?: number };
+      }>(`/api/audit-log?${params}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
-      const data = await res.json();
-      if (res.ok) {
-        setRows(data.data || []);
-        setTotalPages(data.pagination?.totalPages || 1);
-        setTotal(data.pagination?.total || 0);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [page, entityType, search, token]);
-
-  useEffect(() => { load(); }, [load]);
+    },
+    enabled: !!token,
+    retry: false,
+  });
+  const rows = auditLogQuery.data?.data ?? [];
+  const loading = auditLogQuery.isPending || auditLogQuery.isFetching;
+  const totalPages = auditLogQuery.data?.pagination?.totalPages || 1;
+  const total = auditLogQuery.data?.pagination?.total || 0;
 
   return (
     <div className="p-6 space-y-4">

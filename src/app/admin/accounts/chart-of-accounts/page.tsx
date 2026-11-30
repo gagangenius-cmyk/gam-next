@@ -1,12 +1,14 @@
 'use client';
-
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useMemo } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useAuth } from '@/contexts/AuthContext';
 import { isCeo } from '@/lib/roleChecks';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { Pencil, Power, Trash2, Landmark } from 'lucide-react';
+import { apiClient } from '@/lib/apiClient';
+import { accountsQueryKeys } from '../queryKeys';
 
 interface CoaAccount {
   id: number; code: string; name: string; group_name: string; nature: 'DR' | 'CR'; status: number;
@@ -16,33 +18,55 @@ const emptyForm = { code: '', name: '', group_name: '', nature: 'DR' as 'DR' | '
 
 export default function ChartOfAccountsPage() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const canDelete = isCeo(user as any);
-
-  const [accounts, setAccounts] = useState<CoaAccount[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingAccount, setEditingAccount] = useState<CoaAccount | null>(null);
   const [formData, setFormData] = useState(emptyForm);
   const [formError, setFormError] = useState('');
-  const [formBusy, setFormBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const res = await fetch('/api/admin/accounts/coa');
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || 'Failed to load chart of accounts');
-      setAccounts(result.data);
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
+  const accountsQuery = useQuery({
+    queryKey: accountsQueryKeys.chartOfAccounts(),
+    queryFn: async ({ signal }) => {
+      const result = await apiClient<{ data: CoaAccount[] }>('/api/admin/accounts/coa', { signal });
+      return result.data;
+    },
+  });
+  const accounts = accountsQuery.data ?? [];
+  const loading = accountsQuery.isPending;
+  const error = accountsQuery.error instanceof Error ? accountsQuery.error.message : '';
+  const invalidateAccounts = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: accountsQueryKeys.chartOfAccounts() }),
+      queryClient.invalidateQueries({ queryKey: accountsQueryKeys.expenses() }),
+      queryClient.invalidateQueries({ queryKey: accountsQueryKeys.pnl() }),
+    ]);
+  };
+  const saveMutation = useMutation({
+    mutationFn: ({ isEdit, body }: { isEdit: boolean; body: Record<string, unknown> }) => apiClient(
+      '/api/admin/accounts/coa',
+      {
+        method: isEdit ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+    ),
+    onSuccess: async () => {
+      closeForm();
+      await invalidateAccounts();
+    },
+  });
+  const toggleMutation = useMutation({
+    mutationFn: (a: CoaAccount) => apiClient('/api/admin/accounts/coa', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: a.id, status: a.status === 1 ? 0 : 1 }),
+    }),
+    onSuccess: invalidateAccounts,
+  });
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiClient(`/api/admin/accounts/coa?id=${id}`, { method: 'DELETE' }),
+    onSuccess: invalidateAccounts,
+  });
 
   const grouped = useMemo(() => {
     const map = new Map<string, CoaAccount[]>();
@@ -64,41 +88,24 @@ export default function ChartOfAccountsPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
-    setFormBusy(true);
     try {
       const isEdit = !!editingAccount;
       const body = isEdit ? { id: editingAccount!.id, ...formData } : formData;
-      const res = await fetch('/api/admin/accounts/coa', {
-        method: isEdit ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const result = await res.json();
-      if (!res.ok) { setFormError(result.error || 'Failed to save'); return; }
-      closeForm();
-      load();
-    } catch {
-      setFormError('Network error');
-    } finally {
-      setFormBusy(false);
+      await saveMutation.mutateAsync({ isEdit, body });
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Network error');
     }
   };
 
-  const handleToggleStatus = async (a: CoaAccount) => {
-    await fetch('/api/admin/accounts/coa', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: a.id, status: a.status === 1 ? 0 : 1 }),
-    });
-    load();
-  };
+  const handleToggleStatus = (a: CoaAccount) => toggleMutation.mutate(a);
 
   const handleDelete = async (id: number) => {
     if (!confirm('Delete this account? This only works if no expenses reference it.')) return;
-    const res = await fetch(`/api/admin/accounts/coa?id=${id}`, { method: 'DELETE' });
-    const result = await res.json();
-    if (res.ok) load();
-    else alert(result.error || 'Failed to delete');
+    try {
+      await deleteMutation.mutateAsync(id);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : 'Failed to delete');
+    }
   };
 
   return (
@@ -186,8 +193,8 @@ export default function ChartOfAccountsPage() {
               {formError && <p className="text-sm text-red-600">{formError}</p>}
               <div className="flex justify-end gap-3 pt-2">
                 <button type="button" onClick={closeForm} className="px-4 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50">Cancel</button>
-                <button type="submit" disabled={formBusy} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
-                  {formBusy ? 'Saving…' : editingAccount ? 'Update Account' : 'Create Account'}
+                <button type="submit" disabled={saveMutation.isPending} className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm hover:bg-blue-700 disabled:opacity-50">
+                  {saveMutation.isPending ? 'Saving…' : editingAccount ? 'Update Account' : 'Create Account'}
                 </button>
               </div>
             </form>

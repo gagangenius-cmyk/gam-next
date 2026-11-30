@@ -1,9 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X, Mail, Loader2, CheckCircle, AlertTriangle, Clock } from 'lucide-react';
+import { apiClient } from '@/lib/apiClient';
 
 interface TemplateOption { id: number; name: string; category: string | null }
+interface TemplatesResponse {
+  success: boolean;
+  error?: string;
+  templates?: TemplateOption[];
+  canSendAsOwner?: boolean;
+  canInstallStarters?: boolean;
+}
 interface PreviewResponse {
   success: boolean;
   error?: string;
@@ -20,6 +29,7 @@ interface JobResponse {
   job?: { status: string; total_queued: number; sent: string | number; failed: string | number; pending: string | number };
   problems?: { lead_id: number; to_email: string | null; status: string; reason: string | null }[];
 }
+interface SendResponse { success: boolean; error?: string; id: number }
 
 interface Props {
   open: boolean;
@@ -29,121 +39,129 @@ interface Props {
 }
 
 const newKey = () => (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+const templateSendQueryKeys = {
+  templates: () => ['lead-management', 'template-sends', 'templates'] as const,
+  preview: (templateId: number | '', leadIds: number[], senderMode: 'me' | 'owner') =>
+    ['lead-management', 'template-sends', 'preview', templateId, [...leadIds].sort((a, b) => a - b), senderMode] as const,
+  job: (jobId: number | null) => ['lead-management', 'template-sends', 'job', jobId] as const,
+};
 
 export default function SendTemplateDrawer({ open, leadIds, onClose, onQueued }: Props) {
-  const [templates, setTemplates] = useState<TemplateOption[]>([]);
-  const [canSendAsOwner, setCanSendAsOwner] = useState(false);
-  const [canInstallStarters, setCanInstallStarters] = useState(false);
-  const [installing, setInstalling] = useState(false);
-  const [loadingTemplates, setLoadingTemplates] = useState(true);
   const [templateId, setTemplateId] = useState<number | ''>('');
   const [senderMode, setSenderMode] = useState<'me' | 'owner'>('me');
   const [scheduledAt, setScheduledAt] = useState('');
-  const [preview, setPreview] = useState<PreviewResponse | null>(null);
-  const [previewing, setPreviewing] = useState(false);
   const [error, setError] = useState('');
-  const [sending, setSending] = useState(false);
   const [jobId, setJobId] = useState<number | null>(null);
-  const [job, setJob] = useState<JobResponse | null>(null);
   // One key per drawer session: a double-clicked Send returns the job already created.
   const idempotencyKey = useRef(newKey());
-
-  const loadTemplates = useCallback(() => {
-    setLoadingTemplates(true);
-    return fetch('/api/template-sends/templates')
-      .then((r) => r.json())
-      .then((data) => {
-        if (!data.success) throw new Error(data.error || 'Could not load templates');
-        setTemplates(data.templates || []);
-        setCanSendAsOwner(Boolean(data.canSendAsOwner));
-        setCanInstallStarters(Boolean(data.canInstallStarters));
-      })
-      .catch((e) => setError(e instanceof Error ? e.message : 'Could not load templates'))
-      .finally(() => setLoadingTemplates(false));
-  }, []);
+  const queryClient = useQueryClient();
+  const templatesQuery = useQuery({
+    queryKey: templateSendQueryKeys.templates(),
+    enabled: open,
+    staleTime: 0,
+    queryFn: async ({ signal }) => {
+      const data = await apiClient<TemplatesResponse>('/api/template-sends/templates', { signal });
+      if (!data.success) throw new Error(data.error || 'Could not load templates');
+      return data;
+    },
+  });
+  const templates = templatesQuery.data?.templates ?? [];
+  const canSendAsOwner = Boolean(templatesQuery.data?.canSendAsOwner);
+  const canInstallStarters = Boolean(templatesQuery.data?.canInstallStarters);
+  const loadingTemplates = templatesQuery.isFetching;
+  const previewQuery = useQuery({
+    queryKey: templateSendQueryKeys.preview(templateId, leadIds, senderMode),
+    enabled: open && Boolean(templateId),
+    staleTime: 0,
+    queryFn: async ({ signal }) => {
+      const data = await apiClient<PreviewResponse>('/api/template-sends/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ templateId, leadIds, senderMode }),
+        signal,
+      });
+      if (!data.success) throw new Error(data.error || 'Preview failed');
+      return data;
+    },
+  });
+  const preview = templateId ? previewQuery.data ?? null : null;
+  const previewing = previewQuery.isFetching;
+  const jobQuery = useQuery({
+    queryKey: templateSendQueryKeys.job(jobId),
+    enabled: Boolean(jobId),
+    queryFn: ({ signal }) => apiClient<JobResponse>(`/api/template-sends/${jobId}`, { signal }),
+    refetchInterval: (query) => {
+      const status = query.state.data?.job?.status;
+      return status && ['completed', 'cancelled'].includes(status) ? false : 3000;
+    },
+  });
+  const job = jobQuery.data ?? null;
+  const installStartersMutation = useMutation({
+    mutationFn: async () => {
+      const data = await apiClient<{ success: boolean; error?: string }>('/api/broadcast/templates/starters', { method: 'POST' });
+      if (!data.success) throw new Error(data.error || 'Could not install the starter templates');
+      return data;
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: templateSendQueryKeys.templates() });
+    },
+  });
+  const sendMutation = useMutation({
+    mutationFn: async (body: { templateId: number; leadIds: number[]; senderMode: 'me' | 'owner'; scheduledAt: string | null; idempotencyKey: string }) => {
+      const data = await apiClient<SendResponse>('/api/template-sends', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!data.success) throw new Error(data.error || 'Could not queue the send');
+      return data;
+    },
+    onSuccess: (data) => setJobId(Number(data.id)),
+  });
 
   useEffect(() => {
     if (!open) return;
     idempotencyKey.current = newKey();
-    setTemplateId(''); setPreview(null); setError(''); setJobId(null); setJob(null); setScheduledAt('');
-    void loadTemplates();
-  }, [open, loadTemplates]);
+    setTemplateId(''); setError(''); setJobId(null); setScheduledAt('');
+  }, [open]);
+  useEffect(() => {
+    if (open && templatesQuery.isError) {
+      setError(templatesQuery.error instanceof Error ? templatesQuery.error.message : 'Could not load templates');
+    }
+  }, [open, templatesQuery.isError, templatesQuery.error]);
+  useEffect(() => {
+    if (open && templateId && previewQuery.isError) {
+      setError(previewQuery.error instanceof Error ? previewQuery.error.message : 'Preview failed');
+    }
+  }, [open, templateId, previewQuery.isError, previewQuery.error]);
+  useEffect(() => {
+    if (open) setError('');
+  }, [templateId, senderMode]);
 
   // Templates live in the database (Broadcast Center → Templates). This adds the ready-made
   // appointment / follow-up / payment-reminder set to it, once; existing ones are never duplicated.
   const installStarters = async () => {
-    setInstalling(true); setError('');
+    setError('');
     try {
-      const res = await fetch('/api/broadcast/templates/starters', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Could not install the starter templates');
-      await loadTemplates();
+      await installStartersMutation.mutateAsync();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not install the starter templates');
-    } finally {
-      setInstalling(false);
     }
   };
 
-  const loadPreview = useCallback(async () => {
-    if (!templateId) { setPreview(null); return; }
-    setPreviewing(true); setError('');
-    try {
-      const res = await fetch('/api/template-sends/preview', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ templateId, leadIds, senderMode }),
-      });
-      const data: PreviewResponse = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Preview failed');
-      setPreview(data);
-    } catch (e) {
-      setPreview(null);
-      setError(e instanceof Error ? e.message : 'Preview failed');
-    } finally {
-      setPreviewing(false);
-    }
-  }, [templateId, leadIds, senderMode]);
-
-  useEffect(() => { if (open) void loadPreview(); }, [open, loadPreview]);
-
-  // Follow the job's progress after queuing.
-  useEffect(() => {
-    if (!jobId) return;
-    let stop = false;
-    const poll = async () => {
-      try {
-        const res = await fetch(`/api/template-sends/${jobId}`);
-        const data: JobResponse = await res.json();
-        if (!stop && data.success) {
-          setJob(data);
-          if (data.job && ['completed', 'cancelled'].includes(data.job.status)) return;
-        }
-      } catch { /* keep polling */ }
-      if (!stop) setTimeout(poll, 3000);
-    };
-    void poll();
-    return () => { stop = true; };
-  }, [jobId]);
-
   const send = async () => {
     if (!templateId || !preview?.willSend) return;
-    setSending(true); setError('');
+    setError('');
     try {
-      const res = await fetch('/api/template-sends', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          templateId, leadIds, senderMode,
-          scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : null,
-          idempotencyKey: idempotencyKey.current,
-        }),
+      await sendMutation.mutateAsync({
+        templateId,
+        leadIds,
+        senderMode,
+        scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : null,
+        idempotencyKey: idempotencyKey.current,
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Could not queue the send');
-      setJobId(Number(data.id));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not queue the send');
-    } finally {
-      setSending(false);
     }
   };
 
@@ -154,6 +172,8 @@ export default function SendTemplateDrawer({ open, leadIds, onClose, onQueued }:
   }, [job]);
 
   if (!open) return null;
+  const sending = sendMutation.isPending;
+  const installing = installStartersMutation.isPending;
   const done = progress && ['completed', 'cancelled'].includes(progress.status);
 
   return (

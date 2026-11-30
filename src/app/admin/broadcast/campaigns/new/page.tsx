@@ -1,6 +1,6 @@
 'use client';
-
 import { useEffect, useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CONTEXT_VARIABLE_KEYS } from '@/lib/broadcastContextKeys';
 import { purposeForCategory } from '@/lib/broadcastPurpose';
 import { useRouter } from 'next/navigation';
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select-simple';
+import { apiClient } from '@/lib/apiClient';
 
 type Channel = 'email' | 'whatsapp' | 'sms';
 type Step = 'audience' | 'template' | 'mapping' | 'preview' | 'schedule';
@@ -25,6 +26,7 @@ const LEAD_FIELDS = ['fname', 'lname', 'email', 'mobile', 'whatsapp_number'] as 
 
 export default function NewCampaignPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [step, setStep] = useState<Step>('audience');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -32,10 +34,7 @@ export default function NewCampaignPage() {
 
   const [name, setName] = useState('');
   const [channel, setChannel] = useState<Channel>('email');
-  const [segments, setSegments] = useState<SegmentRow[]>([]);
   const [segmentId, setSegmentId] = useState<number | null>(null);
-
-  const [templates, setTemplates] = useState<TemplateRow[]>([]);
   const [templateVersionId, setTemplateVersionId] = useState<number | null>(null);
 
   const [variableMapping, setVariableMapping] = useState<Record<string, MappingEntry>>({});
@@ -51,13 +50,81 @@ export default function NewCampaignPage() {
   const [campaignId, setCampaignId] = useState<number | null>(null);
   const [launchSummary, setLaunchSummary] = useState<Record<string, unknown> | null>(null);
 
+  const segmentsQuery = useQuery({
+    queryKey: ['admin', 'broadcast', 'segments'],
+    queryFn: async () => {
+      const data = await apiClient<{ success: boolean; segments: SegmentRow[] }>('/api/broadcast/segments');
+      return data.success ? data.segments : [];
+    },
+    retry: false,
+  });
+  const templatesQuery = useQuery({
+    queryKey: ['admin', 'broadcast', 'templates', { channel, status: 'approved' }],
+    queryFn: async () => {
+      const data = await apiClient<{ success: boolean; templates: TemplateRow[] }>(
+        `/api/broadcast/templates?channel=${channel}&status=approved`,
+      );
+      return data.success ? data.templates : [];
+    },
+    retry: false,
+  });
+  const segments = segmentsQuery.data ?? [];
+  const templates = templatesQuery.data ?? [];
   useEffect(() => {
-    fetch('/api/broadcast/segments').then((r) => r.json()).then((d) => { if (d.success) setSegments(d.segments); }).catch((e) => console.error('Failed to load segments:', e));
-  }, []);
-
+    if (segmentsQuery.error) console.error('Failed to load segments:', segmentsQuery.error);
+  }, [segmentsQuery.error]);
   useEffect(() => {
-    fetch(`/api/broadcast/templates?channel=${channel}&status=approved`).then((r) => r.json()).then((d) => { if (d.success) setTemplates(d.templates); }).catch((e) => console.error('Failed to load templates:', e));
-  }, [channel]);
+    if (templatesQuery.error) console.error('Failed to load templates:', templatesQuery.error);
+  }, [templatesQuery.error]);
+  const createDraftMutation = useMutation({
+    mutationFn: (payload: { name: string; templateVersionId: number; segmentId: number | null }) =>
+      apiClient<{ success: boolean; error?: string; campaign: { id: number } }>('/api/broadcast/campaigns', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'broadcast', 'campaigns'] }),
+  });
+  const updateCampaignMutation = useMutation({
+    mutationFn: ({ id, body }: { id: number; body: Record<string, unknown> }) =>
+      apiClient<{ success: boolean; error?: string }>(`/api/broadcast/campaigns/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'broadcast', 'campaigns'] }),
+  });
+  const previewMutation = useMutation({
+    mutationFn: async ({ templateId, versionId }: { templateId: number; versionId: number }) => {
+      try {
+        return await apiClient<{ success: boolean; rendered?: Record<string, unknown>; missing?: string[] }>(
+          `/api/broadcast/templates/${templateId}/preview`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ versionId, variables: {} }),
+          },
+        );
+      } catch (error) {
+        if (error && typeof error === 'object' && 'payload' in error && error.payload) {
+          return error.payload as { success: boolean; rendered?: Record<string, unknown>; missing?: string[] };
+        }
+        throw error;
+      }
+    },
+  });
+  const launchMutation = useMutation({
+    mutationFn: (id: number) => apiClient<{ success: boolean; error?: string; summary: Record<string, unknown> }>(
+      `/api/broadcast/campaigns/${id}/launch`,
+      { method: 'POST' },
+    ),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin', 'broadcast', 'campaigns'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin', 'broadcast', 'analytics'] }),
+      ]);
+    },
+  });
 
   const selectedTemplate = templates.find((t) => t.currentPublishedVersionId === templateVersionId);
   const isServiceTemplate = purposeForCategory(selectedTemplate?.category) === 'transactional';
@@ -68,13 +135,8 @@ export default function NewCampaignPage() {
     if (campaignId) return campaignId;
     if (!name.trim()) throw new Error('Campaign name is required');
     if (!templateVersionId) throw new Error('Select a template first');
-    const res = await fetch('/api/broadcast/campaigns', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, templateVersionId, segmentId }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success) throw new Error(data.error || 'Failed to create campaign draft');
+    const data = await createDraftMutation.mutateAsync({ name, templateVersionId, segmentId });
+    if (!data.success) throw new Error(data.error || 'Failed to create campaign draft');
     setCampaignId(data.campaign.id);
     return data.campaign.id;
   }
@@ -91,22 +153,17 @@ export default function NewCampaignPage() {
     setSaving(true);
     try {
       const id = await ensureDraftCampaign();
-      const res = await fetch(`/api/broadcast/campaigns/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ segmentId, variableMapping, senderMode: canUseOwnerMailbox ? senderMode : 'company', senderFallback }),
+      const data = await updateCampaignMutation.mutateAsync({
+        id,
+        body: { segmentId, variableMapping, senderMode: canUseOwnerMailbox ? senderMode : 'company', senderFallback },
       });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to save campaign');
-
-      const previewRes = await fetch(`/api/broadcast/templates/${selectedTemplate?.id}/preview`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ versionId: templateVersionId, variables: {} }),
+      if (!data.success) throw new Error(data.error || 'Failed to save campaign');
+      const previewData = await previewMutation.mutateAsync({
+        templateId: selectedTemplate!.id,
+        versionId: templateVersionId!,
       });
-      const previewData = await previewRes.json();
-      if (previewRes.ok && previewData.success) {
-        setPreviewResult(previewData.rendered);
+      if (previewData.success) {
+        setPreviewResult(previewData.rendered ?? null);
         setPreviewMissing([]);
       } else {
         setPreviewResult(null);
@@ -125,21 +182,18 @@ export default function NewCampaignPage() {
     setSaving(true);
     try {
       const id = await ensureDraftCampaign();
-      await fetch(`/api/broadcast/campaigns/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ senderMode: canUseOwnerMailbox ? senderMode : 'company', senderFallback }),
+      await updateCampaignMutation.mutateAsync({
+        id,
+        body: { senderMode: canUseOwnerMailbox ? senderMode : 'company', senderFallback },
       });
       if (scheduleMode === 'later' && scheduledAt) {
-        await fetch(`/api/broadcast/campaigns/${id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ scheduledAtUtc: new Date(scheduledAt).toISOString(), scheduledTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+        await updateCampaignMutation.mutateAsync({
+          id,
+          body: { scheduledAtUtc: new Date(scheduledAt).toISOString(), scheduledTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
         });
       }
-      const res = await fetch(`/api/broadcast/campaigns/${id}/launch`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to launch campaign');
+      const data = await launchMutation.mutateAsync(id);
+      if (!data.success) throw new Error(data.error || 'Failed to launch campaign');
       setLaunchSummary(data.summary);
       setNotice(scheduleMode === 'later' ? 'Campaign scheduled.' : 'Campaign launched.');
     } catch (err) {

@@ -1,6 +1,7 @@
 'use client';
-
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { Activity, RefreshCw, CheckCircle2, XCircle, Clock, Loader2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -38,55 +39,48 @@ const formatDateTime = (value: string) => {
 
 export default function SystemJobsPage() {
   const { token } = useAuth();
-  const [counts, setCounts] = useState<Record<string, number>>({});
-  const [jobs, setJobs] = useState<QueuedJob[]>([]);
-  const [cronRuns, setCronRuns] = useState<CronRun[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [retryingId, setRetryingId] = useState<number | null>(null);
   const [msg, setMsg] = useState('');
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch('/api/system-jobs', {
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setCounts(data.jobQueue?.counts || {});
-        setJobs(data.jobQueue?.recent || []);
-        setCronRuns(data.cronRuns || []);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [token]);
-
-  useEffect(() => { load(); }, [load]);
-
+  const jobsQuery = useQuery({
+    queryKey: ['admin', 'system-jobs'],
+    queryFn: () => apiClient<{
+      jobQueue?: { counts?: Record<string, number>; recent?: QueuedJob[] };
+      cronRuns?: CronRun[];
+    }>('/api/system-jobs', {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    }),
+    enabled: !!token,
+    retry: false,
+  });
+  const counts = jobsQuery.data?.jobQueue?.counts || {};
+  const jobs = jobsQuery.data?.jobQueue?.recent || [];
+  const cronRuns = jobsQuery.data?.cronRuns || [];
+  const loading = jobsQuery.isFetching;
+  const load = () => jobsQuery.refetch();
   const handleRetry = async (jobId: number) => {
     setRetryingId(jobId);
     setMsg('');
     try {
-      const res = await fetch('/api/system-jobs', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ jobId }),
-      });
-      if (res.ok) {
-        setMsg(`Job #${jobId} queued for retry.`);
-        load();
-      } else {
-        const data = await res.json().catch(() => ({}));
-        setMsg(data.error || 'Failed to retry job');
-      }
+      await retryMutation.mutateAsync(jobId);
+      setMsg(`Job #${jobId} queued for retry.`);
+    } catch (error) {
+      setMsg(error instanceof Error ? error.message : 'Failed to retry job');
     } finally {
       setRetryingId(null);
     }
   };
+  const retryMutation = useMutation({
+    mutationFn: (jobId: number) => apiClient('/api/system-jobs', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ jobId }),
+    }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'system-jobs'] }),
+  });
 
   return (
     <div className="p-6 space-y-4">
@@ -102,7 +96,7 @@ export default function SystemJobsPage() {
           </p>
         </div>
         <button
-          onClick={load}
+          onClick={() => load()}
           className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
         >
           <RefreshCw className="h-4 w-4" /> Refresh

@@ -1,7 +1,8 @@
 'use client';
-
 import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { RefreshCw, Download } from 'lucide-react';
+import { apiClient } from '@/lib/apiClient';
 
 interface Payslip {
   payslip_id: string;
@@ -15,17 +16,20 @@ interface Payslip {
 }
 
 export default function MyPayslipsPage() {
-  const [payslips, setPayslips] = useState<Payslip[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [nowMs, setNowMs] = useState<number | null>(null);
-
   useEffect(() => {
     setNowMs(Date.now());
-    fetch('/api/admin/hr/payslips')
-      .then((res) => res.json())
-      .then((json) => setPayslips(json.payslips || []))
-      .finally(() => setIsLoading(false));
   }, []);
+  const payslipsQuery = useQuery({
+    queryKey: ['admin', 'my-payslips'],
+    queryFn: async () => {
+      const data = await apiClient<{ payslips?: Payslip[] }>('/api/admin/hr/payslips');
+      return data.payslips || [];
+    },
+    retry: false,
+  });
+  const payslips = payslipsQuery.data ?? [];
+  const isLoading = payslipsQuery.isPending;
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 p-6">

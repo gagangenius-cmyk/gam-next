@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { uploadOperationFiles } from '@/lib/operationsData';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
+import { useOperationLeadSearch } from './leadManagementQueries';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   User, FileText, Award, Globe as GlobeIcon, MapPin, FolderOpen, Files, Send, ScrollText, FlagOff,
@@ -225,6 +226,7 @@ export default function SkillAustraliaOperationsWizard({
     eoi: {}, stateNomination: {}, postInvite: {}, postInviteDocuments: {}, aor: {}, approvalRefusal: {}, closure: {}
   });
   const { data: savedStages } = useOperationStages('skill-australia', leadId, opportunityId);
+  const { data: clientSearch } = useOperationLeadSearch('skill-australia', leadId);
   const saveStage = useSaveOperationStage('skill-australia', leadId, opportunityId);
 
   useEffect(() => {
@@ -253,10 +255,8 @@ export default function SkillAustraliaOperationsWizard({
 
     (async () => {
       try {
-        const params = new URLSearchParams({ module: 'skill-australia', leadId: String(leadId), limit: '1' });
-        const response = await fetch(`/api/admin/operations/search?${params.toString()}`, { cache: 'no-store' });
-        if (!response.ok) return;
-        const result = await response.json();
+        const result = clientSearch;
+        if (!result) return;
         const row = result.data?.[0];
         if (!row || cancelled) return;
 
@@ -290,7 +290,7 @@ export default function SkillAustraliaOperationsWizard({
     })();
 
     return () => { cancelled = true; };
-  }, [leadId, clientName]);
+  }, [leadId, clientName, clientSearch]);
 
   const saveStageData = async () => {
     try {

@@ -1,10 +1,13 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2, Edit2, Check, X, Layers } from 'lucide-react';
 import { RecordCard, RecordList } from '@/components/shared/ResponsiveRecordList';
 import { useAuth } from '@/contexts/AuthContext';
 import { isCeo } from '@/lib/roleChecks';
+import { apiClient } from '@/lib/apiClient';
+import { leadTypesQueryKey } from '@/hooks/useLeadTypes';
 
 interface LeadType {
   id: number;
@@ -19,58 +22,70 @@ const emptyForm = { name: '', description: '', is_enabled: 1, sort_order: 0 };
 
 export default function LeadTypesPage() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const canDelete = isCeo(user as never);
-  const [rows, setRows] = useState<LeadType[]>([]);
-  const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [form, setForm] = useState({ ...emptyForm });
-  const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch('/api/admin/lead-types');
-      const data = await res.json();
-      setRows(data.data ?? []);
-    } finally { setLoading(false); }
-  }, []);
-  useEffect(() => { load(); }, [load]);
-
+  const rowsQuery = useQuery({
+    queryKey: ['admin-lead-types'],
+    queryFn: () => apiClient<{ data: LeadType[] }>('/api/admin/lead-types'),
+  });
+  const rows = rowsQuery.data?.data ?? [];
+  const invalidateLeadTypes = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['admin-lead-types'] }),
+      queryClient.invalidateQueries({ queryKey: leadTypesQueryKey }),
+    ]);
+  };
+  const saveMutation = useMutation({
+    mutationFn: ({ id, values }: { id: number | null; values: typeof form }) => apiClient(
+      id ? `/api/admin/lead-types/${id}` : '/api/admin/lead-types',
+      {
+        method: id ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(values),
+      },
+    ),
+    onSuccess: async (_data, variables) => {
+      setMsg({ ok: true, text: variables.id ? 'Lead type updated.' : 'Lead type added.' });
+      setShowForm(false);
+      setEditId(null);
+      setForm({ ...emptyForm });
+      await invalidateLeadTypes();
+    },
+    onError: (error) => setMsg({ ok: false, text: error.message || 'Failed to save' }),
+  });
+  const deleteMutation = useMutation({
+    mutationFn: (leadType: LeadType) => apiClient(`/api/admin/lead-types/${leadType.id}`, { method: 'DELETE' }),
+    onSuccess: async () => {
+      setMsg({ ok: true, text: 'Lead type deleted.' });
+      await invalidateLeadTypes();
+    },
+    onError: (error) => setMsg({ ok: false, text: error.message || 'Failed to delete' }),
+  });
+  const toggleMutation = useMutation({
+    mutationFn: (leadType: LeadType) => apiClient(`/api/admin/lead-types/${leadType.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_enabled: leadType.is_enabled ? 0 : 1 }),
+    }),
+    onSuccess: invalidateLeadTypes,
+    onError: (error) => setMsg({ ok: false, text: error.message || 'Failed to update lead type' }),
+  });
   const cancel = () => { setShowForm(false); setEditId(null); setForm({ ...emptyForm }); };
-
   const save = async () => {
     if (!form.name.trim()) { setMsg({ ok: false, text: 'Name is required' }); return; }
-    setSaving(true); setMsg(null);
-    try {
-      const res = await fetch(editId ? `/api/admin/lead-types/${editId}` : '/api/admin/lead-types', {
-        method: editId ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
-      });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) { setMsg({ ok: false, text: d.error || 'Failed to save' }); return; }
-      setMsg({ ok: true, text: editId ? 'Lead type updated.' : 'Lead type added.' });
-      cancel();
-      load();
-    } finally { setSaving(false); }
+    setMsg(null);
+    saveMutation.mutate({ id: editId, values: form });
   };
-
   const remove = async (t: LeadType) => {
     if (!confirm(`Delete lead type "${t.name}"?`)) return;
-    const res = await fetch(`/api/admin/lead-types/${t.id}`, { method: 'DELETE' });
-    const d = await res.json().catch(() => ({}));
-    setMsg(res.ok ? { ok: true, text: 'Lead type deleted.' } : { ok: false, text: d.error || 'Failed to delete' });
-    load();
+    deleteMutation.mutate(t);
   };
-
   const toggle = async (t: LeadType) => {
-    await fetch(`/api/admin/lead-types/${t.id}`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ is_enabled: t.is_enabled ? 0 : 1 }),
-    });
-    load();
+    toggleMutation.mutate(t);
   };
 
   const startEdit = (t: LeadType) => {
@@ -98,6 +113,11 @@ export default function LeadTypesPage() {
 
       {msg && (
         <div className={`rounded-lg px-4 py-2 text-sm ${msg.ok ? 'bg-green-50 text-green-700' : 'bg-red-50 text-red-700'}`}>{msg.text}</div>
+      )}
+      {rowsQuery.error && (
+        <div className="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">
+          Failed to load lead types: {rowsQuery.error.message}
+        </div>
       )}
 
       {showForm && (
@@ -128,9 +148,9 @@ export default function LeadTypesPage() {
             </div>
           </div>
           <div className="flex gap-2">
-            <button onClick={save} disabled={saving}
+            <button onClick={save} disabled={saveMutation.isPending}
               className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60">
-              <Check className="h-4 w-4" /> {saving ? 'Saving...' : 'Save'}
+              <Check className="h-4 w-4" /> {saveMutation.isPending ? 'Saving...' : 'Save'}
             </button>
             <button onClick={cancel}
               className="inline-flex items-center gap-1 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm hover:bg-gray-50">
@@ -141,7 +161,7 @@ export default function LeadTypesPage() {
       )}
 
       <div className="rounded-xl border border-gray-200 bg-white p-3">
-        <RecordList loading={loading} isEmpty={!loading && rows.length === 0} emptyIcon={Layers} emptyTitle="No lead types configured.">
+        <RecordList loading={rowsQuery.isPending} isEmpty={!rowsQuery.isPending && rows.length === 0} emptyIcon={Layers} emptyTitle="No lead types configured.">
           {rows.map((t) => (
             <RecordCard
               key={t.id}

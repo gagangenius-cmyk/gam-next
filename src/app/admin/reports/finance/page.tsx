@@ -1,7 +1,9 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { useRouter } from 'next/navigation';
@@ -64,9 +66,6 @@ interface ContractStatistics {
 export default function FinanceReport() {
   const router = useRouter();
   const { currencyCode } = useAuth();
-  const [contracts, setContracts] = useState<ContractData[]>([]);
-  const [statistics, setStatistics] = useState<ContractStatistics | null>(null);
-  const [loading, setLoading] = useState(true);
   const [dateRange, setDateRange] = useState('month');
   const [searchTerm, setSearchTerm] = useState('');
   const [filters, setFilters] = useState({
@@ -82,32 +81,6 @@ export default function FinanceReport() {
       return new Intl.NumberFormat('en-AE', { style: 'currency', currency: currencyCode, maximumFractionDigits: 0 }).format(Number(value || 0));
     } catch {
       return `${currencyCode} ${Number(value || 0).toLocaleString()}`;
-    }
-  };
-
-  useEffect(() => {
-    fetchContractData();
-  }, [dateRange, filters.verificationStatus, filters.paymentStatus]);
-
-  const fetchContractData = async () => {
-    try {
-      setLoading(true);
-      
-      // Fetch real finance data from API
-      const response = await fetch(`/api/reports/finance?dateRange=${dateRange}&verificationStatus=${filters.verificationStatus}&paymentStatus=${filters.paymentStatus}`);
-      if (!response.ok) {
-        throw new Error('Failed to fetch finance data');
-      }
-      
-      const data = await response.json();
-      setContracts(data.contracts || []);
-      setStatistics(data.statistics || null);
-    } catch (error) {
-      console.error('Error fetching finance data:', error);
-      setContracts([]);
-      setStatistics(calculateStatistics([]));
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -166,6 +139,22 @@ export default function FinanceReport() {
       topVendors
     };
   };
+
+  const financeQuery = useQuery({
+    queryKey: ['admin', 'reports', 'finance', {
+      dateRange,
+      verificationStatus: filters.verificationStatus,
+      paymentStatus: filters.paymentStatus,
+    }],
+    queryFn: () => apiClient<{
+      contracts?: ContractData[];
+      statistics?: ContractStatistics;
+    }>(`/api/reports/finance?dateRange=${dateRange}&verificationStatus=${filters.verificationStatus}&paymentStatus=${filters.paymentStatus}`),
+    retry: false,
+  });
+  const contracts = financeQuery.data?.contracts ?? [];
+  const statistics = financeQuery.data?.statistics ?? calculateStatistics(contracts);
+  const loading = financeQuery.isPending || financeQuery.isFetching;
 
   const filteredContracts = contracts.filter(contract => {
     const matchesSearch = `${contract.contract} ${contract.dmcForumLeads?.fname} ${contract.dmcForumLeads?.lname}`.toLowerCase().includes(searchTerm.toLowerCase());
@@ -251,6 +240,12 @@ export default function FinanceReport() {
   return (
     <div className="p-6 bg-gray-50 min-h-[60vh]">
       <div className="max-w-7xl mx-auto">
+        {financeQuery.isError && (
+          <div role="alert" className="mb-6 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">
+            <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+            <span>{financeQuery.error instanceof Error ? financeQuery.error.message : 'Failed to load finance report.'}</span>
+          </div>
+        )}
         {/* Header */}
         <div className="mb-8">
           <div className="flex items-center justify-between mb-4">

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useParams, useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,6 +13,7 @@ import {
   type SegmentFieldOptionLists,
   type SegmentOption,
 } from '@/components/broadcast/SegmentFilterBuilder';
+import { apiClient } from '@/lib/apiClient';
 
 interface SegmentDetail {
   id: number;
@@ -26,6 +28,7 @@ interface SegmentDetail {
 export default function SegmentEditorPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
+  const queryClient = useQueryClient();
   const isNew = params.id === 'new';
 
   const [name, setName] = useState('');
@@ -35,8 +38,6 @@ export default function SegmentEditorPage() {
   const [estimatedCount, setEstimatedCount] = useState<number | null>(null);
   const [lastEstimatedAt, setLastEstimatedAt] = useState<string | null>(null);
 
-  const [options, setOptions] = useState<SegmentFieldOptionLists>({});
-  const [loading, setLoading] = useState(!isNew);
   const [saving, setSaving] = useState(false);
   const [estimating, setEstimating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,67 +47,100 @@ export default function SegmentEditorPage() {
   // statuses - the exact same lists the main Leads page's own filter bar
   // uses) plus the active-employees list, rather than building new option
   // endpoints for fields this segment builder shares with other screens.
-  useEffect(() => {
-    (async () => {
+  const optionsQuery = useQuery({
+    queryKey: ['admin', 'broadcast', 'segment-filter-options'],
+    queryFn: async () => {
       try {
-        const [filterRes, employeesRes] = await Promise.all([
-          fetch('/api/lead-filter-options'),
-          fetch('/api/employees/active'),
+        const [filterData, employees] = await Promise.all([
+          apiClient<{ branches?: { value: string; label: string }[]; regions?: { value: string; label: string }[]; statuses?: { value: string; label: string }[] }>('/api/lead-filter-options'),
+          apiClient<Array<{ id: number; name: string }>>('/api/employees/active'),
         ]);
-        const filterData = await filterRes.json();
-        const employees = await employeesRes.json();
         const toOptions = (rows: { value: string; label: string }[] | undefined): SegmentOption[] => rows ?? [];
-        setOptions({
+        return {
           branch: toOptions(filterData.branches),
           region: toOptions(filterData.regions),
           status: toOptions(filterData.statuses),
           assignTo: Array.isArray(employees)
-            ? employees.map((e: { id: number; name: string }) => ({ value: String(e.id), label: e.name }))
+            ? employees.map((employee) => ({ value: String(employee.id), label: employee.name }))
             : [],
-        });
+        } satisfies SegmentFieldOptionLists;
       } catch {
-        // Option lists are a convenience (dropdowns) - their absence just
-        // falls back to plain text/number inputs, never blocks the builder.
+        return {} as SegmentFieldOptionLists;
       }
-    })();
-  }, []);
-
+    },
+    retry: false,
+  });
+  const options = optionsQuery.data ?? {};
+  const segmentQuery = useQuery({
+    queryKey: ['admin', 'broadcast', 'segments', params.id],
+    queryFn: async () => {
+      const data = await apiClient<{ success: boolean; error?: string; segment: SegmentDetail }>(
+        `/api/broadcast/segments/${params.id}`,
+      );
+      if (!data.success) throw new Error(data.error || 'Failed to load segment');
+      return data.segment;
+    },
+    enabled: !isNew,
+    retry: false,
+  });
   useEffect(() => {
-    if (isNew) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/broadcast/segments/${params.id}`);
-        const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load segment');
-        if (cancelled) return;
-        const segment = data.segment as SegmentDetail;
-        setName(segment.name);
-        setDescription(segment.description ?? '');
-        setIsShared(segment.isShared);
-        setFilterAst(segment.filterAst ?? emptySegmentGroup());
-        setEstimatedCount(segment.lastEstimatedCount);
-        setLastEstimatedAt(segment.lastEstimatedAt);
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load segment');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [isNew, params.id]);
+    const segment = segmentQuery.data;
+    if (!segment) return;
+    setName(segment.name);
+    setDescription(segment.description ?? '');
+    setIsShared(segment.isShared);
+    setFilterAst(segment.filterAst ?? emptySegmentGroup());
+    setEstimatedCount(segment.lastEstimatedCount);
+    setLastEstimatedAt(segment.lastEstimatedAt);
+  }, [segmentQuery.data]);
+  useEffect(() => {
+    if (segmentQuery.error) setError(segmentQuery.error instanceof Error ? segmentQuery.error.message : 'Failed to load segment');
+  }, [segmentQuery.error]);
+  const loading = !isNew && segmentQuery.isPending;
+  const estimateMutation = useMutation({
+    mutationFn: async (currentFilter: SegmentGroup) => {
+      const data = await apiClient<{ success: boolean; error?: string; estimatedCount: number }>(
+        '/api/broadcast/segments/estimate',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filterAst: currentFilter }),
+        },
+      );
+      if (!data.success) throw new Error(data.error || 'Failed to estimate segment');
+      return data;
+    },
+  });
+  const saveMutation = useMutation({
+    mutationFn: async ({ isNew: isNewSegment, id, body }: {
+      isNew: boolean;
+      id: string;
+      body: { name: string; description: string | null; isShared: boolean; filterAst: SegmentGroup };
+    }) => {
+      const data = await apiClient<{ success: boolean; error?: string; segment: SegmentDetail }>(
+        isNewSegment ? '/api/broadcast/segments' : `/api/broadcast/segments/${id}`,
+        {
+          method: isNewSegment ? 'POST' : 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+      );
+      if (!data.success) throw new Error(data.error || 'Failed to save segment');
+      return data;
+    },
+    onSuccess: async (_data, variables) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin', 'broadcast', 'segments'] }),
+        variables.isNew ? Promise.resolve() : queryClient.invalidateQueries({ queryKey: ['admin', 'broadcast', 'segments', variables.id] }),
+      ]);
+    },
+  });
 
   async function estimate() {
     setEstimating(true);
     setError(null);
     try {
-      const res = await fetch('/api/broadcast/segments/estimate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filterAst }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to estimate segment');
+      const data = await estimateMutation.mutateAsync(filterAst);
       setEstimatedCount(data.estimatedCount);
       setLastEstimatedAt(new Date().toISOString());
     } catch (err) {
@@ -123,13 +157,7 @@ export default function SegmentEditorPage() {
     setNotice(null);
     try {
       const body = { name, description: description || null, isShared, filterAst };
-      const res = await fetch(isNew ? '/api/broadcast/segments' : `/api/broadcast/segments/${params.id}`, {
-        method: isNew ? 'POST' : 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to save segment');
+      const data = await saveMutation.mutateAsync({ isNew, id: params.id, body });
       if (isNew) {
         router.push(`/admin/broadcast/segments/${data.segment.id}`);
         return;

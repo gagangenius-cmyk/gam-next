@@ -2,6 +2,8 @@
 
 import RedFlagPanel from '@/components/leads/RedFlagPanel';
 import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { useParams, useRouter } from 'next/navigation';
 import { Loader2, Mail, Phone, User, MapPin, UserCircle2, Tag, GraduationCap, UserCog, CalendarClock, SlidersHorizontal, Flag, ArrowLeft } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -274,89 +276,73 @@ export default function AdminEditLeadPage() {
     ? employees.filter((e) => String(e.branch ?? '') === String(user.branch))
     : employees;
 
+  const queryClient = useQueryClient();
+  const leadQuery = useQuery({
+    queryKey: ['lead-management', 'edit-lead', 'lead', leadId],
+    enabled: Boolean(leadId),
+    staleTime: 0,
+    queryFn: ({ signal }) => apiClient<LeadApiData>(`/api/leads/${leadId}`, { signal, cache: 'no-store' }),
+  });
+  const countriesQuery = useQuery({
+    queryKey: ['lead-management', 'edit-lead', 'countries'],
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<SelectOption[]>('/api/countries', { signal, cache: 'no-store' }),
+  });
+  const sourcesQuery = useQuery({
+    queryKey: ['lead-management', 'edit-lead', 'lead-sources'],
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<SelectOption[]>('/api/lead-sources', { signal, cache: 'no-store' }),
+  });
+  const employeesQuery = useQuery({
+    queryKey: ['lead-management', 'edit-lead', 'counsellors'],
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<SelectOption[]>('/api/employees/active?role=counsellor', { signal, cache: 'no-store' }),
+  });
+  const metaQualityQuery = useQuery({
+    queryKey: ['lead-management', 'edit-lead', 'meta-quality-options'],
+    staleTime: 5 * 60 * 1000,
+    queryFn: async ({ signal }) => {
+      const data = await apiClient<{ data?: string[] }>('/api/meta-leads/quality-options', { signal, cache: 'no-store' });
+      return data.data || [];
+    },
+  });
+
   useEffect(() => {
-    const loadInitialData = async () => {
-      if (!leadId) return;
-      setPageLoading(true);
+    setPageLoading(leadQuery.isLoading);
+    if (leadQuery.data) {
       setError('');
-
-      try {
-        const [leadRes, countriesRes, sourcesRes, employeesRes, metaQualityRes] = await Promise.all([
-          fetch(`/api/leads/${leadId}`),
-          fetch('/api/countries'),
-          fetch('/api/lead-sources'),
-          fetch('/api/employees/active?role=counsellor'),
-          fetch('/api/meta-leads/quality-options')
-        ]);
-
-        if (!leadRes.ok) {
-          const leadError = await leadRes.json().catch(() => ({}));
-          throw new Error(leadError.error || 'Lead not found');
-        }
-
-        const lead = await leadRes.json();
-        setFormData(toFormData(lead));
-        setIsMetaLead(Boolean(lead.meta_leadgen_id));
-
-        if (countriesRes.ok) setCountries(await countriesRes.json());
-        if (sourcesRes.ok) setLeadSources([{ id: '', name: '--None--' }, ...(await sourcesRes.json())]);
-        if (employeesRes.ok) setEmployees(await employeesRes.json());
-        if (metaQualityRes.ok) setMetaQualityOptions((await metaQualityRes.json()).data || []);
-      } catch (loadError) {
-        console.error('Error loading lead edit page:', loadError);
-        setError(loadError instanceof Error ? loadError.message : 'Failed to load lead');
-      } finally {
-        setPageLoading(false);
-      }
-    };
-
-    loadInitialData();
-  }, [leadId]);
-
-  useEffect(() => {
-    if (!formData.programCountry) {
-      setPrograms([]);
-      setProgramTypes([]);
-      return;
+      setFormData(toFormData(leadQuery.data));
+      setIsMetaLead(Boolean(leadQuery.data.meta_leadgen_id));
     }
+    if (leadQuery.isError) setError(leadQuery.error instanceof Error ? leadQuery.error.message : 'Lead not found');
+  }, [leadQuery.data, leadQuery.isLoading, leadQuery.isError, leadQuery.error]);
+  useEffect(() => { if (countriesQuery.data) setCountries(countriesQuery.data); }, [countriesQuery.data]);
+  useEffect(() => { if (sourcesQuery.data) setLeadSources([{ id: '', name: '--None--' }, ...sourcesQuery.data]); }, [sourcesQuery.data]);
+  useEffect(() => { if (employeesQuery.data) setEmployees(employeesQuery.data); }, [employeesQuery.data]);
+  useEffect(() => { if (metaQualityQuery.data) setMetaQualityOptions(metaQualityQuery.data); }, [metaQualityQuery.data]);
 
-    const fetchPrograms = async () => {
-      setLoadingPrograms(true);
-      try {
-        const response = await fetch(`/api/country-programs?countryId=${formData.programCountry}`);
-        setPrograms(response.ok ? await response.json() : []);
-      } catch (programError) {
-        console.error('Error fetching programs:', programError);
-        setPrograms([]);
-      } finally {
-        setLoadingPrograms(false);
-      }
-    };
-
-    fetchPrograms();
-  }, [formData.programCountry]);
-
+  const programsQuery = useQuery({
+    queryKey: ['lead-management', 'edit-lead', 'programs', formData.programCountry],
+    enabled: Boolean(formData.programCountry),
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<SelectOption[]>(`/api/country-programs?countryId=${formData.programCountry}`, { signal, cache: 'no-store' }),
+  });
+  const programTypesQuery = useQuery({
+    queryKey: ['lead-management', 'edit-lead', 'program-types', formData.programCountry, formData.program],
+    enabled: Boolean(formData.programCountry && formData.program),
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<ProgramTypeOption[]>(`/api/program-types?countryId=${formData.programCountry}&programId=${formData.program}`, { signal, cache: 'no-store' }),
+  });
   useEffect(() => {
-    if (!formData.programCountry || !formData.program) {
-      setProgramTypes([]);
-      return;
-    }
-
-    const fetchProgramTypes = async () => {
-      setLoadingTypes(true);
-      try {
-        const response = await fetch(`/api/program-types?countryId=${formData.programCountry}&programId=${formData.program}`);
-        setProgramTypes(response.ok ? await response.json() : []);
-      } catch (typeError) {
-        console.error('Error fetching program types:', typeError);
-        setProgramTypes([]);
-      } finally {
-        setLoadingTypes(false);
-      }
-    };
-
-    fetchProgramTypes();
-  }, [formData.programCountry, formData.program]);
+    setLoadingPrograms(programsQuery.isFetching);
+    if (!formData.programCountry) setPrograms([]);
+    else if (programsQuery.data) setPrograms(programsQuery.data);
+  }, [formData.programCountry, programsQuery.data, programsQuery.isFetching]);
+  useEffect(() => {
+    setLoadingTypes(programTypesQuery.isFetching);
+    if (!formData.programCountry || !formData.program) setProgramTypes([]);
+    else if (programTypesQuery.data) setProgramTypes(programTypesQuery.data);
+  }, [formData.programCountry, formData.program, programTypesQuery.data, programTypesQuery.isFetching]);
 
   const handleInputChange = (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value, type } = event.target;
@@ -395,16 +381,28 @@ export default function AdminEditLeadPage() {
     }));
   };
 
+  const updateLeadMutation = useMutation({
+    mutationKey: ['lead-management', 'edit-lead', 'update', String(leadId)],
+    mutationFn: (payload: Record<string, any>) => apiClient<any>(`/api/leads/${leadId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['lead-management', 'leads'] }),
+        queryClient.invalidateQueries({ queryKey: ['lead-management', 'edit-lead', 'lead', leadId] }),
+      ]);
+    },
+  });
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!leadId) return;
 
     setSaving(true);
     try {
-      const response = await fetch(`/api/leads/${leadId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      await updateLeadMutation.mutateAsync({
           salutation: formData.salutation,
           firstName: formData.firstName,
           middleName: formData.middleName,
@@ -451,14 +449,7 @@ export default function AdminEditLeadPage() {
           programCountry: formData.programCountry,
           program: formData.program,
           programType: formData.programType || formData.program
-        })
       });
-
-      if (!response.ok) {
-        const updateError = await response.json().catch(() => ({}));
-        const message = Array.isArray(updateError.errors) ? updateError.errors.join('\n') : updateError.error || 'Error updating lead';
-        throw new Error(message);
-      }
 
       window.toast.success('Lead updated successfully!');
       // router.push('/admin/leads') always landed on the unfiltered list -

@@ -1,10 +1,11 @@
 'use client';
-
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, Loader2, Printer, AlertCircle } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { getLeadBranchDetails, buildReceiptHtml } from '@/lib/receiptTemplate';
+import { apiClient } from '@/lib/apiClient';
 
 interface PaymentRecord {
   id: number;
@@ -47,35 +48,29 @@ export default function ReceiptPage() {
   const router = useRouter();
   const { token, isLoading: authLoading } = useAuth();
   const opportunityId = params?.opportunityId as string;
-
-  const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const paymentsQuery = useQuery({
+    queryKey: ['opportunity-flow-wizard', 'receipt-payments', opportunityId],
+    enabled: !authLoading && Boolean(opportunityId),
+    staleTime: 0,
+    queryFn: ({ signal }) => apiClient<PaymentRecord[]>(`/api/opportunity-payments?opportunityId=${opportunityId}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      signal,
+      cache: 'no-store',
+    }),
+  });
+  const payments = paymentsQuery.data ?? [];
+  const loading = authLoading || paymentsQuery.isLoading || paymentsQuery.isFetching;
+  const error = paymentsQuery.isError
+    ? paymentsQuery.error.message
+    : !loading && payments.length === 0
+      ? 'No payments found for this opportunity yet.'
+      : '';
 
   useEffect(() => {
-    if (authLoading || !opportunityId) return;
-    (async () => {
-      setLoading(true);
-      setError('');
-      try {
-        const res = await fetch(`/api/opportunity-payments?opportunityId=${opportunityId}`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Failed to load receipts');
-        const list: PaymentRecord[] = Array.isArray(data) ? data : [];
-        setPayments(list);
-        setSelectedId(list[0]?.id ?? null);
-        if (list.length === 0) setError('No payments found for this opportunity yet.');
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load receipts');
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [opportunityId, token, authLoading]);
+    if (paymentsQuery.data) setSelectedId(paymentsQuery.data[0]?.id ?? null);
+  }, [opportunityId, paymentsQuery.data]);
 
   const selected = payments.find((p) => p.id === selectedId) || null;
 

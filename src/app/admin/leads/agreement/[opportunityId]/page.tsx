@@ -1,10 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, Loader2, Printer, AlertCircle } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { renderAgreementForBranch } from '@/lib/renderAgreementForBranch';
+import { apiClient } from '@/lib/apiClient';
 
 // A standalone, shareable page for an opportunity's agreement — pulled out
 // of the Opportunity Flow wizard's inline print popup so the agreement has
@@ -18,26 +20,18 @@ export default function AgreementPage() {
   const { token, isLoading: authLoading } = useAuth();
   const opportunityId = params?.opportunityId as string;
 
-  const [html, setHtml] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const iframeRef = useRef<HTMLIFrameElement>(null);
-
-  useEffect(() => {
-    if (authLoading || !opportunityId) return;
-    (async () => {
-      setLoading(true);
-      setError('');
-      try {
-        const res = await fetch(`/api/admin/agreements/lookup?opportunityId=${opportunityId}`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        });
-        const json = await res.json();
-        if (!res.ok || !json.found) {
-          throw new Error(json.error || 'No agreement found for this opportunity yet.');
-        }
-        const d = json.data;
-        setHtml(renderAgreementForBranch(d.branchAbbrv, {
+  const agreementQuery = useQuery({
+    queryKey: ['lead-management', 'agreement-preview', opportunityId],
+    enabled: !authLoading && Boolean(opportunityId),
+    queryFn: async ({ signal }) => {
+      const response = await apiClient<{ found: boolean; error?: string; data: any }>(
+        `/api/admin/agreements/lookup?opportunityId=${opportunityId}`,
+        { headers: token ? { Authorization: `Bearer ${token}` } : undefined, signal },
+      );
+      if (!response.found) throw new Error(response.error || 'No agreement found for this opportunity yet.');
+      const d = response.data;
+      return renderAgreementForBranch(d.branchAbbrv, {
           agreementNumber: d.agreementNo,
           agreementDate: d.date ? new Date(d.date).toLocaleDateString('en-GB') : new Date().toLocaleDateString('en-GB'),
           agreementExpiry: d.endDate ? new Date(d.endDate).toLocaleDateString('en-GB') : '',
@@ -60,14 +54,12 @@ export default function AgreementPage() {
           includedDeliverables: d.agreementTitle || d.title || '',
           expressExclusions: '',
           specialTerms: d.termsAndConditions || d.terms || '',
-        }));
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load agreement');
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [opportunityId, token, authLoading]);
+        });
+    },
+  });
+  const html = agreementQuery.data ?? '';
+  const loading = authLoading || agreementQuery.isPending || agreementQuery.isFetching;
+  const error = agreementQuery.error instanceof Error ? agreementQuery.error.message : '';
 
   const handlePrint = () => {
     iframeRef.current?.contentWindow?.print();

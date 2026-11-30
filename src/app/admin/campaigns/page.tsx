@@ -2,6 +2,8 @@
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { CrmCampaigns, CrmCampaignsAttributes } from '@/models/CrmCampaigns';
@@ -15,8 +17,7 @@ interface Campaign extends CrmCampaignsAttributes {}
 export default function CampaignsManagement() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCampaign, setSelectedCampaign] = useState<Campaign | null>(null);
   const [showModal, setShowModal] = useState(false);
@@ -24,38 +25,45 @@ export default function CampaignsManagement() {
   const [newCampaign, setNewCampaign] = useState({ campaign: '', status: 1 });
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
   const debouncedSearchTerm = useDebounce(searchTerm, 350);
-
-  useEffect(() => {
-    fetchCampaigns();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pagination.page, pagination.limit, debouncedSearchTerm]);
-
   const normalizeCampaign = (campaign: any): Campaign => ({
     ...campaign,
     created: campaign.created ? new Date(campaign.created) : new Date(),
   });
-
-  const fetchCampaigns = async () => {
-    try {
-      setLoading(true);
+  const campaignsQuery = useQuery({
+  queryKey: ['admin', 'campaigns', {
+    page: pagination.page,
+    limit: pagination.limit,
+    search: debouncedSearchTerm,
+  }],
+  queryFn: async () => {
       const params = new URLSearchParams({
         page: String(pagination.page),
         limit: String(pagination.limit),
       });
       if (debouncedSearchTerm) params.set('search', debouncedSearchTerm);
-
-      const response = await fetch(`/api/admin/campaigns?${params}`);
-      const data = await response.json();
-      if (response.ok) {
-        setCampaigns((data.data || []).map(normalizeCampaign));
-        setPagination((prev) => ({ ...prev, total: data.pagination?.total ?? 0, totalPages: data.pagination?.totalPages ?? 0 }));
-      }
-    } catch (error) {
-      console.error('Error fetching campaigns:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+      const data = await apiClient<{ data?: any[]; pagination?: { total?: number; totalPages?: number } }>(
+        `/api/admin/campaigns?${params}`,
+      );
+      return {
+        rows: (data.data || []).map(normalizeCampaign),
+        pagination: data.pagination,
+      };
+  },
+  retry: false,
+  });
+  const campaigns = campaignsQuery.data?.rows ?? [];
+  const loading = campaignsQuery.isPending || campaignsQuery.isFetching;
+  useEffect(() => {
+  if (campaignsQuery.error) console.error('Error fetching campaigns:', campaignsQuery.error);
+  }, [campaignsQuery.error]);
+  useEffect(() => {
+  const data = campaignsQuery.data?.pagination;
+  if (data) setPagination((prev) => ({
+    ...prev,
+    total: data.total ?? 0,
+    totalPages: data.totalPages ?? 0,
+  }));
+  }, [campaignsQuery.data]);
 
   const { sorted: sortedCampaigns, sortKey: campaignSortKey, sortDirection: campaignSortDirection, toggleSort: toggleCampaignSort } = useSortableData(
     campaigns,
@@ -75,35 +83,56 @@ export default function CampaignsManagement() {
 
   const handleAddCampaign = async () => {
     if (newCampaign.campaign.trim()) {
-      const response = await fetch('/api/admin/campaigns', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...newCampaign, campaign: newCampaign.campaign.trim() }),
-      });
-      if (!response.ok) return;
-      await fetchCampaigns();
-      setNewCampaign({ campaign: '', status: 1 });
-      setShowAddModal(false);
+      try {
+        await createCampaignMutation.mutateAsync({ ...newCampaign, campaign: newCampaign.campaign.trim() });
+        setNewCampaign({ campaign: '', status: 1 });
+        setShowAddModal(false);
+      } catch {
+        return;
+      }
     }
   };
-
   const handleEditCampaign = async (id: number, updatedName: string, updatedStatus: number) => {
-    await fetch('/api/admin/campaigns', {
+    try {
+      await updateCampaignMutation.mutateAsync({ id, campaign: updatedName, status: updatedStatus });
+    } catch {
+      // The legacy handler closes the editor regardless of the response status.
+    } finally {
+      setShowModal(false);
+      setSelectedCampaign(null);
+    }
+  };
+  const handleDeleteCampaign = async (id: number) => {
+    try {
+      await deleteCampaignMutation.mutateAsync(id);
+    } catch {
+      // The legacy handler closes the details modal regardless of the response status.
+    } finally {
+      setShowModal(false);
+      setSelectedCampaign(null);
+    }
+  };
+  const invalidateCampaigns = () => queryClient.invalidateQueries({ queryKey: ['admin', 'campaigns'] });
+  const createCampaignMutation = useMutation({
+    mutationFn: (campaign: typeof newCampaign) => apiClient('/api/admin/campaigns', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(campaign),
+    }),
+    onSuccess: invalidateCampaigns,
+  });
+  const updateCampaignMutation = useMutation({
+    mutationFn: (campaign: { id: number; campaign: string; status: number }) => apiClient('/api/admin/campaigns', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, campaign: updatedName, status: updatedStatus }),
-    });
-    await fetchCampaigns();
-    setShowModal(false);
-    setSelectedCampaign(null);
-  };
-
-  const handleDeleteCampaign = async (id: number) => {
-    await fetch(`/api/admin/campaigns?id=${id}`, { method: 'DELETE' });
-    await fetchCampaigns();
-    setShowModal(false);
-    setSelectedCampaign(null);
-  };
+      body: JSON.stringify(campaign),
+    }),
+    onSuccess: invalidateCampaigns,
+  });
+  const deleteCampaignMutation = useMutation({
+    mutationFn: (id: number) => apiClient(`/api/admin/campaigns?id=${id}`, { method: 'DELETE' }),
+    onSuccess: invalidateCampaigns,
+  });
 
   const getStatusColor = (status: number) => {
     return status === 1 ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800';

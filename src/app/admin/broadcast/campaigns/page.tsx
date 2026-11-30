@@ -1,9 +1,9 @@
 'use client';
-
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { apiClient } from '@/lib/apiClient';
 
 interface CampaignRow {
   id: number;
@@ -27,26 +27,17 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 export default function CampaignsPage() {
-  const [campaigns, setCampaigns] = useState<CampaignRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch('/api/broadcast/campaigns');
-        const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load campaigns');
-        if (!cancelled) setCampaigns(data.campaigns);
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load campaigns');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
+  const campaignsQuery = useQuery({
+    queryKey: ['admin', 'broadcast', 'campaigns'],
+    queryFn: async () => {
+      const data = await apiClient<{ success: boolean; error?: string; campaigns: CampaignRow[] }>('/api/broadcast/campaigns');
+      if (!data.success) throw new Error(data.error || 'Failed to load campaigns');
+      return data.campaigns;
+    },
+  });
+  const campaigns = campaignsQuery.data ?? [];
+  const loading = campaignsQuery.isPending;
+  const error = campaignsQuery.error instanceof Error ? campaignsQuery.error.message : null;
 
   return (
     <div className="flex flex-col gap-4 p-3 lg:p-4">

@@ -2,6 +2,8 @@
 
 import { localToday } from '@/lib/dubaiDate';
 import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { RefreshCw, BarChart3, Building2, Coffee, User } from 'lucide-react';
@@ -41,9 +43,29 @@ const firstOfMonthIso = () => {
 };
 
 export default function AttendanceReportPage() {
-  const [summary, setSummary] = useState<SummaryRow[]>([]);
-  const [detail, setDetail] = useState<DetailRow[]>([]);
-  const [detailTotal, setDetailTotal] = useState(0);
+  const [scope, setScope] = useState<'branch' | 'company'>('branch');
+  const [dateFrom, setDateFrom] = useState(firstOfMonthIso());
+  const [dateTo, setDateTo] = useState(todayIso());
+  const [appliedDates, setAppliedDates] = useState({ dateFrom: firstOfMonthIso(), dateTo: todayIso() });
+  const queryClient = useQueryClient();
+  const reportQuery = useQuery({
+    queryKey: ['hr', 'attendance-report', appliedDates.dateFrom, appliedDates.dateTo],
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ date_from: appliedDates.dateFrom, date_to: appliedDates.dateTo });
+      return apiClient<{
+        summary?: SummaryRow[];
+        detail?: DetailRow[];
+        detailTotal?: number;
+        scope?: 'branch' | 'company';
+      }>(`/api/admin/hr/attendance-report?${params.toString()}`, { signal });
+    },
+    staleTime: 0,
+    retry: false,
+    placeholderData: (previousData) => previousData,
+  });
+  const summary = reportQuery.data?.summary || [];
+  const detail = reportQuery.data?.detail || [];
+  const detailTotal = reportQuery.data?.detailTotal ?? detail.length;
   const { sorted: sortedSummary, sortKey: summarySortKey, sortDirection: summarySortDirection, toggleSort: toggleSummarySort } = useSortableData(
     summary,
     {
@@ -69,11 +91,34 @@ export default function AttendanceReportPage() {
       breakMinutes: (row) => row.total_break_minutes,
     },
   );
-  const [scope, setScope] = useState<'branch' | 'company'>('branch');
-  const [dateFrom, setDateFrom] = useState(firstOfMonthIso());
-  const [dateTo, setDateTo] = useState(todayIso());
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState('');
+  const isLoading = reportQuery.isLoading || reportQuery.isFetching;
+  const error = reportQuery.isError
+    ? reportQuery.error instanceof Error && reportQuery.error.message !== 'Request failed'
+      ? reportQuery.error.message
+      : 'Failed to load attendance report'
+    : '';
+  const weeklyOffQuery = useQuery({
+    queryKey: ['hr', 'attendance-report', 'weekly-off-days'],
+    queryFn: async ({ signal }) => {
+      const json = await apiClient<{ days?: number[] }>('/api/admin/hr/attendance-settings', { signal });
+      return json.days || [0];
+    },
+    staleTime: 0,
+    retry: false,
+  });
+  const saveWeeklyOffMutation = useMutation({
+    mutationFn: (days: number[]) =>
+      apiClient<{ days: number[] }>('/api/admin/hr/attendance-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ days }),
+      }),
+    onSuccess: (json) => {
+      setWeeklyOffDays(json.days);
+      setWeeklyOffMessage({ type: 'success', text: 'Weekly off days updated.' });
+      void queryClient.invalidateQueries({ queryKey: ['hr', 'attendance-report', 'weekly-off-days'] });
+    },
+  });
 
   // Weekly-off configuration - drives leave-duration math
   // (calculateWorkingDays); previously hardcoded to "no weekend exclusion at
@@ -84,68 +129,35 @@ export default function AttendanceReportPage() {
   const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const [showWeeklyOffEditor, setShowWeeklyOffEditor] = useState(false);
   const [weeklyOffDays, setWeeklyOffDays] = useState<number[]>([0]);
-  const [weeklyOffSaving, setWeeklyOffSaving] = useState(false);
   const [weeklyOffMessage, setWeeklyOffMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-
-  const loadWeeklyOffDays = async () => {
-    try {
-      const res = await fetch('/api/admin/hr/attendance-settings');
-      const json = await res.json();
-      if (res.ok) setWeeklyOffDays(json.days || [0]);
-    } catch {
-      // Non-critical - the report itself still works without this loading.
-    }
-  };
 
   const toggleWeeklyOffDay = (day: number) => {
     setWeeklyOffDays((prev) => (prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b)));
   };
 
   const saveWeeklyOffDays = async () => {
-    setWeeklyOffSaving(true);
     setWeeklyOffMessage(null);
     try {
-      const res = await fetch('/api/admin/hr/attendance-settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ days: weeklyOffDays }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to save');
-      setWeeklyOffDays(json.days);
-      setWeeklyOffMessage({ type: 'success', text: 'Weekly off days updated.' });
+      await saveWeeklyOffMutation.mutateAsync(weeklyOffDays);
     } catch (err) {
       setWeeklyOffMessage({ type: 'error', text: err instanceof Error ? err.message : 'Failed to save' });
-    } finally {
-      setWeeklyOffSaving(false);
     }
   };
 
-  useEffect(() => { loadWeeklyOffDays(); }, []);
-
-  const load = async () => {
-    setIsLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo });
-      const res = await fetch(`/api/admin/hr/attendance-report?${params.toString()}`);
-      const json = await res.json();
-      if (res.ok) {
-        setSummary(json.summary || []);
-        setDetail(json.detail || []);
-        setDetailTotal(json.detailTotal ?? (json.detail || []).length);
-        setScope(json.scope || 'branch');
-      } else {
-        setError(json.error || 'Failed to load attendance report');
-      }
-    } catch {
-      setError('Failed to load attendance report');
-    } finally {
-      setIsLoading(false);
+  useEffect(() => {
+    if (weeklyOffQuery.data) setWeeklyOffDays(weeklyOffQuery.data);
+  }, [weeklyOffQuery.data]);
+  useEffect(() => {
+    if (reportQuery.data?.scope) setScope(reportQuery.data.scope);
+  }, [reportQuery.data?.scope]);
+  const load = () => {
+    if (dateFrom === appliedDates.dateFrom && dateTo === appliedDates.dateTo) {
+      void reportQuery.refetch();
+    } else {
+      setAppliedDates({ dateFrom, dateTo });
     }
   };
-
-  useEffect(() => { load(); }, []);
+  const weeklyOffSaving = saveWeeklyOffMutation.isPending;
 
   const totals = summary.reduce(
     (acc, row) => ({

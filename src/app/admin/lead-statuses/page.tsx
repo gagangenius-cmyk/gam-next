@@ -1,10 +1,13 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2, Edit2, Check, X, Info, Tag } from 'lucide-react';
 import { RecordCard, RecordList } from '@/components/shared/ResponsiveRecordList';
 import { useAuth } from '@/contexts/AuthContext';
 import { isCeo } from '@/lib/roleChecks';
+import { apiClient } from '@/lib/apiClient';
+import { leadStatusesQueryKey } from '@/hooks/useLeadStatuses';
 
 interface LeadStatus {
   id: number;
@@ -29,47 +32,54 @@ const emptyForm = {
 
 export default function LeadStatusesPage() {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const canDelete = isCeo(user as any);
-  const [rows, setRows] = useState<LeadStatus[]>([]);
-  const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [form, setForm] = useState<typeof emptyForm>({ ...emptyForm });
-  const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch('/api/admin/lead-statuses');
-      const data = await res.json();
-      setRows(data.data ?? []);
-    } finally { setLoading(false); }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
+  const rowsQuery = useQuery({
+    queryKey: ['admin-lead-statuses'],
+    queryFn: () => apiClient<{ data: LeadStatus[] }>('/api/admin/lead-statuses'),
+  });
+  const rows = rowsQuery.data?.data ?? [];
+  const invalidateStatuses = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['admin-lead-statuses'] }),
+      queryClient.invalidateQueries({ queryKey: leadStatusesQueryKey }),
+    ]);
+  };
+  const saveMutation = useMutation({
+    mutationFn: ({ id, values }: { id: number | null; values: typeof emptyForm }) => apiClient(
+      id ? `/api/admin/lead-statuses/${id}` : '/api/admin/lead-statuses',
+      {
+        method: id ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(values),
+      },
+    ),
+    onSuccess: async (_data, variables) => {
+      setMsg(variables.id ? 'Status updated.' : 'Status added.');
+      setShowAdd(false);
+      setEditId(null);
+      setForm({ ...emptyForm });
+      await invalidateStatuses();
+    },
+    onError: (error) => setMsg(error.message || 'Failed to save'),
+  });
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiClient(`/api/admin/lead-statuses/${id}`, { method: 'DELETE' }),
+    onSuccess: invalidateStatuses,
+    onError: (error) => setMsg(`Failed to delete: ${error.message}`),
+  });
   const handleSave = async () => {
     if (!form.name.trim()) { setMsg('Name is required'); return; }
-    setSaving(true); setMsg('');
-    try {
-      const url = editId ? `/api/admin/lead-statuses/${editId}` : '/api/admin/lead-statuses';
-      const method = editId ? 'PUT' : 'POST';
-      const res = await fetch(url, {
-        method, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
-      });
-      if (!res.ok) { const d = await res.json(); setMsg(d.error || 'Failed to save'); return; }
-      setMsg(editId ? 'Status updated.' : 'Status added.');
-      setShowAdd(false); setEditId(null); setForm({ ...emptyForm });
-      load();
-    } finally { setSaving(false); }
+    setMsg('');
+    saveMutation.mutate({ id: editId, values: form });
   };
-
   const handleDelete = async (id: number) => {
     if (!confirm('Delete this status? Leads currently holding it will keep the text value, but it will disappear from the dropdown.')) return;
-    await fetch(`/api/admin/lead-statuses/${id}`, { method: 'DELETE' });
-    load();
+    deleteMutation.mutate(id);
   };
 
   const startEdit = (s: LeadStatus) => {
@@ -117,6 +127,11 @@ export default function LeadStatusesPage() {
       {msg && (
         <div className={`rounded-lg px-4 py-2 text-sm ${msg.includes('required') || msg.includes('Failed') ? 'bg-red-50 text-red-700' : 'bg-green-50 text-green-700'}`}>{msg}</div>
       )}
+      {rowsQuery.error && (
+        <div className="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">
+          Failed to load lead statuses: {rowsQuery.error.message}
+        </div>
+      )}
 
       {showAdd && (
         <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 space-y-3">
@@ -162,9 +177,9 @@ export default function LeadStatusesPage() {
             </div>
           </div>
           <div className="flex gap-2">
-            <button onClick={handleSave} disabled={saving}
+            <button onClick={handleSave} disabled={saveMutation.isPending}
               className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60">
-              <Check className="h-4 w-4" /> {saving ? 'Saving...' : 'Save'}
+              <Check className="h-4 w-4" /> {saveMutation.isPending ? 'Saving...' : 'Save'}
             </button>
             <button onClick={cancelForm}
               className="inline-flex items-center gap-1 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm hover:bg-gray-50">
@@ -176,8 +191,8 @@ export default function LeadStatusesPage() {
 
       <div className="rounded-xl border border-gray-200 bg-white p-3">
         <RecordList
-          loading={loading}
-          isEmpty={!loading && rows.length === 0}
+          loading={rowsQuery.isPending}
+          isEmpty={!rowsQuery.isPending && rows.length === 0}
           emptyIcon={Tag}
           emptyTitle="No statuses configured."
         >

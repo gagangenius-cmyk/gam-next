@@ -3,6 +3,8 @@
 import { localToday } from '@/lib/dubaiDate';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect, useRef } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient, ApiRequestError } from '@/lib/apiClient';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Mail, Phone, Globe, Loader2, AlertTriangle, AlertCircle, User, MapPin, UserCircle2, Tag, GraduationCap, UserCog, CalendarClock, SlidersHorizontal, Flag, ScanLine, Sparkles } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -90,6 +92,7 @@ export default function AdminCreateLeadPage() {
     status: string;
     existingContracts: { id: number; contractNumber: string; branchName: string | null; status: string; currency: string; payTotal: string | number }[];
   } | null>(null);
+  const [duplicateParams, setDuplicateParams] = useState('');
   const [transferReason, setTransferReason] = useState('');
   const [transferSubmitting, setTransferSubmitting] = useState(false);
   const [transferRequested, setTransferRequested] = useState(false);
@@ -160,6 +163,58 @@ export default function AdminCreateLeadPage() {
   const [ownerBranchFilter, setOwnerBranchFilter] = useState('');
   const [loadingPrograms, setLoadingPrograms] = useState(false);
   const [loadingTypes, setLoadingTypes] = useState(false);
+  const queryClient = useQueryClient();
+
+  const createLeadKeys = {
+    countries: ['lead-management', 'create-lead', 'countries'] as const,
+    leadSources: ['lead-management', 'create-lead', 'lead-sources'] as const,
+    employees: ['lead-management', 'create-lead', 'counsellors'] as const,
+    branches: ['lead-management', 'create-lead', 'branches'] as const,
+    programs: (countryId: string) => ['lead-management', 'create-lead', 'programs', countryId] as const,
+    programTypes: (countryId: string, programId: string) => ['lead-management', 'create-lead', 'program-types', countryId, programId] as const,
+  };
+
+  const countriesQuery = useQuery({
+    queryKey: createLeadKeys.countries,
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<any[]>('/api/countries', { signal, cache: 'no-store' }),
+  });
+  const leadSourcesQuery = useQuery({
+    queryKey: createLeadKeys.leadSources,
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<any[]>('/api/lead-sources', { signal, cache: 'no-store' }),
+  });
+  const employeesQuery = useQuery({
+    queryKey: createLeadKeys.employees,
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<any[]>('/api/employees/active?role=counsellor', { signal, cache: 'no-store' }),
+  });
+  const branchesQuery = useQuery({
+    queryKey: createLeadKeys.branches,
+    staleTime: 5 * 60 * 1000,
+    queryFn: async ({ signal }) => {
+      const data = await apiClient<{ branches?: any[] }>('/api/branches?limit=200&status=1', { signal, cache: 'no-store' });
+      return data.branches || [];
+    },
+  });
+  const duplicateQuery = useQuery({
+    queryKey: ['lead-management', 'create-lead', 'duplicate', duplicateParams],
+    enabled: Boolean(duplicateParams),
+    staleTime: 0,
+    queryFn: ({ signal }) => apiClient<any>(`/api/leads/check-duplicate?${duplicateParams}`, { signal, cache: 'no-store' }),
+  });
+  const programsQuery = useQuery({
+    queryKey: createLeadKeys.programs(formData.programCountry),
+    enabled: Boolean(formData.programCountry),
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<any[]>(`/api/country-programs?countryId=${formData.programCountry}`, { signal, cache: 'no-store' }),
+  });
+  const programTypesQuery = useQuery({
+    queryKey: createLeadKeys.programTypes(formData.programCountry, formData.program),
+    enabled: Boolean(formData.programCountry && formData.program),
+    staleTime: 5 * 60 * 1000,
+    queryFn: ({ signal }) => apiClient<any[]>(`/api/program-types?countryId=${formData.programCountry}&programId=${formData.program}`, { signal, cache: 'no-store' }),
+  });
 
   // Get logged-in user
   const { user } = useAuth();
@@ -177,13 +232,18 @@ export default function AdminCreateLeadPage() {
     ? employees.filter((e) => String(e.branch || '') === effectiveOwnerBranch)
     : employees;
 
-  // Fetch countries, lead sources, and employees on component mount
   useEffect(() => {
-    fetchCountries();
-    fetchLeadSources();
-    fetchEmployees();
-    fetchBranches();
-  }, []);
+    if (countriesQuery.data) setCountries(countriesQuery.data);
+  }, [countriesQuery.data]);
+  useEffect(() => {
+    if (leadSourcesQuery.data) setLeadSources([{ id: '', name: '--None--' }, ...leadSourcesQuery.data]);
+  }, [leadSourcesQuery.data]);
+  useEffect(() => {
+    if (employeesQuery.data) setEmployees(employeesQuery.data);
+  }, [employeesQuery.data]);
+  useEffect(() => {
+    if (branchesQuery.data) setBranches(branchesQuery.data);
+  }, [branchesQuery.data]);
 
   // Default the counselor to the logged-in user when they are themselves a
   // counselor. FOE/Branch Manager/CEO aren't counselors, so they must
@@ -206,133 +266,57 @@ export default function AdminCreateLeadPage() {
     const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email);
     const phoneDigits = formData.phone.replace(/\D/g, '');
     const phoneValid = phoneDigits.length >= 7;
-    if (!emailValid && !phoneValid) return;
-
-    const handle = setTimeout(async () => {
-      try {
-        const params = new URLSearchParams();
-        if (emailValid) params.set('email', formData.email);
-        if (phoneValid) params.set('phone', formData.phone);
-        const res = await fetch(`/api/leads/check-duplicate?${params.toString()}`);
-        if (!res.ok) return;
-        const json = await res.json();
-        if (json.duplicate) {
-          setDuplicateInfo({
-            leadId: json.duplicateLeadId,
-            ownerId: json.duplicateLeadOwnerId ?? null,
-            ownerName: json.duplicateLeadOwner ?? null,
-            status: json.duplicateLeadStatus || 'New',
-            existingContracts: json.existingContracts || [],
-          });
-        }
-      } catch (error) {
-        console.error('Error checking for duplicate lead:', error);
-      }
+    if (!emailValid && !phoneValid) {
+      setDuplicateParams('');
+      return;
+    }
+    const handle = setTimeout(() => {
+      const params = new URLSearchParams();
+      if (emailValid) params.set('email', formData.email);
+      if (phoneValid) params.set('phone', formData.phone);
+      setDuplicateParams(params.toString());
     }, 600);
 
     return () => clearTimeout(handle);
   }, [formData.email, formData.phone]);
 
-  const fetchCountries = async () => {
-    try {
-      const response = await fetch('/api/countries');
-      if (response.ok) {
-        const data = await response.json();
-        setCountries(data);
-      }
-    } catch (error) {
-      console.error('Error fetching countries:', error);
+  useEffect(() => {
+    const json = duplicateQuery.data;
+    if (json?.duplicate) {
+      setDuplicateInfo({
+        leadId: json.duplicateLeadId,
+        ownerId: json.duplicateLeadOwnerId ?? null,
+        ownerName: json.duplicateLeadOwner ?? null,
+        status: json.duplicateLeadStatus || 'New',
+        existingContracts: json.existingContracts || [],
+      });
+    } else if (duplicateParams) {
+      setDuplicateInfo(null);
     }
-  };
+  }, [duplicateQuery.data, duplicateParams]);
 
   // Fetch programs when country changes
   useEffect(() => {
-    if (formData.programCountry) {
-      fetchPrograms(formData.programCountry);
-    } else {
+    setLoadingPrograms(programsQuery.isFetching);
+    if (!formData.programCountry) {
       setPrograms([]);
       setProgramTypes([]);
       setFormData(prev => ({ ...prev, program: '', programType: '' }));
+    } else if (programsQuery.data) {
+      setPrograms(programsQuery.data);
     }
-  }, [formData.programCountry]);
+  }, [formData.programCountry, programsQuery.data, programsQuery.isFetching]);
 
   // Fetch program types when program changes
   useEffect(() => {
-    if (formData.programCountry && formData.program) {
-      fetchProgramTypes(formData.programCountry, formData.program);
-    } else {
+    setLoadingTypes(programTypesQuery.isFetching);
+    if (!formData.programCountry || !formData.program) {
       setProgramTypes([]);
       setFormData(prev => ({ ...prev, programType: '' }));
+    } else if (programTypesQuery.data) {
+      setProgramTypes(programTypesQuery.data);
     }
-  }, [formData.programCountry, formData.program]);
-
-  const fetchPrograms = async (countryId: string) => {
-    setLoadingPrograms(true);
-    try {
-      const response = await fetch(`/api/country-programs?countryId=${countryId}`);
-      if (response.ok) {
-        const data = await response.json();
-        setPrograms(data);
-      }
-    } catch (error) {
-      console.error('Error fetching programs:', error);
-    } finally {
-      setLoadingPrograms(false);
-    }
-  };
-
-  const fetchLeadSources = async () => {
-    try {
-      const response = await fetch('/api/lead-sources');
-      if (response.ok) {
-        const data = await response.json();
-        setLeadSources([{ id: '', name: '--None--' }, ...data]);
-      }
-    } catch (error) {
-      console.error('Error fetching lead sources:', error);
-    }
-  };
-
-  const fetchEmployees = async () => {
-    try {
-      // Only counselors can be a lead's owner from this form — CEO sees every
-      // branch, FOE/Branch Manager are locked server-side to their own branch.
-      const response = await fetch('/api/employees/active?role=counsellor');
-      if (response.ok) {
-        const data = await response.json();
-        setEmployees(data);
-      }
-    } catch (error) {
-      console.error('Error fetching employees:', error);
-    }
-  };
-
-  const fetchBranches = async () => {
-    try {
-      const response = await fetch('/api/branches?limit=200&status=1');
-      if (response.ok) {
-        const data = await response.json();
-        setBranches(data.branches || []);
-      }
-    } catch (error) {
-      console.error('Error fetching branches:', error);
-    }
-  };
-
-  const fetchProgramTypes = async (countryId: string, programId: string) => {
-    setLoadingTypes(true);
-    try {
-      const response = await fetch(`/api/program-types?countryId=${countryId}&programId=${programId}`);
-      if (response.ok) {
-        const data = await response.json();
-        setProgramTypes(data);
-      }
-    } catch (error) {
-      console.error('Error fetching program types:', error);
-    } finally {
-      setLoadingTypes(false);
-    }
-  };
+  }, [formData.programCountry, formData.program, programTypesQuery.data, programTypesQuery.isFetching]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value, type } = e.target;
@@ -403,6 +387,27 @@ export default function AdminCreateLeadPage() {
     }
   };
 
+  const createLeadMutation = useMutation({
+    mutationKey: ['lead-management', 'create-lead', 'create'],
+    mutationFn: (payload: Record<string, any>) => apiClient<any>('/api/leads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['lead-management', 'leads'] });
+    },
+  });
+
+  const transferMutation = useMutation({
+    mutationKey: ['lead-management', 'create-lead', 'transfer-request'],
+    mutationFn: (payload: Record<string, any>) => apiClient<any>('/api/lead-reassignments-working', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  });
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errors = validateLeadForm(formData);
@@ -417,26 +422,13 @@ export default function AdminCreateLeadPage() {
     setLoading(true);
 
     try {
-      const response = await fetch('/api/leads', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          ...formData,
-          // CEO isn't tied to one branch — the lead (and any agreement later
-          // generated for it) must use whichever branch the CEO picked in the
-          // selector above, not the CEO's own (empty) branch. Every other
-          // role has no branch picker and always uses their own branch.
-          branch: isCeoUser ? (ownerBranchFilter || user?.branch || 1) : (user?.branch || 1),
-          autoAssign: formData.autoAssign,
-          created_by_admin: true,
-          admin_created: true,
-        }),
+      const result = await createLeadMutation.mutateAsync({
+        ...formData,
+        branch: isCeoUser ? (ownerBranchFilter || user?.branch || 1) : (user?.branch || 1),
+        autoAssign: formData.autoAssign,
+        created_by_admin: true,
+        admin_created: true,
       });
-
-      if (response.ok) {
-        const result = await response.json();
         const addedByLabel = `${user?.name || 'you'}${user?.roleName ? ` (${user.roleName})` : ''}`;
         // Soft, non-blocking signal (unlike the exact-match 409 above) - a
         // similarly-spelled name already exists. Never stops creation, just
@@ -464,25 +456,40 @@ export default function AdminCreateLeadPage() {
             router.push('/admin/leads');
           }
         }
-      } else {
-        const error = await response.json();
-        if (response.status === 409 && error.duplicateLeadId) {
-          setDuplicateInfo({
-            leadId: error.duplicateLeadId,
-            ownerId: error.duplicateLeadOwnerId ?? null,
-            ownerName: error.duplicateLeadOwner ?? null,
-            status: error.duplicateLeadStatus || 'New',
-            existingContracts: error.existingContracts || [],
-          });
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        } else {
-          const messages = Array.isArray(error.errors) ? error.errors.join('\n') : error.message || error.error || 'Unknown error';
-          window.toast.error(`Error creating lead: ${messages}`);
-        }
-      }
     } catch (error) {
       console.error('Error creating lead:', error);
-      window.toast.error('Error creating lead. Please try again.');
+      const payload = error instanceof ApiRequestError && error.payload && typeof error.payload === 'object'
+        ? error.payload as {
+          duplicateLeadId?: number | string;
+          duplicateLeadOwnerId?: number | string | null;
+          duplicateLeadOwner?: string | null;
+          duplicateLeadStatus?: string;
+          existingContracts?: unknown;
+          errors?: unknown[];
+          message?: string;
+          error?: string;
+        }
+        : null;
+      const duplicateLeadId = Number(payload?.duplicateLeadId);
+      if (error instanceof ApiRequestError && error.status === 409 && duplicateLeadId) {
+        setDuplicateInfo({
+          leadId: duplicateLeadId,
+          ownerId: payload?.duplicateLeadOwnerId == null ? null : Number(payload.duplicateLeadOwnerId),
+          ownerName: typeof payload?.duplicateLeadOwner === 'string' ? payload.duplicateLeadOwner : null,
+          status: payload?.duplicateLeadStatus || 'New',
+          existingContracts: Array.isArray(payload?.existingContracts)
+            ? payload.existingContracts as NonNullable<typeof duplicateInfo>['existingContracts']
+            : [],
+        });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        const validationErrors = Array.isArray(payload?.errors)
+          ? payload.errors.filter((item): item is string => typeof item === 'string').join('\n')
+          : '';
+        const message = validationErrors || payload?.message || payload?.error ||
+          (error instanceof Error ? error.message : 'Please try again.');
+        window.toast.error(`Error creating lead: ${message}`);
+      }
     } finally {
       setLoading(false);
     }
@@ -496,22 +503,17 @@ export default function AdminCreateLeadPage() {
     }
     setTransferSubmitting(true);
     try {
-      const res = await fetch('/api/lead-reassignments-working', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          leadId: duplicateInfo.leadId,
-          fromEmployeeId: duplicateInfo.ownerId,
-          toEmployeeId: user.id,
-          reassignmentType: 'transfer',
-          reason: transferReason.trim() || `${user.name || 'A counselor'} re-enquired on this lead and is requesting ownership.`,
-          previousStatus: duplicateInfo.status || 'New',
-          newStatus: duplicateInfo.status || 'New',
-          createdBy: user.id,
-        }),
+      const json = await transferMutation.mutateAsync({
+        leadId: duplicateInfo.leadId,
+        fromEmployeeId: duplicateInfo.ownerId,
+        toEmployeeId: user.id,
+        reassignmentType: 'transfer',
+        reason: transferReason.trim() || `${user.name || 'A counselor'} re-enquired on this lead and is requesting ownership.`,
+        previousStatus: duplicateInfo.status || 'New',
+        newStatus: duplicateInfo.status || 'New',
+        createdBy: user.id,
       });
-      const json = await res.json();
-      if (!res.ok || json.success === false) throw new Error(json.error || 'Failed to submit transfer request');
+      if (json.success === false) throw new Error(json.error || 'Failed to submit transfer request');
       setTransferRequested(true);
     } catch (err) {
       window.toast.error(err instanceof Error ? err.message : 'Failed to submit transfer request');

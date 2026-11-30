@@ -2,7 +2,8 @@
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useEffect, useState } from 'react';
-import { loadOperationStages, uploadOperationFiles } from '@/lib/operationsData';
+import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
+import { uploadOperationFiles } from '@/lib/operationsData';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   User, FileText, ClipboardCheck, FileEdit, Key,
@@ -504,6 +505,8 @@ export default function StudentVisaOperationsWizard({
 }: StudentVisaOperationsWizardProps) {
   const [activeStage, setActiveStage] = useState('personal');
   const [saving, setSaving] = useState(false);
+  const stagesQuery = useOperationStages('student-visa', leadId, opportunityId);
+  const saveStageMutation = useSaveOperationStage('student-visa', leadId, opportunityId);
 
   const [stages, setStages] = useState<OperationsStage[]>([
     { id: 'personal', name: 'Personal Details', icon: User, status: 'current' },
@@ -563,14 +566,14 @@ export default function StudentVisaOperationsWizard({
   });
 
   useEffect(() => {
-    loadOperationStages('student-visa', leadId, opportunityId).then((data) => {
-      if (data.personal) setPersonalData(data.personal as typeof personalData);
-      if (data.documentation) setDocumentationData(data.documentation as typeof documentationData);
-      if (data.application) setApplicationData(data.application as typeof applicationData);
-      if (data.remark) setRemarkData(data.remark as typeof remarkData);
-      if (data.credentials) setCredentialsData(data.credentials as typeof credentialsData);
-    }).catch((error) => console.error('Unable to load Student Visa operations data:', error));
-  }, [leadId, opportunityId]);
+    const data = stagesQuery.data?.data;
+    if (!data) return;
+    if (data.personal) setPersonalData(data.personal as typeof personalData);
+    if (data.documentation) setDocumentationData(data.documentation as typeof documentationData);
+    if (data.application) setApplicationData(data.application as typeof applicationData);
+    if (data.remark) setRemarkData(data.remark as typeof remarkData);
+    if (data.credentials) setCredentialsData(data.credentials as typeof credentialsData);
+  }, [stagesQuery.data]);
 
   const saveStageData = async () => {
     setSaving(true);
@@ -591,16 +594,10 @@ export default function StudentVisaOperationsWizard({
         timestamp: new Date().toISOString()
       };
 
-      const response = await fetch('/api/admin/operations/student-visa/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(dataToSave),
+      await saveStageMutation.mutateAsync({
+        stage: dataToSave.stage,
+        data: dataToSave.data,
       });
-
-      const result = await response.json();
-      if (!response.ok || !result.success) {
-        throw new Error(result.error || 'Failed to save Student Visa operations data');
-      }
 
     } catch (error) {
       console.error('Error saving:', error);

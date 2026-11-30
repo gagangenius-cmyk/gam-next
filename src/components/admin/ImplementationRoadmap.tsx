@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { CalendarDays, CheckCircle2, Clock, ListChecks } from 'lucide-react';
 import type { ImplementationRoadmapSprint } from '@/services/implementation-roadmap-service';
 
@@ -47,23 +48,12 @@ const badge = (status: string) => {
 };
 
 export default function ImplementationRoadmap() {
-  const [roadmap, setRoadmap] = useState<RoadmapResponse>(fallbackRoadmap);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const loadRoadmap = async () => {
-      try {
-        const response = await fetch('/api/admin/implementation-roadmap');
-        if (response.ok) setRoadmap(await response.json());
-      } catch (error) {
-        console.error('Failed to load implementation roadmap:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadRoadmap();
-  }, []);
+  const roadmapQuery = useQuery({
+    queryKey: ['admin', 'implementation-roadmap'],
+    queryFn: () => apiClient<RoadmapResponse>('/api/admin/implementation-roadmap'),
+  });
+  const roadmap = roadmapQuery.data ?? fallbackRoadmap;
+  const loading = roadmapQuery.isPending;
 
   const completionPercent = roadmap.summary.totalSprints
     ? Math.round((roadmap.summary.implemented / roadmap.summary.totalSprints) * 100)

@@ -2,6 +2,8 @@
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { apiClient } from '@/lib/apiClient'
 import { useSortableData } from '@/components/ui/sortable-th'
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList'
 import { Button } from '@/components/ui/button'
@@ -54,61 +56,31 @@ interface BranchTarget {
 
 export default function BranchTargetPage() {
   const { currencyCode } = useAuth()
-  const [targets, setTargets] = useState<BranchTarget[]>([])
-  const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
   const [yearFilter, setYearFilter] = useState('2024')
   const [monthFilter, setMonthFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [branchFilter, setBranchFilter] = useState('')
 
-  useEffect(() => {
-    fetchTargets()
-  }, [yearFilter, monthFilter, statusFilter, branchFilter])
-
-  const fetchTargets = async () => {
-    setLoading(true)
-    try {
+  const targetsQuery = useQuery({
+    queryKey: ['admin', 'branch-targets', yearFilter, monthFilter, statusFilter, branchFilter],
+    queryFn: async () => {
       const params = new URLSearchParams()
       if (yearFilter) params.set('year', yearFilter)
       if (branchFilter) params.set('branch', branchFilter)
-      const response = await fetch(`/api/admin/branch-targets?${params.toString()}`)
-      const result = await response.json()
-      if (!response.ok || !result.success) throw new Error(result.error || 'Failed to load branch targets')
-      const databaseTargets = result.data as BranchTarget[]
-      // Apply filters
-      let filteredTargets: any[] = databaseTargets
-
-      if (searchTerm) {
-        filteredTargets = filteredTargets.filter(target =>
-          target.branchName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          target.managerName?.toLowerCase().includes(searchTerm.toLowerCase())
-        )
-      }
-
-      if (yearFilter) {
-        filteredTargets = filteredTargets.filter(target => target.targetYear === parseInt(yearFilter))
-      }
-
-      if (monthFilter) {
-        filteredTargets = filteredTargets.filter(target => target.targetMonth === monthFilter)
-      }
-
-      if (statusFilter) {
-        filteredTargets = filteredTargets.filter(target => target.status === statusFilter)
-      }
-
-      if (branchFilter) {
-        filteredTargets = filteredTargets.filter(target => target.branchId === parseInt(branchFilter))
-      }
-
-      setTargets(filteredTargets)
-    } catch (error) {
-      console.error('Error fetching targets:', error)
-    } finally {
-      setLoading(false)
-    }
-  }
+      const result = await apiClient<{ success: boolean; error?: string; data: BranchTarget[] }>(
+        `/api/admin/branch-targets?${params.toString()}`,
+      )
+      if (!result.success) throw new Error(result.error || 'Failed to load branch targets')
+      return result.data
+    },
+    retry: false,
+  })
+  const targets = targetsQuery.data ?? []
+  const loading = targetsQuery.isPending
+  useEffect(() => {
+    if (targetsQuery.error) console.error('Error fetching targets:', targetsQuery.error)
+  }, [targetsQuery.error])
 
   const getStatusBadge = (status: string) => {
     switch (status) {

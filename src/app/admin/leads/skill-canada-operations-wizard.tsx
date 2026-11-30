@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { uploadOperationFiles } from '@/lib/operationsData';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
+import { useOperationLeadSearch } from './leadManagementQueries';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   User, FileText, Award, GlobeIcon, Send, CheckCircle, TrendingUp,
@@ -353,6 +354,7 @@ export default function SkillCanadaOperationsWizard({
     closure: {}, remark: {}, conversation: {}, docReview: {}, statusUpdate: {}
   });
   const { data: savedStages } = useOperationStages('skill-canada', leadId, opportunityId);
+  const { data: clientSearch } = useOperationLeadSearch('skill-canada', leadId);
   const saveStage = useSaveOperationStage('skill-canada', leadId, opportunityId);
 
   useEffect(() => {
@@ -381,10 +383,8 @@ export default function SkillCanadaOperationsWizard({
 
     (async () => {
       try {
-        const params = new URLSearchParams({ module: 'skill-canada', leadId: String(leadId), limit: '1' });
-        const response = await fetch(`/api/admin/operations/search?${params.toString()}`, { cache: 'no-store' });
-        if (!response.ok) return;
-        const result = await response.json();
+        const result = clientSearch;
+        if (!result) return;
         const row = result.data?.[0];
         if (!row || cancelled) return;
 
@@ -418,7 +418,7 @@ export default function SkillCanadaOperationsWizard({
     })();
 
     return () => { cancelled = true; };
-  }, [leadId, clientName]);
+  }, [leadId, clientName, clientSearch]);
 
   const saveStageData = async () => {
     try {

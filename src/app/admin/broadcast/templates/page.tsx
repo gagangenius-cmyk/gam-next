@@ -1,10 +1,11 @@
 'use client';
-
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { TEMPLATE_CATEGORIES } from '@/lib/broadcastPurpose';
+import { apiClient } from '@/lib/apiClient';
 
 interface TemplateRow {
   id: number;
@@ -26,45 +27,44 @@ const STATUS_STYLE: Record<TemplateRow['status'], string> = {
 };
 
 export default function TemplateLibraryPage() {
-  const [templates, setTemplates] = useState<TemplateRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [installing, setInstalling] = useState(false);
-
+  const templatesQuery = useQuery({
+    queryKey: ['admin', 'broadcast', 'templates'],
+    queryFn: async () => {
+      const data = await apiClient<{ success: boolean; error?: string; templates: TemplateRow[] }>('/api/broadcast/templates');
+      if (!data.success) throw new Error(data.error || 'Failed to load templates');
+      return data.templates;
+    },
+    retry: false,
+  });
+  const templates = templatesQuery.data ?? [];
+  const loading = templatesQuery.isPending;
   async function installStarters() {
-    setInstalling(true);
     setError(null);
     try {
-      const res = await fetch('/api/broadcast/templates/starters', { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to install starter templates');
-      setNotice(`${data.created.length} template(s) installed, ${data.skipped.length} already existed.`);
-      const list = await (await fetch('/api/broadcast/templates')).json();
-      if (list.success) setTemplates(list.templates);
+      await installMutation.mutateAsync();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to install starter templates');
-    } finally {
-      setInstalling(false);
     }
   }
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch('/api/broadcast/templates');
-        const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load templates');
-        if (!cancelled) setTemplates(data.templates);
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load templates');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
+  const installMutation = useMutation({
+    mutationFn: async () => {
+      const data = await apiClient<{ success: boolean; error?: string; created: unknown[]; skipped: unknown[] }>(
+        '/api/broadcast/templates/starters',
+        { method: 'POST' },
+      );
+      if (!data.success) throw new Error(data.error || 'Failed to install starter templates');
+      return data;
+    },
+    onSuccess: async (data) => {
+      setNotice(`${data.created.length} template(s) installed, ${data.skipped.length} already existed.`);
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'broadcast', 'templates'] });
+    },
+  });
+  const installing = installMutation.isPending;
+  const queryError = templatesQuery.error instanceof Error ? templatesQuery.error.message : null;
 
   return (
     <div className="flex flex-col gap-4 p-3 lg:p-4">
@@ -87,9 +87,9 @@ export default function TemplateLibraryPage() {
         </CardHeader>
         <CardContent>
           {loading && <p className="text-sm text-[var(--cmg-muted)]">Loading…</p>}
-          {error && <p className="text-sm text-[var(--cmg-red)]">{error}</p>}
+          {(error || queryError) && <p className="text-sm text-[var(--cmg-red)]">{error || queryError}</p>}
           {notice && <p className="text-sm text-green-700">{notice}</p>}
-          {!loading && !error && templates.length === 0 && (
+          {!loading && !error && !queryError && templates.length === 0 && (
             <p className="text-sm text-[var(--cmg-muted)]">No templates yet. Create your first one to get started.</p>
           )}
           {!loading && templates.length > 0 && (

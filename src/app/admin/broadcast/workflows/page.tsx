@@ -1,9 +1,9 @@
 'use client';
-
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { apiClient } from '@/lib/apiClient';
 
 interface WorkflowRow {
   id: number;
@@ -13,26 +13,17 @@ interface WorkflowRow {
 }
 
 export default function WorkflowsPage() {
-  const [workflows, setWorkflows] = useState<WorkflowRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch('/api/broadcast/workflows');
-        const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load workflows');
-        if (!cancelled) setWorkflows(data.workflows);
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load workflows');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
+  const workflowsQuery = useQuery({
+  queryKey: ['admin', 'broadcast', 'workflows'],
+  queryFn: async () => {
+    const data = await apiClient<{ success: boolean; error?: string; workflows: WorkflowRow[] }>('/api/broadcast/workflows');
+    if (!data.success) throw new Error(data.error || 'Failed to load workflows');
+    return data.workflows;
+  },
+  });
+  const workflows = workflowsQuery.data ?? [];
+  const loading = workflowsQuery.isPending;
+  const error = workflowsQuery.error instanceof Error ? workflowsQuery.error.message : null;
 
   return (
     <div className="flex flex-col gap-4 p-3 lg:p-4">

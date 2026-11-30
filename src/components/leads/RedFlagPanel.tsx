@@ -1,43 +1,48 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Flag } from 'lucide-react';
+import { apiClient } from '@/lib/apiClient';
 
 interface FlagState { flagged: boolean; reason: string | null; byName: string | null; at: string | null }
 
 // Raise / clear a red flag on a lead. Raising needs a reason; clearing is limited to FOE / Branch Manager / CEO
 // (the API enforces it; canClear only hides the button for everyone else).
 export default function RedFlagPanel({ leadId, canClear }: { leadId: number | string; canClear: boolean }) {
-  const [state, setState] = useState<FlagState | null>(null);
   const [reason, setReason] = useState('');
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/leads/${leadId}/red-flag`, { cache: 'no-store' });
-      if (res.ok) setState(await res.json());
-    } catch { /* leave the panel hidden */ }
-  }, [leadId]);
-  useEffect(() => { load(); }, [load]);
+  const queryClient = useQueryClient();
+  const queryKey = ['lead-management', 'red-flag', String(leadId)] as const;
+  const { data: state } = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => apiClient<FlagState>(`/api/leads/${leadId}/red-flag`, { signal }),
+  });
+  const updateFlag = useMutation({
+    mutationFn: ({ flagged, reason }: { flagged: boolean; reason: string }) =>
+      apiClient<FlagState>(`/api/leads/${leadId}/red-flag`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ flagged, reason }),
+      }),
+    onSuccess: async (updated) => {
+      queryClient.setQueryData(queryKey, updated);
+      await queryClient.invalidateQueries({ queryKey });
+    },
+  });
 
   const submit = async (flagged: boolean) => {
-    setBusy(true);
     setError('');
     try {
-      const res = await fetch(`/api/leads/${leadId}/red-flag`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ flagged, reason }) });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Could not update the red flag');
-      setState(json);
+      await updateFlag.mutateAsync({ flagged, reason });
       setReason('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not update the red flag');
-    } finally {
-      setBusy(false);
     }
   };
 
   if (!state) return null;
+  const busy = updateFlag.isPending;
   return (
     <div className={`mb-6 rounded-lg border p-4 ${state.flagged ? 'border-red-300 bg-red-50' : 'border-gray-200 bg-white'}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">

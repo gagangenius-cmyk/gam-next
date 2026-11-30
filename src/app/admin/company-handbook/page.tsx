@@ -1,8 +1,9 @@
 'use client';
-
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileText, Upload, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { apiClient } from '@/lib/apiClient';
 
 interface HandbookDoc {
   document_id: string;
@@ -16,24 +17,22 @@ interface HandbookDoc {
 export default function CompanyHandbookPage() {
   const { hasPermission } = useAuth();
   const canUpload = hasPermission('hr.create') || hasPermission('hr.update');
-  const [documents, setDocuments] = useState<HandbookDoc[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [form, setForm] = useState({ title: '', category: 'General' });
   const [isUploading, setIsUploading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  const load = async () => {
-    setIsLoading(true);
-    try {
-      const res = await fetch('/api/admin/hr/handbook');
-      const json = await res.json();
-      if (res.ok) setDocuments(json.documents || []);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => { load(); }, []);
+  const documentsQuery = useQuery({
+    queryKey: ['admin', 'company-handbook'],
+    queryFn: async () => {
+      const data = await apiClient<{ documents?: HandbookDoc[] }>('/api/admin/hr/handbook');
+      return data.documents || [];
+    },
+    retry: false,
+  });
+  const documents = documentsQuery.data ?? [];
+  const isLoading = documentsQuery.isPending || documentsQuery.isFetching;
+  const load = () => queryClient.invalidateQueries({ queryKey: ['admin', 'company-handbook'] });
 
   const handleUpload = async (file: File) => {
     if (!form.title.trim()) {

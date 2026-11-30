@@ -4,6 +4,7 @@ import { localToday } from '@/lib/dubaiDate';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
@@ -26,6 +27,7 @@ import WhatsAppIcon from '@/components/ui/WhatsAppIcon';
 import { priorityChoices } from '@/lib/leadPriorities';
 import { isBranchManagerOrCeo, isCeo, isFoe, isFoeOrBranchManagerOrCeo, isCounsellor, isCeoOrDirectorOfSales } from '@/lib/roleChecks';
 import { getLeadBranchDetails, printReceipt as printReceiptDocument } from '@/lib/receiptTemplate';
+import { apiClient } from '@/lib/apiClient';
 
 interface LeadManagementProps {
   onLeadSelect?: (lead: Lead) => void;
@@ -59,6 +61,30 @@ interface LeadFilterOptions {
 
 type LeadActionType = 'appointment' | 'followup' | 'remark' | 'status';
 type LeadTab = 'leads' | 'my-leads' | 'opportunities' | 'clients' | 'duplicates' | 'rejected' | 'today-activity';
+
+const leadManagementQueryKeys = {
+  lists: () => ['lead-management', 'leads'] as const,
+  list: (params: string, userId: number | string | undefined) => [...leadManagementQueryKeys.lists(), userId, params] as const,
+  count: (view: 'duplicates' | 'today-activity', userId: number | string | undefined) => [...leadManagementQueryKeys.lists(), 'count', userId, view] as const,
+  filterOptions: (userId: number | string | undefined) => ['lead-management', 'filter-options', userId] as const,
+  counselorOptions: (branch: string, userId: number | string | undefined) => ['lead-management', 'counselor-options', userId, branch] as const,
+  whatsappSettings: (userId: number | string | undefined) => ['lead-management', 'whatsapp-settings', userId] as const,
+  metaQualityOptions: (userId: number | string | undefined) => ['lead-management', 'meta-quality-options', userId] as const,
+  activity: (leadId: number, userId: number | string | undefined) => ['lead-management', 'activity', userId, leadId] as const,
+  statusPrograms: (countryId: string, userId: number | string | undefined) => ['lead-management', 'status-programs', userId, countryId] as const,
+  appointmentEmployees: (branchId: string, userId: number | string | undefined) => ['lead-management', 'appointment-employees', userId, branchId] as const,
+  assignEmployees: (scope: string, userId: number | string | undefined) => ['lead-management', 'assign-employees', userId, scope] as const,
+  opportunitiesByLead: (leadId: number, userId: number | string | undefined) => ['lead-management', 'opportunities', 'by-lead', userId, leadId] as const,
+  duplicateCheck: (search: string, userId: number | string | undefined) => ['lead-management', 'duplicate-check', userId, search] as const,
+};
+
+interface LeadWriteRequest {
+  url: string;
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  headers?: Record<string, string>;
+  activityLeadId?: number;
+}
 
 interface QuickPayLeadState {
   lead: Lead;
@@ -160,6 +186,24 @@ function getPageWindow(current: number, total: number): Array<number | '...'> {
 export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, showActions = true }: LeadManagementProps) {
   const router = useRouter();
   const { token, isLoading: authLoading, currencyCode } = useAuth();
+  const queryClient = useQueryClient();
+  const leadWriteMutation = useMutation({
+    mutationKey: ['lead-management', 'write'],
+    mutationFn: ({ url, method, body, headers }: LeadWriteRequest) => apiClient<Record<string, any>>(url, {
+      method,
+      headers: {
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...headers,
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    }),
+    onSuccess: async (_data, variables) => {
+      await queryClient.invalidateQueries({ queryKey: leadManagementQueryKeys.lists() });
+      if (variables.activityLeadId) {
+        await queryClient.invalidateQueries({ queryKey: leadManagementQueryKeys.activity(variables.activityLeadId, user?.id) });
+      }
+    },
+  });
   const topScrollRef = useRef<HTMLDivElement>(null);
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const [tableScrollWidth, setTableScrollWidth] = useState(0);
@@ -185,15 +229,8 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
   });
   const { badgeClassFor } = useLeadStatuses();
   const [filterOptions, setFilterOptions] = useState<LeadFilterOptions>({
-    statuses: [],
-    priorities: [],
-    branches: [],
-    countries: [],
-    services: [],
-    sources: [],
-    leadQualities: [],
-    leadTypes: [],
-    campaigns: []
+    statuses: [], priorities: [], branches: [], countries: [], services: [],
+    sources: [], leadQualities: [], leadTypes: [], campaigns: [],
   });
   const [pagination, setPagination] = useState<PaginationData>({
     page: 1,
@@ -277,6 +314,7 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
   const [appointmentEmployees, setAppointmentEmployees] = useState<Array<{ id: number; name: string }>>([]);
   const [appointmentEmployeesLoading, setAppointmentEmployeesLoading] = useState(false);
   const [leadActivity, setLeadActivity] = useState<LeadActivity | null>(null);
+  const [leadActivityLeadId, setLeadActivityLeadId] = useState<number | null>(null);
   const [conversationHistoryLeadId, setConversationHistoryLeadId] = useState<number | null>(null);
   const [leadActivityLoading, setLeadActivityLoading] = useState(false);
   const [leadActivityError, setLeadActivityError] = useState('');
@@ -306,15 +344,12 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     if (!editRemarkTarget || !editRemarkTarget.text.trim()) return;
     setEditRemarkSaving(true);
     try {
-      const response = await fetch('/api/lead-remarks', {
+      await leadWriteMutation.mutateAsync({
+        url: '/api/lead-remarks',
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: editRemarkTarget.remarkId, remark: editRemarkTarget.text }),
+        body: { id: editRemarkTarget.remarkId, remark: editRemarkTarget.text },
+        activityLeadId: editRemarkTarget.leadId,
       });
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        throw new Error(error.error || 'Failed to update remark');
-      }
       setLeads(prev => prev.map(l => (l.id === editRemarkTarget.leadId ? { ...l, latest_remark: editRemarkTarget.text } : l)));
       window.toast.success('Remark updated.');
       setEditRemarkTarget(null);
@@ -356,56 +391,46 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
   const canAssignLeads = isDSorBM || isFoeOrBranchManagerOrCeo(user);
   const showMyLeadsTab = isBranchManagerOrCeo(user);
 
+  const counselorBranch = !isCeoOrDirectorOfSales(user) && user?.branch ? String(user.branch) : '';
+  const counselorFilterQuery = useQuery({
+    queryKey: leadManagementQueryKeys.counselorOptions(counselorBranch, user?.id),
+    enabled: !authLoading && isBranchManagerOrCeo(user),
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ status: '1', limit: '200', excludeCeo: '1' });
+      if (counselorBranch) params.set('branch', counselorBranch);
+      const data = await apiClient<{
+        employees?: Array<{ id: number; name: string; dmRole?: { name?: string; type?: string } | null }>;
+      }>(`/api/employees?${params}`, { signal });
+      return (data.employees || [])
+        .filter((employee) => isCounsellor({ roleName: employee.dmRole?.name, type: employee.dmRole?.type }))
+        .map(({ id, name }) => ({ id, name }));
+    },
+  });
+  const whatsappSettingsQuery = useQuery({
+    queryKey: leadManagementQueryKeys.whatsappSettings(user?.id),
+    enabled: !authLoading,
+    queryFn: ({ signal }) => apiClient<{ preferences?: { whatsappTemplate?: string } }>('/api/settings', {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      signal,
+    }),
+  });
+  const metaQualityQuery = useQuery({
+    queryKey: leadManagementQueryKeys.metaQualityOptions(user?.id),
+    enabled: !authLoading,
+    queryFn: ({ signal }) => apiClient<{ data?: string[] }>('/api/meta-leads/quality-options', {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      signal,
+    }),
+  });
   useEffect(() => {
-    if (!isBranchManagerOrCeo(user)) return;
-    (async () => {
-      try {
-        // BM only sees counselors in their own branch; CEO sees everyone -
-        // same branch-scoping convention used for lead reassignment (loadCounselors, below).
-        const params = new URLSearchParams({ status: '1', limit: '200', excludeCeo: '1' });
-        if (!isCeoOrDirectorOfSales(user) && user?.branch) params.set('branch', String(user.branch));
-        const res = await fetch(`/api/employees?${params.toString()}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        // /api/employees returns every active employee in scope regardless of
-        // role (Branch Managers, Accounts, HR, IT...) - this dropdown should
-        // only ever offer actual Sales/Counsellor staff, so filter with the
-        // same role-check used everywhere else in this file.
-        const employees: Array<{ id: number; name: string; dmRole?: { name?: string; type?: string } | null }> = data.employees || [];
-        setCounselorFilterOptions(
-          employees
-            .filter((e) => isCounsellor({ roleName: e.dmRole?.name, type: e.dmRole?.type }))
-            .map((e) => ({ id: e.id, name: e.name }))
-        );
-      } catch (err) {
-        console.error('Error loading counselor filter options:', err);
-      }
-    })();
-  }, [user]);
+    if (counselorFilterQuery.data) setCounselorFilterOptions(counselorFilterQuery.data);
+  }, [counselorFilterQuery.data]);
   useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetch('/api/settings', token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
-        if (!res.ok) return;
-        const data = await res.json();
-        setWhatsappTemplate(data.preferences?.whatsappTemplate || '');
-      } catch (err) {
-        console.error('Error loading WhatsApp message template:', err);
-      }
-    })();
-  }, [token]);
+    if (whatsappSettingsQuery.data) setWhatsappTemplate(whatsappSettingsQuery.data.preferences?.whatsappTemplate || '');
+  }, [whatsappSettingsQuery.data]);
   useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetch('/api/meta-leads/quality-options', token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
-        if (!res.ok) return;
-        const data = await res.json();
-        setMetaQualityOptions(data.data || []);
-      } catch (err) {
-        console.error('Error loading Meta quality options:', err);
-      }
-    })();
-  }, [token]);
+    if (metaQualityQuery.data) setMetaQualityOptions(metaQualityQuery.data.data || []);
+  }, [metaQualityQuery.data]);
 
   const getWhatsAppLink = (number?: string | null) => {
     const digits = (number || '').replace(/\D/g, '');
@@ -418,12 +443,12 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     if (!currentLead?.id) return;
     setSuggestingRemark(true);
     try {
-      const response = await fetch(`/api/leads/${currentLead.id}/suggest-remark`, {
+      const data = await leadWriteMutation.mutateAsync({
+        url: `/api/leads/${currentLead.id}/suggest-remark`,
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
-      const data = await response.json().catch(() => ({}));
-      if (response.ok && data.suggestion) {
+      if (data.suggestion) {
         setLeadActionForm((prev) => ({ ...prev, notes: data.suggestion }));
       } else {
         window.toast.error(data.error || 'Failed to generate a suggestion.');
@@ -446,16 +471,13 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     if (!whatsAppLead) return;
     setDraftingWhatsApp(true);
     try {
-      const response = await fetch(`/api/leads/${whatsAppLead.id}/draft-message`, {
+      const data = await leadWriteMutation.mutateAsync({
+        url: `/api/leads/${whatsAppLead.id}/draft-message`,
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ channel: 'whatsapp', intent: whatsAppIntent.trim() }),
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: { channel: 'whatsapp', intent: whatsAppIntent.trim() },
       });
-      const data = await response.json().catch(() => ({}));
-      if (response.ok && data.draft) {
+      if (data.draft) {
         setWhatsAppMessage(data.draft);
       } else {
         window.toast.error(data.error || 'Failed to draft a message.');
@@ -472,20 +494,16 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     if (!whatsAppLead || !whatsAppMessage.trim()) return;
     setWhatsAppSending(true);
     try {
-      const response = await fetch(`/api/leads/${whatsAppLead.id}/send-whatsapp`, {
+      const data = await leadWriteMutation.mutateAsync({
+        url: `/api/leads/${whatsAppLead.id}/send-whatsapp`,
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ message: whatsAppMessage.trim() }),
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: { message: whatsAppMessage.trim() },
       });
-      const data = await response.json().catch(() => ({}));
-      if (response.ok && data.success) {
+      if (data.success) {
         window.toast.success('WhatsApp message sent.');
         setWhatsAppLead(null);
         setWhatsAppMessage('');
-        fetchLeads();
       } else {
         window.toast.error(data.error || 'Failed to send WhatsApp message.');
       }
@@ -601,75 +619,123 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     return () => window.clearTimeout(timer);
   }, [searchTerm]);
 
-  // API functions
-  const fetchLeads = async (forceKanban?: boolean) => {
-    if (authLoading) return;
-    try {
-      setLoading(true);
-      setLoadError('');
-      const isKanban = forceKanban ?? viewMode === 'kanban';
-      const params = new URLSearchParams({
-        page: isKanban ? '1' : pagination.page.toString(),
-        limit: isKanban ? '500' : pagination.limit.toString(),
-        search: debouncedSearchTerm,
-        opportunityView: activeTab,
-        kanban: isKanban && (activeTab === 'leads' || activeTab === 'my-leads') ? 'true' : 'false',
-
-        ...Object.entries(filters).reduce((acc, [key, value]) => {
-          if (value) acc[key] = value;
-          return acc;
-        }, {} as Record<string, string>)
-      });
-
-      const response = await fetch(`/api/leads?${params}`, {
+  const leadListParams = useMemo(() => {
+    const isKanban = viewMode === 'kanban';
+    return new URLSearchParams({
+      page: isKanban ? '1' : pagination.page.toString(),
+      limit: isKanban ? '500' : pagination.limit.toString(),
+      search: debouncedSearchTerm,
+      opportunityView: activeTab,
+      kanban: isKanban && (activeTab === 'leads' || activeTab === 'my-leads') ? 'true' : 'false',
+      ...Object.entries(filters).reduce((acc, [key, value]) => {
+        if (value) acc[key] = value;
+        return acc;
+      }, {} as Record<string, string>),
+    }).toString();
+  }, [viewMode, pagination.page, pagination.limit, debouncedSearchTerm, activeTab, filters]);
+  const leadListQuery = useQuery({
+    queryKey: leadManagementQueryKeys.list(leadListParams, user?.id),
+    enabled: !authLoading,
+    staleTime: 0,
+    queryFn: ({ signal }) => apiClient<{ leads?: Lead[]; pagination?: PaginationData }>(`/api/leads?${leadListParams}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      signal,
+    }),
+  });
+  const duplicateCountQuery = useQuery({
+    queryKey: leadManagementQueryKeys.count('duplicates', user?.id),
+    enabled: !authLoading,
+    staleTime: 0,
+    queryFn: async ({ signal }) => {
+      const data = await apiClient<{ pagination?: { total?: number } }>('/api/leads?opportunityView=duplicates&limit=1&page=1', {
         headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        signal,
       });
-      const data = await response.json();
-
-      if (response.ok) {
-        setLeads(data.leads || []);
-        setPagination(data.pagination);
-        if (activeTab === 'duplicates') {
-          setDuplicateLeadsCount(data.pagination?.total || 0);
-        } else {
-          // Cheap count-only lookup (limit=1) so the tab badge stays correct
-          // without waiting for someone to actually open the Duplicates tab -
-          // fired alongside every list refresh instead of on its own timer,
-          // so it reflects new web-to-leads/Meta/manual leads promptly.
-          fetch(`/api/leads?opportunityView=duplicates&limit=1&page=1`, {
-            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          })
-            .then((res) => res.ok ? res.json() : null)
-            .then((json) => { if (json?.pagination) setDuplicateLeadsCount(json.pagination.total || 0); })
-            .catch(() => {});
-        }
-        if (activeTab === 'today-activity') {
-          setTodayActivityCount(data.pagination?.total || 0);
-        } else {
-          fetch(`/api/leads?opportunityView=today-activity&limit=1&page=1`, {
-            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          })
-            .then((res) => res.ok ? res.json() : null)
-            .then((json) => { if (json?.pagination) setTodayActivityCount(json.pagination.total || 0); })
-            .catch(() => {});
-        }
-      } else {
-        console.error('Error fetching leads:', data.error);
-        setLeads([]);
-        setPagination((current) => ({ ...current, total: 0, pages: 0 }));
-        setLoadError(data.error || 'Unable to load leads. Please sign in again and retry.');
-      }
-    } catch (error) {
-      console.error('Error fetching leads:', error);
-      setLoadError('Unable to load leads. Please check your connection and retry.');
-    } finally {
-      setLoading(false);
-    }
-  };
+      return Number(data.pagination?.total || 0);
+    },
+  });
+  const todayActivityCountQuery = useQuery({
+    queryKey: leadManagementQueryKeys.count('today-activity', user?.id),
+    enabled: !authLoading,
+    staleTime: 0,
+    queryFn: async ({ signal }) => {
+      const data = await apiClient<{ pagination?: { total?: number } }>('/api/leads?opportunityView=today-activity&limit=1&page=1', {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        signal,
+      });
+      return Number(data.pagination?.total || 0);
+    },
+  });
+  const filterOptionsQuery = useQuery({
+    queryKey: leadManagementQueryKeys.filterOptions(user?.id),
+    staleTime: 0,
+    queryFn: async ({ signal }) => {
+      const options = await apiClient<Partial<LeadFilterOptions>>('/api/lead-filter-options', { signal });
+      return {
+        statuses: options.statuses || [],
+        priorities: options.priorities || [],
+        branches: options.branches || [],
+        countries: options.countries || [],
+        services: options.services || [],
+        sources: options.sources || [],
+        leadQualities: options.leadQualities || [],
+        leadTypes: options.leadTypes || [],
+        campaigns: options.campaigns || [],
+      };
+    },
+  });
+  const leadActivityQuery = useQuery({
+    queryKey: leadManagementQueryKeys.activity(leadActivityLeadId || 0, user?.id),
+    enabled: Boolean(leadActivityLeadId),
+    staleTime: 0,
+    queryFn: ({ signal }) => apiClient<LeadActivity>(`/api/leads/${leadActivityLeadId}/activity`, { signal }),
+  });
 
   useEffect(() => {
-    fetchLeads();
-  }, [pagination.page, pagination.limit, debouncedSearchTerm, filters, activeTab, viewMode, token, authLoading]);
+    setLoading(authLoading || leadListQuery.isFetching);
+    if (authLoading || leadListQuery.isFetching) setLoadError('');
+    if (leadListQuery.data) {
+      const data = leadListQuery.data;
+      setLeads(data.leads || []);
+      if (data.pagination) {
+        setPagination(data.pagination);
+        if (activeTab === 'duplicates') setDuplicateLeadsCount(data.pagination.total || 0);
+        if (activeTab === 'today-activity') setTodayActivityCount(data.pagination.total || 0);
+      }
+    }
+    if (leadListQuery.isError) {
+      console.error('Error fetching leads:', leadListQuery.error);
+      setLeads([]);
+      setPagination((current) => ({ ...current, total: 0, pages: 0 }));
+      setLoadError(leadListQuery.error instanceof Error
+        ? leadListQuery.error.message
+        : 'Unable to load leads. Please check your connection and retry.');
+    }
+  }, [authLoading, leadListQuery.data, leadListQuery.error, leadListQuery.isError, leadListQuery.isFetching, activeTab]);
+  useEffect(() => {
+    if (duplicateCountQuery.data !== undefined) setDuplicateLeadsCount(duplicateCountQuery.data);
+  }, [duplicateCountQuery.data]);
+  useEffect(() => {
+    if (todayActivityCountQuery.data !== undefined) setTodayActivityCount(todayActivityCountQuery.data);
+  }, [todayActivityCountQuery.data]);
+  useEffect(() => {
+    if (filterOptionsQuery.data) setFilterOptions(filterOptionsQuery.data);
+  }, [filterOptionsQuery.data]);
+  useEffect(() => {
+    setLeadActivityLoading(leadActivityQuery.isFetching);
+    if (leadActivityQuery.data) {
+      setLeadActivity(leadActivityQuery.data);
+      setLeadActivityError('');
+    }
+    if (leadActivityQuery.isError) {
+      setLeadActivity(null);
+      setLeadActivityError(leadActivityQuery.error instanceof Error
+        ? leadActivityQuery.error.message
+        : 'Failed to load lead activity');
+    }
+  }, [leadActivityQuery.data, leadActivityQuery.error, leadActivityQuery.isError, leadActivityQuery.isFetching]);
+
+  const fetchLeads = () => queryClient.invalidateQueries({ queryKey: leadManagementQueryKeys.lists() });
 
   useEffect(() => {
     setSelectedLeads((current) => current.filter((id) => selectableLeadIds.includes(id)));
@@ -699,31 +765,6 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     syncingScrollRef.current = 'table';
     topScrollRef.current.scrollLeft = tableScrollRef.current.scrollLeft;
   };
-
-  useEffect(() => {
-    const fetchFilterOptions = async () => {
-      try {
-        const response = await fetch('/api/lead-filter-options');
-        if (!response.ok) throw new Error('Failed to fetch lead filter options');
-        const data = await response.json();
-        setFilterOptions({
-          statuses: data.statuses || [],
-          priorities: data.priorities || [],
-          branches: data.branches || [],
-          countries: data.countries || [],
-          services: data.services || [],
-          sources: data.sources || [],
-          leadQualities: data.leadQualities || [],
-          leadTypes: data.leadTypes || [],
-          campaigns: data.campaigns || []
-        });
-      } catch (error) {
-        console.error('Error fetching lead filter options:', error);
-      }
-    };
-
-    fetchFilterOptions();
-  }, []);
 
   const handleTabChange = (tab: LeadTab) => {
     setActiveTab(tab);
@@ -755,20 +796,28 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     const checks: Promise<boolean>[] = [];
     if (email?.trim()) {
       checks.push(
-        fetch(`/api/leads?search=${encodeURIComponent(email.trim())}&limit=1`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        queryClient.fetchQuery({
+          queryKey: leadManagementQueryKeys.duplicateCheck(email.trim(), user?.id),
+          queryFn: ({ signal }) => apiClient<{ pagination?: { total?: number } }>(
+            `/api/leads?search=${encodeURIComponent(email.trim())}&limit=1`,
+            { headers: token ? { Authorization: `Bearer ${token}` } : undefined, signal },
+          ),
+          staleTime: 0,
         })
-          .then(r => r.json())
           .then(d => Number(d?.pagination?.total || 0) > 0)
           .catch(() => false)
       );
     }
     if (mobile?.trim()) {
       checks.push(
-        fetch(`/api/leads?search=${encodeURIComponent(mobile.trim())}&limit=1`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        queryClient.fetchQuery({
+          queryKey: leadManagementQueryKeys.duplicateCheck(mobile.trim(), user?.id),
+          queryFn: ({ signal }) => apiClient<{ pagination?: { total?: number } }>(
+            `/api/leads?search=${encodeURIComponent(mobile.trim())}&limit=1`,
+            { headers: token ? { Authorization: `Bearer ${token}` } : undefined, signal },
+          ),
+          staleTime: 0,
         })
-          .then(r => r.json())
           .then(d => Number(d?.pagination?.total || 0) > 0)
           .catch(() => false)
       );
@@ -795,26 +844,14 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
         return;
       }
 
-      const response = await fetch('/api/leads-simple', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData)
-      });
-
-      if (response.ok) {
-        setShowCreateModal(false);
-        setFormData({});
-        fetchLeads();
-        const addedByLabel = `${user?.name || 'you'}${user?.roleName ? ` (${user.roleName})` : ''}`;
-        window.toast.success(`Lead added by ${addedByLabel}`);
-      } else {
-        const errorData = await response.json();
-        console.error('Error creating lead:', errorData);
-        window.toast.error(`Error creating lead: ${errorData.error || 'Unknown error'}`);
-      }
+      await leadWriteMutation.mutateAsync({ url: '/api/leads-simple', method: 'POST', body: formData });
+      setShowCreateModal(false);
+      setFormData({});
+      const addedByLabel = `${user?.name || 'you'}${user?.roleName ? ` (${user.roleName})` : ''}`;
+      window.toast.success(`Lead added by ${addedByLabel}`);
     } catch (error) {
       console.error('Error creating lead:', error);
-      window.toast.error('Error creating lead. Please try again.');
+      window.toast.error(`Error creating lead: ${error instanceof Error ? error.message : 'Please try again.'}`);
     }
   };
 
@@ -828,21 +865,10 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
         return;
       }
 
-      const response = await fetch(`/api/leads-simple/${currentLead.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData)
-      });
-
-      if (response.ok) {
-        setShowEditModal(false);
-        setCurrentLead(null);
-        setFormData({});
-        fetchLeads();
-      } else {
-        const errorData = await response.json().catch(() => ({}));
-        window.toast.error(`Error updating lead: ${errorData.error || 'Unknown error'}`);
-      }
+      await leadWriteMutation.mutateAsync({ url: `/api/leads-simple/${currentLead.id}`, method: 'PUT', body: formData });
+      setShowEditModal(false);
+      setCurrentLead(null);
+      setFormData({});
     } catch (error) {
       console.error('Error updating lead:', error);
     }
@@ -852,16 +878,7 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     if (!confirm('Are you sure you want to delete this lead?')) return;
 
     try {
-      const response = await fetch(`/api/leads-simple/${id}`, {
-        method: 'DELETE'
-      });
-
-      if (response.ok) {
-        fetchLeads();
-      } else {
-        const errorData = await response.json().catch(() => ({}));
-        window.toast.error(`Error deleting lead: ${errorData.error || 'Unknown error'}`);
-      }
+      await leadWriteMutation.mutateAsync({ url: `/api/leads-simple/${id}`, method: 'DELETE' });
     } catch (error) {
       console.error('Error deleting lead:', error);
     }
@@ -883,41 +900,27 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
       // to delete. Reverting here just means clearing that draft flag.
       if (!confirm('This opportunity was only just started - the wizard never reached Payment stage, so no opportunity record exists yet. Clear the draft flag and send this lead back to the Leads tab?')) return;
       try {
-        const response = await fetch(`/api/leads/${lead.id}`, {
+        await leadWriteMutation.mutateAsync({
+          url: `/api/leads/${lead.id}`,
           method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ opportunity_status: null }),
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          body: { opportunity_status: null },
         });
-        if (response.ok) {
-          window.toast.success('Draft opportunity cleared — the lead is back in the Leads tab.');
-          fetchLeads();
-        } else {
-          const result = await response.json().catch(() => ({}));
-          window.toast.error(result.error || 'Failed to clear the draft opportunity flag');
-        }
+        window.toast.success('Draft opportunity cleared — the lead is back in the Leads tab.');
       } catch (error) {
         console.error('Error clearing draft opportunity flag:', error);
-        window.toast.error('Failed to clear the draft opportunity flag');
+        window.toast.error(error instanceof Error ? error.message : 'Failed to clear the draft opportunity flag');
       }
       return;
     }
     if (!confirm('Revert this opportunity back to a lead? This permanently deletes its draft payment, agreement, and document records. This cannot be undone.')) return;
 
     try {
-      const response = await fetch(`/api/opportunities/${opportunityId}`, { method: 'DELETE' });
-      const result = await response.json().catch(() => ({}));
-      if (response.ok) {
-        window.toast.success('Opportunity reverted — the lead is back in the Leads tab.');
-        fetchLeads();
-      } else {
-        window.toast.error(result.error || 'Failed to revert opportunity');
-      }
+      await leadWriteMutation.mutateAsync({ url: `/api/opportunities/${opportunityId}`, method: 'DELETE' });
+      window.toast.success('Opportunity reverted — the lead is back in the Leads tab.');
     } catch (error) {
       console.error('Error reverting opportunity:', error);
-      window.toast.error('Failed to revert opportunity');
+      window.toast.error(error instanceof Error ? error.message : 'Failed to revert opportunity');
     }
   };
 
@@ -926,23 +929,17 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     // doesn't change, so the pre-drop snapshot is fine.
     const draggedLead = leads.find((l) => Number(l.id) === leadId);
     try {
-      const response = await fetch(`/api/leads-simple/${leadId}`, {
+      await leadWriteMutation.mutateAsync({
+        url: `/api/leads-simple/${leadId}`,
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: newStatus })
+        body: { status: newStatus },
       });
-
-      if (response.ok) {
-        fetchLeads();
-        if (draggedLead?.meta_leadgen_id) {
-          setKanbanMetaQuality('');
-          setKanbanMetaPrompt({
-            leadId,
-            leadName: [draggedLead.fname, draggedLead.lname].filter(Boolean).join(' ') || `Lead #${leadId}`,
-          });
-        }
-      } else {
-        console.error('Error updating lead status');
+      if (draggedLead?.meta_leadgen_id) {
+        setKanbanMetaQuality('');
+        setKanbanMetaPrompt({
+          leadId,
+          leadName: [draggedLead.fname, draggedLead.lname].filter(Boolean).join(' ') || `Lead #${leadId}`,
+        });
       }
     } catch (error) {
       console.error('Error updating lead status:', error);
@@ -953,17 +950,13 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     if (!kanbanMetaPrompt || !kanbanMetaQuality) return;
     setKanbanMetaSending(true);
     try {
-      const response = await fetch(`/api/leads/${kanbanMetaPrompt.leadId}`, {
+      await leadWriteMutation.mutateAsync({
+        url: `/api/leads/${kanbanMetaPrompt.leadId}`,
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ metaLeadQuality: kanbanMetaQuality }),
+        body: { metaLeadQuality: kanbanMetaQuality },
       });
-      if (response.ok) {
-        window.toast.success('Reported to Meta.');
-        setKanbanMetaPrompt(null);
-      } else {
-        window.toast.error('Failed to report to Meta.');
-      }
+      window.toast.success('Reported to Meta.');
+      setKanbanMetaPrompt(null);
     } catch (error) {
       console.error('Error reporting Meta lead quality:', error);
       window.toast.error('Failed to report to Meta.');
@@ -979,27 +972,15 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     fetchLeadActivity(Number(lead.id));
   };
 
-  const fetchLeadActivity = async (leadId: number) => {
+  const fetchLeadActivity = (leadId: number) => {
     if (!leadId) return;
 
-    setLeadActivityLoading(true);
     setLeadActivityError('');
-    try {
-      const response = await fetch(`/api/leads/${leadId}/activity`);
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to load lead activity');
-      }
-
-      setLeadActivity(data);
-    } catch (error) {
-      console.error('Error loading lead activity:', error);
-      setLeadActivity(null);
-      setLeadActivityError(error instanceof Error ? error.message : 'Failed to load lead activity');
-    } finally {
-      setLeadActivityLoading(false);
+    if (leadActivityLeadId === leadId) {
+      void queryClient.invalidateQueries({ queryKey: leadManagementQueryKeys.activity(leadId, user?.id) });
+      return;
     }
+    setLeadActivityLeadId(leadId);
   };
 
   const openLeadActionModal = (lead: Lead, actionType: LeadActionType) => {
@@ -1055,53 +1036,88 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     }
   };
 
-  // Scopes the status popup's Program dropdown to the selected Country -
-  // clears back to "every program" when no country is picked, matching
-  // filterOptions.services.
+  // Scopes the status popup's Program dropdown to the selected Country.
+  const statusProgramsQuery = useQuery({
+    queryKey: leadManagementQueryKeys.statusPrograms(leadActionForm.countryId, user?.id),
+    enabled: showLeadActionModal && leadActionType === 'status' && Boolean(leadActionForm.countryId),
+    queryFn: async ({ signal }) => {
+      const data = await apiClient<{ services?: FilterOption[] }>(
+        `/api/lead-filter-options?country=${encodeURIComponent(leadActionForm.countryId)}`,
+        { signal },
+      );
+      return data.services || [];
+    },
+  });
   useEffect(() => {
-    if (!showLeadActionModal || leadActionType !== 'status') return;
-    if (!leadActionForm.countryId) {
-      setStatusModalPrograms(null);
-      return;
-    }
-    let cancelled = false;
-    setStatusModalProgramsLoading(true);
-    fetch(`/api/lead-filter-options?country=${encodeURIComponent(leadActionForm.countryId)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (cancelled) return;
-        setStatusModalPrograms(data?.services || []);
-      })
-      .catch(() => { if (!cancelled) setStatusModalPrograms([]); })
-      .finally(() => { if (!cancelled) setStatusModalProgramsLoading(false); });
-    return () => { cancelled = true; };
-  }, [showLeadActionModal, leadActionType, leadActionForm.countryId]);
+    const enabled = showLeadActionModal && leadActionType === 'status' && Boolean(leadActionForm.countryId);
+    setStatusModalProgramsLoading(enabled && statusProgramsQuery.isFetching);
+    if (!leadActionForm.countryId) setStatusModalPrograms(null);
+    else if (statusProgramsQuery.isSuccess) setStatusModalPrograms(statusProgramsQuery.data);
+    else if (statusProgramsQuery.isError) setStatusModalPrograms([]);
+  }, [
+    showLeadActionModal, leadActionType, leadActionForm.countryId,
+    statusProgramsQuery.data, statusProgramsQuery.isError, statusProgramsQuery.isFetching, statusProgramsQuery.isSuccess,
+  ]);
 
-  // Populates the "Assigned Employee" dropdown for the appointment form: the
-  // lead's own branch by default, or the chosen cross-branch's staff once
-  // "Cross Branch" is toggled on and a target branch is picked.
+  // The selected branch determines the employee choices for appointment actions.
+  const appointmentBranchId = crossBranchEnabled
+    ? crossBranchTargetBranch
+    : String(currentLead?.branch || '');
+  const shouldLoadAppointmentEmployees = showLeadActionModal && Boolean(currentLead) &&
+    (leadActionType === 'appointment' || (leadActionType === 'remark' && remarkExtras.appointment));
+  const appointmentEmployeesQuery = useQuery({
+    queryKey: leadManagementQueryKeys.appointmentEmployees(appointmentBranchId, user?.id),
+    enabled: shouldLoadAppointmentEmployees && Boolean(appointmentBranchId),
+    queryFn: async ({ signal }) => {
+      const employees = await apiClient<Array<{ id: number; name: string }>>(
+        `/api/employees/active?branch=${appointmentBranchId}`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          signal,
+        },
+      );
+      return Array.isArray(employees) ? employees : [];
+    },
+  });
   useEffect(() => {
-    if (!showLeadActionModal || !currentLead) return;
-    if (!(leadActionType === 'appointment' || (leadActionType === 'remark' && remarkExtras.appointment))) return;
-    const branchId = crossBranchEnabled ? crossBranchTargetBranch : String(currentLead.branch || '');
-    if (!branchId) {
-      setAppointmentEmployees([]);
-      return;
+    setAppointmentEmployeesLoading(shouldLoadAppointmentEmployees && appointmentEmployeesQuery.isFetching);
+    if (!appointmentBranchId) setAppointmentEmployees([]);
+    else if (appointmentEmployeesQuery.isSuccess) setAppointmentEmployees(appointmentEmployeesQuery.data);
+    else if (appointmentEmployeesQuery.isError) setAppointmentEmployees([]);
+  }, [
+    appointmentBranchId, shouldLoadAppointmentEmployees,
+    appointmentEmployeesQuery.data, appointmentEmployeesQuery.isError,
+    appointmentEmployeesQuery.isFetching, appointmentEmployeesQuery.isSuccess,
+  ]);
+  const assignUserType = String(user?.type || '').toLowerCase().replace(/[\s-]+/g, '_');
+  const isAssignBranchScoped = ['branch_manager', 'bm', 'foe'].includes(assignUserType) && !isCeo(user);
+  const assignBranchScope = isAssignBranchScoped ? String(user?.branch || '') : 'all';
+  const assignEmployeesQuery = useQuery({
+    queryKey: leadManagementQueryKeys.assignEmployees(assignBranchScope, user?.id),
+    enabled: showAssignModal,
+    staleTime: 0,
+    queryFn: async ({ signal }) => {
+      const employees = await apiClient<Array<{ id: number; name: string; branch: number | null; role: number | null }>>(
+        '/api/employees/active',
+        { signal },
+      );
+      const userBranch = Number(user?.branch || 0);
+      return isAssignBranchScoped && userBranch
+        ? employees.filter((employee) => employee.branch === userBranch)
+        : employees;
+    },
+  });
+  useEffect(() => {
+    setAssignLoading(showAssignModal && assignEmployeesQuery.isFetching);
+    if (assignEmployeesQuery.isSuccess) setAssignCounselors(assignEmployeesQuery.data);
+    if (assignEmployeesQuery.isError) {
+      console.error('Error loading counselors:', assignEmployeesQuery.error);
+      window.toast.error('Failed to load employees');
     }
-    let cancelled = false;
-    setAppointmentEmployeesLoading(true);
-    fetch(`/api/employees/active?branch=${branchId}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-    })
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => {
-        if (cancelled) return;
-        setAppointmentEmployees(Array.isArray(data) ? data : []);
-      })
-      .catch(() => { if (!cancelled) setAppointmentEmployees([]); })
-      .finally(() => { if (!cancelled) setAppointmentEmployeesLoading(false); });
-    return () => { cancelled = true; };
-  }, [showLeadActionModal, leadActionType, remarkExtras.appointment, currentLead, crossBranchEnabled, crossBranchTargetBranch, token]);
+  }, [
+    showAssignModal, assignEmployeesQuery.data, assignEmployeesQuery.error,
+    assignEmployeesQuery.isError, assignEmployeesQuery.isFetching, assignEmployeesQuery.isSuccess,
+  ]);
 
   const handleLeadActionSubmit = async () => {
     if (!currentLead) return;
@@ -1177,13 +1193,12 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     setLeadActionSaving(true);
     remarkDoneRef.current = [];
     try {
-      let response: Response;
-
       if (leadActionType === 'appointment') {
-        response = await fetch('/api/appointments', {
+        await leadWriteMutation.mutateAsync({
+          url: '/api/appointments',
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+          activityLeadId: leadId,
+          body: {
             leadId,
             date: leadActionForm.date,
             appointtime: timeWithSeconds,
@@ -1195,45 +1210,41 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
             crossBranch: crossBranchEnabled,
             assignedBranch: crossBranchEnabled ? Number(crossBranchTargetBranch) : undefined,
             leadName: `${currentLead.fname || ''} ${currentLead.lname || ''}`.trim() || undefined,
-          })
+          },
         });
-
-        if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Failed to book appointment');
 
         // The lead's own `appointment` column is synced server-side by POST
         // /api/appointments (lib/leadSchedule.ts) - no second client request.
       } else if (leadActionType === 'followup') {
-        response = await fetch('/api/follow-up-reminders', {
+        await leadWriteMutation.mutateAsync({
+          url: '/api/follow-up-reminders',
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+          activityLeadId: leadId,
+          body: {
             leadId,
             employeeId,
             scheduledAt,
             subject: leadActionForm.title || 'Lead follow-up',
             message: leadActionForm.notes || leadActionForm.title || 'Lead follow-up',
             priority: leadActionForm.priority || 'medium'
-          })
+          },
         });
-
-        if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Failed to add follow-up');
 
         // The lead's followup/folowuptime/followupstat columns are synced
         // server-side by POST /api/follow-up-reminders (lib/leadSchedule.ts).
       } else if (leadActionType === 'status') {
-        response = await fetch(`/api/leads/${leadId}`, {
+        await leadWriteMutation.mutateAsync({
+          url: `/api/leads/${leadId}`,
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+          activityLeadId: leadId,
+          body: {
             status: leadActionForm.status,
             notes: leadActionForm.notes,
             ...(leadActionForm.programId ? { service_interest: leadActionForm.programId } : {}),
             ...(leadActionForm.countryId ? { country_interest: leadActionForm.countryId } : {}),
             ...(metaLeadQuality ? { metaLeadQuality } : {}),
-          })
+          },
         });
-
-        if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Failed to update status');
       } else {
         const x = remarkExtras;
         const done: string[] = [];
@@ -1241,44 +1252,50 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
         if (x.status) {
           // The status update carries the remark itself (same as "Update Status"),
           // so the remark isn't also posted separately.
-          response = await fetch(`/api/leads/${leadId}`, {
+          await leadWriteMutation.mutateAsync({
+            url: `/api/leads/${leadId}`,
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: x.newStatus, notes: leadActionForm.notes }),
+            activityLeadId: leadId,
+            body: { status: x.newStatus, notes: leadActionForm.notes },
           });
-          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Failed to update status');
           done.push('status updated');
         } else {
-          response = await fetch('/api/lead-remarks', {
+          await leadWriteMutation.mutateAsync({
+            url: '/api/lead-remarks',
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ leadId, employeeId, remark: leadActionForm.notes })
+            activityLeadId: leadId,
+            body: { leadId, employeeId, remark: leadActionForm.notes },
           });
-          if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Failed to add remark');
         }
         if (x.followup) {
           const t = x.fuTime.length === 5 ? `${x.fuTime}:00` : x.fuTime;
-          const r = await fetch('/api/follow-up-reminders', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+          try {
+            await leadWriteMutation.mutateAsync({
+              url: '/api/follow-up-reminders',
+              method: 'POST',
+              activityLeadId: leadId,
+              body: {
               leadId,
               employeeId,
               scheduledAt: `${x.fuDate}T${t}`,
               subject: `Follow up with ${leadLabel}`,
               message: leadActionForm.notes,
               priority: x.fuPriority || 'medium',
-            })
-          });
-          if (!r.ok) throw new Error(`Remark saved, but follow-up failed: ${(await r.json().catch(() => ({}))).error || 'error'}`);
+              },
+            });
+          } catch (error) {
+            throw new Error(`Remark saved, but follow-up failed: ${error instanceof Error ? error.message : 'error'}`);
+          }
           done.push('follow-up added');
         }
         if (x.appointment) {
           const t = x.apTime.length === 5 ? `${x.apTime}:00` : x.apTime;
-          const r = await fetch('/api/appointments', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+          try {
+            await leadWriteMutation.mutateAsync({
+              url: '/api/appointments',
+              method: 'POST',
+              activityLeadId: leadId,
+              body: {
               leadId,
               date: x.apDate,
               appointtime: t,
@@ -1289,9 +1306,11 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
               screenshot: leadActionForm.notes,
               crossBranch: false,
               leadName: leadLabel,
-            })
-          });
-          if (!r.ok) throw new Error(`Remark saved, but appointment failed: ${(await r.json().catch(() => ({}))).error || 'error'}`);
+              },
+            });
+          } catch (error) {
+            throw new Error(`Remark saved, but appointment failed: ${error instanceof Error ? error.message : 'error'}`);
+          }
           done.push('appointment booked');
         }
         remarkDoneRef.current = done;
@@ -1342,13 +1361,11 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
       // Opportunities or Clients tab until the wizard's Payment stage creates
       // the real dmc_opportunities row (or not at all, if that's never reached).
       try {
-        await fetch(`/api/leads/${numericLeadId}`, {
+        await leadWriteMutation.mutateAsync({
+          url: `/api/leads/${numericLeadId}`,
           method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ opportunity_status: 'draft' }),
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          body: { opportunity_status: 'draft' },
         });
       } catch (err) {
         console.error('Error marking lead as draft opportunity:', err);
@@ -1361,43 +1378,21 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     }
   };
 
-  const openAssignModal = async (lead: Lead) => {
+  const openAssignModal = (lead: Lead) => {
     setAssignLead(lead);
     setShowAssignModal(true);
     setAssignSearch('');
-    setAssignLoading(true);
-    try {
-      const res = await fetch('/api/employees/active');
-      if (!res.ok) throw new Error('Failed to load employees');
-      const employees: Array<{ id: number; name: string; branch: number | null; role: number | null }> = await res.json();
-      const userBranch = Number(user?.branch || 0);
-      const userType = String(user?.type || '').toLowerCase().replace(/[\s-]+/g, '_');
-      // Branch Manager and FOE only assign within their own branch's staff; CEO
-      // (and everyone else covered by isDSorBM) can assign across all branches.
-      const isBranchScoped = ['branch_manager', 'bm', 'foe'].includes(userType) && !isCeo(user);
-      const filtered = isBranchScoped && userBranch
-        ? employees.filter(e => e.branch === userBranch)
-        : employees;
-      setAssignCounselors(filtered);
-    } catch (err) {
-      console.error('Error loading counselors:', err);
-      window.toast.error('Failed to load employees');
-    } finally {
-      setAssignLoading(false);
-    }
   };
 
   const handleAssignLead = async (employeeId: number) => {
     if (!assignLead) return;
     setAssignSaving(true);
     try {
-      const res = await fetch(`/api/leads/${assignLead.id}`, {
+      const updatedLead = await leadWriteMutation.mutateAsync({
+        url: `/api/leads/${assignLead.id}`,
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ assignTo: employeeId, Counsilor: employeeId }),
+        body: { assignTo: employeeId, Counsilor: employeeId },
       });
-      if (!res.ok) throw new Error('Failed to assign lead');
-      const updatedLead = await res.json();
       // Merge the server's response (not just the raw employeeId) so
       // dmEmployeeByASSIGNTo/dmEmployeeByCoUNSILOR — which the "Assigned To"
       // column actually renders (lead.dmEmployeeByASSIGNTo?.name) — reflect the
@@ -1469,10 +1464,10 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     if (!amount || amount <= 0) { setQuickPayLead(p => p ? { ...p, msg: 'Enter a valid amount.' } : null); return; }
     setQuickPayLead(p => p ? { ...p, saving: true, msg: '' } : null);
     try {
-      const res = await fetch('/api/receipts', {
+      const json = await leadWriteMutation.mutateAsync({
+        url: '/api/receipts',
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: {
           leadId: quickPayLead.lead.id,
           opportunityId: null,
           paymentData: {
@@ -1492,10 +1487,8 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
             discountAmount: 0,
             notes: '',
           },
-        }),
+        },
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to create receipt');
       const receipt = json.data?.receipt || json.data || json;
       setQuickPayLead(p => p ? { ...p, saving: false, success: true, receipt, msg: `Receipt ${receipt.receiptNumber || ''} created!` } : null);
       fetchLeads();
@@ -1537,10 +1530,15 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     try {
       let opportunityId = Number((lead as any).opportunity_id || (lead as any).resolved_opportunity_id);
       if (!opportunityId) {
-        const response = await fetch(`/api/opportunities?leadId=${lead.id}`);
-        if (response.ok) {
-          const opportunities = await response.json();
+        try {
+          const opportunities = await queryClient.fetchQuery({
+            queryKey: leadManagementQueryKeys.opportunitiesByLead(Number(lead.id), user?.id),
+            queryFn: ({ signal }) => apiClient<Array<{ id: number }>>(`/api/opportunities?leadId=${lead.id}`, { signal }),
+            staleTime: 0,
+          });
           opportunityId = Number(Array.isArray(opportunities) ? opportunities[0]?.id : 0);
+        } catch {
+          opportunityId = 0;
         }
       }
 
@@ -1561,10 +1559,15 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     try {
       let opportunityId = Number((lead as any).opportunity_id || (lead as any).resolved_opportunity_id);
       if (!opportunityId) {
-        const response = await fetch(`/api/opportunities?leadId=${lead.id}`);
-        if (response.ok) {
-          const opportunities = await response.json();
+        try {
+          const opportunities = await queryClient.fetchQuery({
+            queryKey: leadManagementQueryKeys.opportunitiesByLead(Number(lead.id), user?.id),
+            queryFn: ({ signal }) => apiClient<Array<{ id: number }>>(`/api/opportunities?leadId=${lead.id}`, { signal }),
+            staleTime: 0,
+          });
           opportunityId = Number(Array.isArray(opportunities) ? opportunities[0]?.id : 0);
+        } catch {
+          opportunityId = 0;
         }
       }
 
@@ -1613,13 +1616,11 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     // an "existing opportunity" and skip creating the actual payment/invoice/
     // agreement records later.
     try {
-      await fetch(`/api/leads/${selectedLeadId}`, {
+      await leadWriteMutation.mutateAsync({
+        url: `/api/leads/${selectedLeadId}`,
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ opportunity_status: 'draft' }),
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: { opportunity_status: 'draft' },
       });
     } catch (err) {
       console.error('Error marking lead as draft opportunity:', err);
@@ -1637,16 +1638,12 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     }
     setBulkActionSaving(true);
     try {
-      const res = await fetch('/api/admin/lead-pool', {
+      const data = await leadWriteMutation.mutateAsync({
+        url: '/api/admin/lead-pool',
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ leadIds: selectedLeads, counsellorId }),
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: { leadIds: selectedLeads, counsellorId },
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to transfer leads');
       window.toast.success(`Transferred ${data.transferred} lead(s) to ${data.counsellorName}`);
       setSelectedLeads([]);
       setBulkTransferCounselorId('');
@@ -1666,16 +1663,12 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
     if (!confirmed) return;
     setBulkActionSaving(true);
     try {
-      const res = await fetch('/api/leads/bulk-delete', {
+      const data = await leadWriteMutation.mutateAsync({
+        url: '/api/leads/bulk-delete',
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ leadIds: selectedLeads }),
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: { leadIds: selectedLeads },
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to delete leads');
       window.toast.success(`Deleted ${data.deleted} lead(s)`);
       setSelectedLeads([]);
       fetchLeads();

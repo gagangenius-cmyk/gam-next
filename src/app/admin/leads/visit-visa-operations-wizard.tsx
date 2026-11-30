@@ -2,7 +2,8 @@
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useEffect, useState } from 'react';
-import { loadOperationStages, uploadOperationFiles } from '@/lib/operationsData';
+import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
+import { uploadOperationFiles } from '@/lib/operationsData';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   User, FileText, ClipboardList, Video, MessageSquare,
@@ -723,6 +724,8 @@ export default function VisitVisaOperationsWizard({
 }: VisitVisaOperationsWizardProps) {
   const [activeStage, setActiveStage] = useState('personal');
   const [saving, setSaving] = useState(false);
+  const stagesQuery = useOperationStages('visit-visa', leadId, opportunityId);
+  const saveStageMutation = useSaveOperationStage('visit-visa', leadId, opportunityId);
 
   const [stages, setStages] = useState<OperationsStage[]>([
     { id: 'personal', name: 'Personal Details', icon: User, status: 'current' },
@@ -798,17 +801,17 @@ export default function VisitVisaOperationsWizard({
   });
 
   useEffect(() => {
-    loadOperationStages('visit-visa', leadId, opportunityId).then((data) => {
-      if (data.personal) setPersonalData(data.personal as typeof personalData);
-      if (data.documentation) setDocumentationData(data.documentation as typeof documentationData);
-      if (data.application) setApplicationData(data.application as typeof applicationData);
-      if (data.biometrics) setBiometricsData(data.biometrics as typeof biometricsData);
-      if (data.conversation) setConversationData(data.conversation as typeof conversationData);
-      if (data.status) setStatusData(data.status as typeof statusData);
-      if (data.credentials) setCredentialsData(data.credentials as typeof credentialsData);
-      if (data.remark) setRemarkData(data.remark as typeof remarkData);
-    }).catch((error) => console.error('Unable to load Visit Visa operations data:', error));
-  }, [leadId, opportunityId]);
+    const data = stagesQuery.data?.data;
+    if (!data) return;
+    if (data.personal) setPersonalData(data.personal as typeof personalData);
+    if (data.documentation) setDocumentationData(data.documentation as typeof documentationData);
+    if (data.application) setApplicationData(data.application as typeof applicationData);
+    if (data.biometrics) setBiometricsData(data.biometrics as typeof biometricsData);
+    if (data.conversation) setConversationData(data.conversation as typeof conversationData);
+    if (data.status) setStatusData(data.status as typeof statusData);
+    if (data.credentials) setCredentialsData(data.credentials as typeof credentialsData);
+    if (data.remark) setRemarkData(data.remark as typeof remarkData);
+  }, [stagesQuery.data]);
 
   const saveStageData = async () => {
     setSaving(true);
@@ -832,16 +835,10 @@ export default function VisitVisaOperationsWizard({
         timestamp: new Date().toISOString()
       };
 
-      const response = await fetch('/api/admin/operations/visit-visa/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(dataToSave),
+      await saveStageMutation.mutateAsync({
+        stage: dataToSave.stage,
+        data: dataToSave.data,
       });
-
-      const result = await response.json();
-      if (!response.ok || !result.success) {
-        throw new Error(result.error || 'Failed to save Visit Visa operations data');
-      }
 
     } catch (error) {
       console.error('Error saving:', error);

@@ -1,17 +1,19 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { Receipt } from 'lucide-react';
+import { apiClient } from '@/lib/apiClient';
+import { accountsQueryKeys } from '../queryKeys';
 
 interface PnlSummary {
   grossRevenue: number; netRevenue: number; totalExpenses: number;
   opProfit: number; ctProvision: number; netProfit: number; marginPercent: number;
 }
 interface ExpenseLine { groupName: string; code: string | null; name: string | null; amount: number; vat: number; total: number; }
-interface BranchOption { id: number; name: string; }
 
 const fmtAed = (v: number) => `AED ${Number(v || 0).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
@@ -30,38 +32,32 @@ function currentMonthRange() {
 export default function PnlPage() {
   const [branchId, setBranchId] = useState('');
   const [range, setRange] = useState(currentMonthRange());
-  const [branches, setBranches] = useState<BranchOption[]>([]);
-  const [summary, setSummary] = useState<PnlSummary | null>(null);
-  const [expenseLines, setExpenseLines] = useState<ExpenseLine[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    fetch('/api/lead-filter-options')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => { if (json?.branches) setBranches(json.branches.map((b: any) => ({ id: Number(b.value), name: b.label }))); })
-      .catch(() => {});
-  }, []);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
+  const branchesQuery = useQuery({
+    queryKey: accountsQueryKeys.leadFilterOptions(),
+    queryFn: async ({ signal }) => {
+      const result = await apiClient<{ branches?: Array<{ value: string | number; label: string }> }>(
+        '/api/lead-filter-options',
+        { signal },
+      );
+      return result.branches?.map((branch) => ({ id: Number(branch.value), name: branch.label })) ?? [];
+    },
+  });
+  const branches = branchesQuery.data ?? [];
+  const pnlQuery = useQuery({
+    queryKey: accountsQueryKeys.pnlReport({ ...range, branchId }),
+    queryFn: ({ signal }) => {
       const params = new URLSearchParams({ dateFrom: range.dateFrom, dateTo: range.dateTo });
       if (branchId) params.set('branchId', branchId);
-      const res = await fetch(`/api/admin/accounts/pnl?${params}`);
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || 'Failed to load P&L');
-      setSummary(result.summary);
-      setExpenseLines(result.expenseLines);
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [branchId, range]);
-
-  useEffect(() => { load(); }, [load]);
+      return apiClient<{ summary: PnlSummary; expenseLines: ExpenseLine[] }>(
+        `/api/admin/accounts/pnl?${params}`,
+        { signal },
+      );
+    },
+  });
+  const summary = pnlQuery.data?.summary ?? null;
+  const expenseLines = pnlQuery.data?.expenseLines ?? [];
+  const loading = pnlQuery.isPending;
+  const error = pnlQuery.error instanceof Error ? pnlQuery.error.message : '';
 
   const { sorted: sortedLines, sortKey, sortDirection, toggleSort } = useSortableData(expenseLines, {
     code: (l) => l.code,

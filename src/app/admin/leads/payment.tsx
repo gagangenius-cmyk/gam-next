@@ -3,10 +3,12 @@
 import { localToday } from '@/lib/dubaiDate';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/contexts/AuthContext';
 import { BANK_PAYMENT_OPTIONS, CARD_PAYMENT_OPTIONS } from '@/lib/paymentOptions';
 import { getBranchAgreementProfile } from '@/lib/branchAgreementProfiles';
+import { apiClient } from '@/lib/apiClient';
 
 interface PaymentWizardProps {
   leadId: number;
@@ -24,6 +26,7 @@ interface Payment {
 
 export default function PaymentWizard({ leadId, onPaymentProcessed }: PaymentWizardProps) {
   const { currencyCode } = useAuth();
+  const queryClient = useQueryClient();
   const [currentStep, setCurrentStep] = useState(1);
   const [paymentData, setPaymentData] = useState({
     leadId: leadId,
@@ -45,45 +48,52 @@ export default function PaymentWizard({ leadId, onPaymentProcessed }: PaymentWiz
     emailRecipient: ''
   });
 
-  const [lead, setLead] = useState<any | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [existingPayments, setExistingPayments] = useState<Payment[]>([]);
   const [receiptPreview, setReceiptPreview] = useState(false);
   const [processedReceiptNumber, setProcessedReceiptNumber] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
-
+  const leadQueryKeys = {
+    lead: ['lead-management', 'payment-wizard', 'lead', leadId] as const,
+    payments: ['lead-management', 'payment-wizard', 'payments', leadId] as const,
+  };
+  const leadQuery = useQuery({
+    queryKey: leadQueryKeys.lead,
+    enabled: Boolean(leadId),
+    queryFn: ({ signal }) => apiClient<any>(`/api/leads/${leadId}`, { signal }),
+  });
+  const paymentsQuery = useQuery({
+    queryKey: leadQueryKeys.payments,
+    enabled: Boolean(leadId),
+    queryFn: async ({ signal }) => {
+      const response = await apiClient<{ data?: Payment[] }>(`/api/admin/payments?type=thirdparty&search=${leadId}`, { signal });
+      return response.data || [];
+    },
+  });
+  const lead = leadQuery.data ?? null;
+  const existingPayments = paymentsQuery.data ?? [];
+  const loading = leadQuery.isFetching || paymentsQuery.isFetching;
   useEffect(() => {
-    const fetchData = async () => {
-      try {
-        setLoading(true);
-        const leadResponse = await fetch(`/api/leads/${leadId}`);
-        if (!leadResponse.ok) throw new Error('Failed to fetch lead');
-        const leadData = await leadResponse.json();
-        setLead(leadData);
-
-        // Auto-populate agreementSeq from linked agreement number (AGR-XXXX-YY-NNNN)
-        const agNum = leadData?.agreement_number || leadData?.agreementNumber ||
-          leadData?.dmcOpportunity?.agreementNumber || leadData?.latestAgreement?.agreementNumber || '';
-        const seqMatch = agNum.match(/AGR-\d+-\d{2}-(\d{4})$/);
-        if (seqMatch) {
-          setPaymentData(prev => ({ ...prev, agreementSeq: seqMatch[1] }));
-        }
-
-        // Load existing payments
-        const paymentResponse = await fetch(`/api/admin/payments?type=thirdparty&search=${leadId}`);
-        if (paymentResponse.ok) {
-          const { data } = await paymentResponse.json();
-          setExistingPayments(data);
-        }
-      } catch (error) {
-        console.error('Error fetching data:', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    if (leadId) fetchData();
-  }, [leadId]);
+    const leadData = leadQuery.data;
+    if (!leadData) return;
+    const agNum = leadData?.agreement_number || leadData?.agreementNumber ||
+      leadData?.dmcOpportunity?.agreementNumber || leadData?.latestAgreement?.agreementNumber || '';
+    const seqMatch = agNum.match(/AGR-\d+-\d{2}-(\d{4})$/);
+    if (seqMatch) setPaymentData((prev) => ({ ...prev, agreementSeq: seqMatch[1] }));
+  }, [leadQuery.data]);
+  const processPaymentMutation = useMutation({
+    mutationKey: ['lead-management', 'process-payment', leadId],
+    mutationFn: (finalData: typeof paymentData & { receiptNumber: string; emailRecipient: string }) =>
+      apiClient<{ paymentId: number }>('/api/admin/payments/process', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(finalData),
+      }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: leadQueryKeys.payments }),
+        queryClient.invalidateQueries({ queryKey: ['lead-management', 'leads'] }),
+      ]);
+    },
+  });
 
   const handleNext = () => {
     setCurrentStep(currentStep + 1);
@@ -157,23 +167,10 @@ export default function PaymentWizard({ leadId, onPaymentProcessed }: PaymentWiz
         emailRecipient: paymentData.sendEmail ? (lead?.email || '') : ''
       };
 
-      const response = await fetch('/api/admin/payments/process', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(finalData),
-      });
-
-      if (response.ok) {
-        const result = await response.json();
-        setProcessedReceiptNumber(receiptNumber);
-        onPaymentProcessed(result.paymentId);
-        setCurrentStep(4); // Success step
-      } else {
-        const errorBody = await response.json().catch(() => null);
-        throw new Error(errorBody?.message || 'Failed to process payments');
-      }
+      const result = await processPaymentMutation.mutateAsync(finalData);
+      setProcessedReceiptNumber(receiptNumber);
+      onPaymentProcessed(result.paymentId);
+      setCurrentStep(4); // Success step
     } catch (error) {
       console.error('Error processing payments:', error);
       window.toast.error(error instanceof Error ? error.message : 'Failed to process payments. Please try again.');

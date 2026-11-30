@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { ArrowDown, ArrowUp, Plus, Route, Shuffle, Target, Trash2, Users, X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { isCeoOrDirectorOfSales } from '@/lib/roleChecks';
@@ -38,6 +40,11 @@ interface AssignmentSettings {
 interface RefBranch { id: number; name: string; abbrv: string | null }
 interface RefSource { id: number; name: string }
 interface RefEmployee { id: number; name: string; branch: number | null; branchName: string | null }
+
+function requireSuccess<T extends { success: boolean; error?: string }>(result: T, fallback: string): T {
+  if (!result.success) throw new Error(result.error || fallback);
+  return result;
+}
 
 const emptyForm = (sortOrder: number): Omit<AssignmentRule, 'id'> => ({
   name: '',
@@ -86,39 +93,127 @@ export default function AssignmentRulesPage() {
 
   const [settings, setSettings] = useState<AssignmentSettings | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
+  const queryClient = useQueryClient();
+  const ruleWriteInProgress = useRef(false);
+  const [ruleWritePending, setRuleWritePending] = useState(false);
+
+  const beginRuleWrite = () => {
+    if (ruleWriteInProgress.current) return false;
+    ruleWriteInProgress.current = true;
+    setRuleWritePending(true);
+    return true;
+  };
+  const endRuleWrite = () => {
+    ruleWriteInProgress.current = false;
+    setRuleWritePending(false);
+  };
 
   const employeeName = (id: number) => employees.find((e) => e.id === id)?.name || `#${id}`;
   const branchName = (id: number) => branches.find((b) => b.id === id)?.name || `#${id}`;
   const sourceName = (id: number) => sources.find((s) => s.id === id)?.name || `#${id}`;
 
-  const load = async () => {
-    setLoading(true); setError('');
-    try {
-      const [rulesRes, refRes, settingsRes] = await Promise.all([
-        fetch('/api/assignment-rules'),
-        fetch('/api/assignment-rules/reference-data'),
-        fetch('/api/assignment-rules/settings'),
-      ]);
-      const rulesJson = await rulesRes.json();
-      const refJson = await refRes.json();
-      const settingsJson = await settingsRes.json();
-      if (!rulesRes.ok || !rulesJson.success) throw new Error(rulesJson.error || 'Failed to load assignment rules');
-      if (!refRes.ok || !refJson.success) throw new Error(refJson.error || 'Failed to load reference data');
-      if (!settingsRes.ok || !settingsJson.success) throw new Error(settingsJson.error || 'Failed to load automation settings');
-      setRules(rulesJson.rules || []);
-      setBranches(refJson.branches || []);
-      setSources(refJson.sources || []);
-      setEmployees(refJson.employees || []);
-      setStatusOptions(refJson.statuses || []);
-      setCampaignSuggestions(refJson.campaigns || []);
-      setSettings(settingsJson.settings);
-      if (!preview.branchId && refJson.branches?.[0]) {
-        setPreview((p) => ({ ...p, branchId: refJson.branches[0].id }));
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load assignment rules');
-    } finally { setLoading(false); }
-  };
+  const rulesQuery = useQuery({
+    queryKey: ['lead-management', 'assignment-rules', 'rules'],
+    staleTime: 0,
+    queryFn: async ({ signal }) => requireSuccess(
+      await apiClient<{ success: boolean; rules?: AssignmentRule[]; error?: string }>('/api/assignment-rules', { signal, cache: 'no-store' }),
+      'Failed to load assignment rules',
+    ),
+  });
+  const referenceQuery = useQuery({
+    queryKey: ['lead-management', 'assignment-rules', 'reference-data'],
+    staleTime: 5 * 60 * 1000,
+    queryFn: async ({ signal }) => requireSuccess(
+      await apiClient<{ success: boolean; branches?: RefBranch[]; sources?: RefSource[]; employees?: RefEmployee[]; statuses?: string[]; campaigns?: string[]; error?: string }>('/api/assignment-rules/reference-data', { signal, cache: 'no-store' }),
+      'Failed to load reference data',
+    ),
+  });
+  const settingsQuery = useQuery({
+    queryKey: ['lead-management', 'assignment-rules', 'settings'],
+    staleTime: 0,
+    queryFn: async ({ signal }) => requireSuccess(
+      await apiClient<{ success: boolean; settings?: AssignmentSettings; error?: string }>('/api/assignment-rules/settings', { signal, cache: 'no-store' }),
+      'Failed to load automation settings',
+    ),
+  });
+  const load = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['lead-management', 'assignment-rules', 'rules'] }),
+    queryClient.invalidateQueries({ queryKey: ['lead-management', 'assignment-rules', 'settings'] }),
+  ]);
+
+  useEffect(() => {
+    setLoading(rulesQuery.isLoading || referenceQuery.isLoading || settingsQuery.isLoading);
+    if (rulesQuery.data) setRules(rulesQuery.data.rules || []);
+    if (rulesQuery.isError) setError(rulesQuery.error.message || 'Failed to load assignment rules');
+    else if (referenceQuery.isError) setError(referenceQuery.error.message || 'Failed to load reference data');
+    else if (settingsQuery.isError) setError(settingsQuery.error.message || 'Failed to load automation settings');
+  }, [
+    rulesQuery.data, rulesQuery.isLoading, rulesQuery.isError, rulesQuery.error,
+    referenceQuery.isLoading, referenceQuery.isError, referenceQuery.error,
+    settingsQuery.isLoading, settingsQuery.isError, settingsQuery.error,
+  ]);
+  useEffect(() => {
+    if (!referenceQuery.data) return;
+    setBranches(referenceQuery.data.branches || []);
+    setSources(referenceQuery.data.sources || []);
+    setEmployees(referenceQuery.data.employees || []);
+    setStatusOptions(referenceQuery.data.statuses || []);
+    setCampaignSuggestions(referenceQuery.data.campaigns || []);
+    if (!preview.branchId && referenceQuery.data.branches?.[0]) {
+      setPreview((p) => ({ ...p, branchId: referenceQuery.data!.branches![0].id }));
+    }
+  }, [referenceQuery.data]);
+  useEffect(() => { if (settingsQuery.data) setSettings(settingsQuery.data.settings || null); }, [settingsQuery.data]);
+
+  const saveSettingsMutation = useMutation({
+    mutationFn: async (next: AssignmentSettings) => requireSuccess(
+      await apiClient<{ success: boolean; settings: AssignmentSettings; error?: string }>('/api/assignment-rules/settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next),
+      }),
+      'Failed to save automation settings',
+    ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['lead-management', 'assignment-rules', 'settings'] }),
+  });
+  const reorderMutation = useMutation({
+    mutationFn: async (orderedIds: number[]) => requireSuccess(
+      await apiClient<{ success: boolean; error?: string }>('/api/assignment-rules/reorder', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderedIds }),
+      }),
+      'Failed to reorder assignment rules',
+    ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['lead-management', 'assignment-rules', 'rules'] }),
+  });
+  const toggleMutation = useMutation({
+    mutationFn: async ({ id, isActive }: { id: number; isActive: boolean }) => requireSuccess(
+      await apiClient<{ success: boolean; error?: string }>(`/api/assignment-rules/${id}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ isActive }),
+      }),
+      'Failed to update assignment rule',
+    ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['lead-management', 'assignment-rules', 'rules'] }),
+  });
+  const deleteMutation = useMutation({
+    mutationFn: async (id: number) => requireSuccess(
+      await apiClient<{ success: boolean; error?: string }>(`/api/assignment-rules/${id}`, { method: 'DELETE' }),
+      'Failed to delete assignment rule',
+    ),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['lead-management', 'assignment-rules', 'rules'] }),
+  });
+  const saveRuleMutation = useMutation({
+    mutationFn: ({ isNew, id, payload }: { isNew: boolean; id?: number; payload: Omit<AssignmentRule, 'id'> & { id?: number } }) =>
+      apiClient<{ success: boolean; error?: string }>(isNew ? '/api/assignment-rules' : `/api/assignment-rules/${id}`, {
+        method: isNew ? 'POST' : 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      }).then((result) => requireSuccess(result, 'Failed to save assignment rule')),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['lead-management', 'assignment-rules', 'rules'] }),
+  });
+  const previewMutation = useMutation({
+    mutationFn: async (payload: Record<string, any>) => requireSuccess(
+      await apiClient<{ success: boolean; error?: string; [key: string]: any }>('/api/assignment-rules/preview', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      }),
+      'Preview failed',
+    ),
+  });
 
   const saveSettings = async (patch: Partial<AssignmentSettings>) => {
     if (!settings) return;
@@ -126,12 +221,7 @@ export default function AssignmentRulesPage() {
     setSettings(next); // optimistic - matches toggleActive's pattern below
     setSavingSettings(true); setError('');
     try {
-      const res = await fetch('/api/assignment-rules/settings', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(next),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to save automation settings');
+      const json = await saveSettingsMutation.mutateAsync(next);
       setSettings(json.settings);
     } catch (err) {
       setSettings(settings); // roll back the optimistic update
@@ -139,78 +229,82 @@ export default function AssignmentRulesPage() {
     } finally { setSavingSettings(false); }
   };
 
-  useEffect(() => { load();   }, []);
 
   const move = async (index: number, direction: -1 | 1) => {
     const target = index + direction;
     if (target < 0 || target >= rules.length) return;
+    if (!beginRuleWrite()) return;
+    const previousRules = rules;
     const reordered = [...rules];
     [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
     setRules(reordered);
-    await fetch('/api/assignment-rules/reorder', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderedIds: reordered.map((r) => r.id) }),
-    });
+    try {
+      await reorderMutation.mutateAsync(reordered.map((r) => r.id));
+    } catch (err) {
+      setRules(previousRules);
+      setError(err instanceof Error ? err.message : 'Failed to reorder assignment rules');
+    } finally {
+      endRuleWrite();
+    }
   };
 
   const toggleActive = async (rule: AssignmentRule) => {
+    if (!beginRuleWrite()) return;
+    const previousRules = rules;
     setRules((current) => current.map((r) => (r.id === rule.id ? { ...r, isActive: !r.isActive } : r)));
-    await fetch(`/api/assignment-rules/${rule.id}`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ isActive: !rule.isActive }),
-    });
+    try {
+      await toggleMutation.mutateAsync({ id: rule.id, isActive: !rule.isActive });
+    } catch (err) {
+      setRules(previousRules);
+      setError(err instanceof Error ? err.message : 'Failed to update assignment rule');
+    } finally {
+      endRuleWrite();
+    }
   };
 
   const remove = async (rule: AssignmentRule) => {
     if (!confirm(`Delete assignment rule "${rule.name}"? This cannot be undone.`)) return;
+    if (!beginRuleWrite()) return;
     try {
-      const res = await fetch(`/api/assignment-rules/${rule.id}`, { method: 'DELETE' });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to delete rule');
+      await deleteMutation.mutateAsync(rule.id);
       setNotice(`Deleted "${rule.name}"`);
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete rule');
+    } finally {
+      endRuleWrite();
     }
   };
 
   const save = async () => {
-    if (!editing) return;
+    if (!editing || !beginRuleWrite()) return;
     setSaving(true); setError('');
     try {
       const payload = { ...editing };
       const isNew = editing.id === undefined;
-      const res = await fetch(isNew ? '/api/assignment-rules' : `/api/assignment-rules/${editing.id}`, {
-        method: isNew ? 'POST' : 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to save rule');
+      await saveRuleMutation.mutateAsync({ isNew, id: editing.id, payload });
       setNotice(isNew ? 'Assignment rule created' : 'Assignment rule updated');
       setEditing(null);
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save rule');
-    } finally { setSaving(false); }
+    } finally {
+      setSaving(false);
+      endRuleWrite();
+    }
   };
 
   const runPreview = async () => {
     setPreviewing(true); setPreviewResult(null); setError('');
     try {
-      const res = await fetch('/api/assignment-rules/preview', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const json = await previewMutation.mutateAsync({
           branchId: preview.branchId,
           sourceId: preview.sourceId || null,
           priority: preview.priority || null,
           leadQuality: preview.leadQuality || null,
           campaign: preview.campaign || null,
           status: preview.status || null,
-        }),
       });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Preview failed');
       setPreviewResult(json);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Preview failed');
@@ -245,6 +339,7 @@ export default function AssignmentRulesPage() {
           </div>
           <button
             onClick={() => setEditing(emptyForm(rules.length))}
+            disabled={ruleWritePending}
             className="flex items-center gap-2 rounded-full bg-[var(--dmc-green)] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--dmc-green-dark)]"
           >
             <Plus className="h-4 w-4" /> New Rule
@@ -304,11 +399,11 @@ export default function AssignmentRulesPage() {
                 <li key={rule.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between">
                   <div className="flex gap-3">
                     <div className="flex flex-col items-center gap-1 pt-1">
-                      <button disabled={index === 0} onClick={() => move(index, -1)} className="rounded p-1 text-[var(--dmc-muted)] hover:bg-[var(--dmc-green-soft)] disabled:opacity-30">
+                      <button disabled={ruleWritePending || index === 0} onClick={() => move(index, -1)} className="rounded p-1 text-[var(--dmc-muted)] hover:bg-[var(--dmc-green-soft)] disabled:opacity-30">
                         <ArrowUp className="h-4 w-4" />
                       </button>
                       <span className="text-xs font-semibold text-[var(--dmc-muted)]">{index + 1}</span>
-                      <button disabled={index === rules.length - 1} onClick={() => move(index, 1)} className="rounded p-1 text-[var(--dmc-muted)] hover:bg-[var(--dmc-green-soft)] disabled:opacity-30">
+                      <button disabled={ruleWritePending || index === rules.length - 1} onClick={() => move(index, 1)} className="rounded p-1 text-[var(--dmc-muted)] hover:bg-[var(--dmc-green-soft)] disabled:opacity-30">
                         <ArrowDown className="h-4 w-4" />
                       </button>
                     </div>
@@ -357,10 +452,10 @@ export default function AssignmentRulesPage() {
                   </div>
                   <div className="flex shrink-0 items-center gap-2 self-end sm:self-start">
                     <label className="flex items-center gap-1.5 text-xs text-[var(--dmc-muted)]">
-                      <input type="checkbox" checked={rule.isActive} onChange={() => toggleActive(rule)} /> Active
+                      <input type="checkbox" checked={rule.isActive} disabled={ruleWritePending} onChange={() => toggleActive(rule)} /> Active
                     </label>
-                    <button onClick={() => setEditing(rule)} className="rounded-full border border-[var(--dmc-border)] px-3 py-1.5 text-xs font-medium text-[var(--dmc-ink)] hover:bg-[var(--dmc-green-soft)]">Edit</button>
-                    <button onClick={() => remove(rule)} className="rounded-full border border-red-200 p-1.5 text-red-600 hover:bg-red-50"><Trash2 className="h-3.5 w-3.5" /></button>
+                    <button disabled={ruleWritePending} onClick={() => setEditing(rule)} className="rounded-full border border-[var(--dmc-border)] px-3 py-1.5 text-xs font-medium text-[var(--dmc-ink)] hover:bg-[var(--dmc-green-soft)] disabled:opacity-50">Edit</button>
+                    <button disabled={ruleWritePending} onClick={() => remove(rule)} className="rounded-full border border-red-200 p-1.5 text-red-600 hover:bg-red-50 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5" /></button>
                   </div>
                 </li>
               ))}

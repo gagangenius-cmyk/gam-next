@@ -4,6 +4,8 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { useState, useEffect } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { apiClient } from '@/lib/apiClient'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -45,8 +47,6 @@ interface Appointment {
 }
 
 export default function AppointmentListPage() {
-  const [appointments, setAppointments] = useState<Appointment[]>([])
-  const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [dateFrom, setDateFrom] = useState('')
@@ -58,15 +58,17 @@ export default function AppointmentListPage() {
   const [savingRemark, setSavingRemark] = useState(false)
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, pages: 0 })
   const debouncedSearchTerm = useDebounce(searchTerm, 350)
+  const queryClient = useQueryClient()
 
-  useEffect(() => {
-    setLoading(true)
-    fetchAppointments()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pagination.page, pagination.limit, debouncedSearchTerm, statusFilter, crossBranchOnly])
-
-  const fetchAppointments = async () => {
-    try {
+  const appointmentsQuery = useQuery({
+    queryKey: ['admin', 'appointments', {
+      page: pagination.page,
+      limit: pagination.limit,
+      search: debouncedSearchTerm,
+      status: statusFilter,
+      crossBranchOnly,
+    }],
+    queryFn: async () => {
       const params = new URLSearchParams({
         page: String(pagination.page),
         limit: String(pagination.limit),
@@ -75,42 +77,48 @@ export default function AppointmentListPage() {
       if (statusFilter) params.set('status', statusFilter)
       if (crossBranchOnly) params.set('crossBranchOnly', '1')
 
-      const response = await fetch(`/api/appointments?${params}`)
-      if (response.ok) {
-        const data = await response.json()
-        const mapped = (data.appointments || []).map((a: any): Appointment => {
-          let status: Appointment['status'] = 'scheduled'
-          if (Number(a.done) === 1) status = 'completed'
-          else if (Number(a.not_done) === 1) status = 'cancelled'
-          else if (Number(a.booked) === 1) status = 'confirmed'
+      const data = await apiClient<{
+        appointments?: any[]
+        pagination?: { total?: number; pages?: number }
+      }>(`/api/appointments?${params}`)
+      const appointments = (data.appointments || []).map((a: any): Appointment => {
+        let status: Appointment['status'] = 'scheduled'
+        if (Number(a.done) === 1) status = 'completed'
+        else if (Number(a.not_done) === 1) status = 'cancelled'
+        else if (Number(a.booked) === 1) status = 'confirmed'
 
-          return {
-            id: Number(a.id),
-            leadId: Number(a.leadid || 0),
-            leadName: `${a.fname || ''} ${a.lname || ''}`.trim() || (a.leadid ? `Lead #${a.leadid}` : 'Walk-in'),
-            date: a.date || '',
-            time: String(a.appointtime || '').slice(0, 5),
-            type: 'Consultation',
-            status,
-            counselorId: Number(a.counsilorid || 0),
-            counselorName: a.counselorName || (a.counsilorid ? `Counselor #${a.counsilorid}` : 'Unassigned'),
-            branch: a.branchName || (a.branch ? `Branch #${a.branch}` : ''),
-            region: a.regionName || (a.region ? `Region #${a.region}` : ''),
-            notes: a.screenshot || '',
-            remarks: a.remarks || '',
-            createdAt: '',
-            crossBranch: Number(a.cross_branch || 0) === 1
-          }
-        })
-        setAppointments(mapped)
-        setPagination((prev) => ({ ...prev, total: data.pagination?.total ?? 0, pages: data.pagination?.pages ?? 0 }))
-      }
-    } catch (error) {
-      console.error('Error fetching appointments:', error)
-    } finally {
-      setLoading(false)
-    }
-  }
+        return {
+          id: Number(a.id),
+          leadId: Number(a.leadid || 0),
+          leadName: `${a.fname || ''} ${a.lname || ''}`.trim() || (a.leadid ? `Lead #${a.leadid}` : 'Walk-in'),
+          date: a.date || '',
+          time: String(a.appointtime || '').slice(0, 5),
+          type: 'Consultation',
+          status,
+          counselorId: Number(a.counsilorid || 0),
+          counselorName: a.counselorName || (a.counsilorid ? `Counselor #${a.counsilorid}` : 'Unassigned'),
+          branch: a.branchName || (a.branch ? `Branch #${a.branch}` : ''),
+          region: a.regionName || (a.region ? `Region #${a.region}` : ''),
+          notes: a.screenshot || '',
+          remarks: a.remarks || '',
+          createdAt: '',
+          crossBranch: Number(a.cross_branch || 0) === 1
+        }
+      })
+      return { appointments, pagination: data.pagination }
+    },
+    retry: false,
+    staleTime: 0,
+  })
+  const appointments = appointmentsQuery.data?.appointments ?? []
+  const loading = appointmentsQuery.isFetching
+  useEffect(() => {
+    if (appointmentsQuery.error) console.error('Error fetching appointments:', appointmentsQuery.error)
+  }, [appointmentsQuery.error])
+  useEffect(() => {
+    const data = appointmentsQuery.data?.pagination
+    if (data) setPagination((prev) => ({ ...prev, total: data.total ?? 0, pages: data.pages ?? 0 }))
+  }, [appointmentsQuery.data])
 
   const toggleView = (appointment: Appointment) => {
     if (expandedId === appointment.id) {
@@ -132,14 +140,8 @@ export default function AppointmentListPage() {
   const saveRemark = async (id: number) => {
     try {
       setSavingRemark(true)
-      const res = await fetch(`/api/appointments/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ remarks: remarkDraft }),
-      })
-      if (!res.ok) throw new Error('Failed to save remark')
+      await saveRemarkMutation.mutateAsync({ id, remarks: remarkDraft })
       setEditingRemark(false)
-      await fetchAppointments()
     } catch (error) {
       console.error('Error saving appointment remark:', error)
       window.toast.error('Failed to save remark. Please try again.')
@@ -147,6 +149,15 @@ export default function AppointmentListPage() {
       setSavingRemark(false)
     }
   }
+  const saveRemarkMutation = useMutation({
+    mutationFn: ({ id, remarks }: { id: number; remarks: string }) =>
+      apiClient(`/api/appointments/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ remarks }),
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'appointments'] }),
+  })
 
   const getStatusBadge = (status: string) => {
     switch (status) {

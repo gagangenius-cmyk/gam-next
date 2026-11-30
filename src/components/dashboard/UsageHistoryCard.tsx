@@ -1,6 +1,6 @@
 'use client';
-
-import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { Clock } from 'lucide-react';
 
 interface Usage { todaySeconds: number; weekSeconds: number; monthSeconds: number; daily: Array<{ date: string; seconds: number }> }
@@ -13,10 +13,10 @@ const fmt = (s: number) => {
 
 // "How much time have I spent in the CRM" - today / last 7 days / this month, plus the last 14 days.
 export default function UsageHistoryCard() {
-  const [usage, setUsage] = useState<Usage | null>(null);
-  useEffect(() => {
-    fetch('/api/usage', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then(setUsage).catch(() => setUsage(null));
-  }, []);
+  const { data: usage = null } = useQuery({
+    queryKey: ['usage', 'history'],
+    queryFn: () => apiClient<Usage>('/api/usage', { cache: 'no-store' }),
+  });
   if (!usage) return null;
   const max = Math.max(1, ...usage.daily.map((d) => d.seconds));
   return (

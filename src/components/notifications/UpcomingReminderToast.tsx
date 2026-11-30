@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { Bell, X } from 'lucide-react';
 
 interface Item { key: string; kind: string; leadId: number; leadName: string; at: string; note: string | null }
@@ -10,7 +12,6 @@ const POLL_MS = 60_000;
 // Persistent (no auto-dismiss) reminder shown from N minutes before a meeting or follow-up (N is a CEO setting). It
 // stays until the person dismisses it; a dismissed item does not come back for that start time.
 export default function UpcomingReminderToast() {
-  const [items, setItems] = useState<Item[]>([]);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
 
   useEffect(() => {
@@ -20,20 +21,14 @@ export default function UpcomingReminderToast() {
     } catch { /* storage unavailable */ }
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const res = await fetch('/api/reminders/upcoming', { cache: 'no-store' });
-        if (!res.ok) return;
-        const json = await res.json();
-        if (!cancelled) setItems(json.items || []);
-      } catch { /* try again next tick */ }
-    };
-    load();
-    const timer = setInterval(load, POLL_MS);
-    return () => { cancelled = true; clearInterval(timer); };
-  }, []);
+  const remindersQuery = useQuery({
+    queryKey: ['reminders', 'upcoming'],
+    queryFn: async () => (await apiClient<{ items?: Item[] }>('/api/reminders/upcoming', { cache: 'no-store' })).items || [],
+    refetchInterval: POLL_MS,
+    refetchIntervalInBackground: true,
+    retry: false,
+  });
+  const items = remindersQuery.data ?? [];
 
   const dismiss = (id: string) => {
     setDismissed((prev) => {

@@ -2,6 +2,8 @@
 
 import { localToday } from '@/lib/dubaiDate';
 import { useState, useEffect } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Lead } from '@/types/lead';
 import { useAuth } from '@/contexts/AuthContext';
@@ -52,6 +54,18 @@ export default function EvaluationReportWizard({ leadId, initialStage }: Evaluat
   const [lead, setLead] = useState<Lead | null>(null);
   const [loading, setLoading] = useState(true);
   const [notHyderabad, setNotHyderabad] = useState(false);
+  const leadQuery = useQuery({
+    queryKey: ['lead-management', 'evaluation-report', 'lead', leadId],
+    enabled: Boolean(leadId),
+    staleTime: 0,
+    queryFn: ({ signal }) => apiClient<Lead>(`/api/leads/${leadId}`, { signal, cache: 'no-store' }),
+  });
+  const reportQuery = useQuery({
+    queryKey: ['lead-management', 'evaluation-report', 'report', leadId],
+    enabled: Boolean(leadId && !notHyderabad),
+    staleTime: 0,
+    queryFn: ({ signal }) => apiClient<{ data?: any }>(`/api/evaluation-reports?leadId=${leadId}`, { signal, cache: 'no-store' }),
+  });
 
   const [stages, setStages] = useState<FlowStage[]>(() => {
     const base: FlowStage[] = [
@@ -85,41 +99,37 @@ export default function EvaluationReportWizard({ leadId, initialStage }: Evaluat
   const [existingReport, setExistingReport] = useState<any>(null);
   const [completing, setCompleting] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const queryClient = useQueryClient();
+  const receiptMutation = useMutation({
+    mutationFn: (payload: Record<string, any>) => apiClient<any>('/api/receipts', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    }),
+  });
+  const reportMutation = useMutation({
+    mutationFn: (payload: Record<string, any>) => apiClient<any>('/api/evaluation-reports', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    }),
+  });
 
   useEffect(() => {
-    (async () => {
-      try {
-        setLoading(true);
-        const res = await fetch(`/api/leads/${leadId}`);
-        if (!res.ok) throw new Error('Failed to fetch lead');
-        const leadData = await res.json();
-        setLead(leadData);
-        if (!isCeo(user) && String(leadData?.dmBranch?.abbrv || '').trim().toUpperCase() !== 'HYD') {
-          setNotHyderabad(true);
-        }
-      } catch (error) {
-        console.error('Error fetching lead:', error);
-        window.toast.error('Failed to load lead');
-      } finally {
-        setLoading(false);
+    setLoading(leadQuery.isLoading);
+    if (leadQuery.data) {
+      setLead(leadQuery.data);
+      if (!isCeo(user) && String(leadQuery.data?.dmBranch?.abbrv || '').trim().toUpperCase() !== 'HYD') {
+        setNotHyderabad(true);
       }
-    })();
-  }, [leadId]);
+    }
+    if (leadQuery.isError) window.toast.error('Failed to load lead');
+  }, [leadQuery.data, leadQuery.isLoading, leadQuery.isError, user]);
 
   // Resume support: if this lead already has a generated Evaluation Report,
   // hydrate it so the final stage offers reprint instead of re-finalizing.
   useEffect(() => {
-    if (notHyderabad || !leadId) return;
-    fetch(`/api/evaluation-reports?leadId=${leadId}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => {
-        if (json?.data) {
-          setExistingReport(json.data);
-          setEligibilitySummary(json.data.eligibilitySummary || '');
-        }
-      })
-      .catch(() => {});
-  }, [leadId, notHyderabad]);
+    if (reportQuery.data?.data) {
+      setExistingReport(reportQuery.data.data);
+      setEligibilitySummary(reportQuery.data.data.eligibilitySummary || '');
+    }
+  }, [reportQuery.data]);
 
   const applyStageProgress = (stageId: string) => {
     const targetIndex = STAGE_IDS.indexOf(stageId);
@@ -159,10 +169,7 @@ export default function EvaluationReportWizard({ leadId, initialStage }: Evaluat
         `evaluation-report/lead-${leadId}/payment-proof/${Date.now()}_${safeName}`,
       );
 
-      const res = await fetch('/api/receipts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const json = await receiptMutation.mutateAsync({
           leadId,
           // No opportunityId — this is the invariant that keeps this flow
           // from ever creating an agreement or making the lead eligible to
@@ -184,10 +191,7 @@ export default function EvaluationReportWizard({ leadId, initialStage }: Evaluat
             discountAmount: quotationTotal.discount,
             notes: '',
           },
-        }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to create receipt');
       setReceipt(json.data?.receipt || null);
       window.toast.success(`Receipt ${json.data?.receipt?.receiptNumber || ''} created successfully!`);
     } catch (error) {
@@ -470,21 +474,16 @@ export default function EvaluationReportWizard({ leadId, initialStage }: Evaluat
                       }
                       setCompleting(true);
                       try {
-                        const res = await fetch('/api/evaluation-reports', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
+                        const json = await reportMutation.mutateAsync({
                             leadId,
                             eligibilitySummary,
                             feePaid: Number(receipt.paidAmount ?? receipt.amount ?? quotationTotal.netPayable),
                             discountApplied: quotationTotal.discount,
                             receiptNumber: receipt.receiptNumber || receipt.paymentNumber || '',
-                          }),
                         });
-                        const json = await res.json();
-                        if (!res.ok) throw new Error(json.error || 'Failed to complete evaluation report');
                         setExistingReport(json);
                         window.toast.success('Evaluation Report completed.');
+                        await queryClient.invalidateQueries({ queryKey: ['lead-management', 'evaluation-report', 'report', leadId] });
                       } catch (error) {
                         console.error('Error completing evaluation report:', error);
                         window.toast.error(error instanceof Error ? error.message : 'Failed to complete evaluation report');
@@ -592,16 +591,16 @@ function DocumentsStage({ leadId, uploadedBy, onNext, onPrevious }: { leadId: nu
   const [documents, setDocuments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState<Record<string, boolean>>({});
-
-  const loadDocuments = () => {
-    fetch(`/api/evaluation-report-documents?leadId=${leadId}`)
-      .then((res) => (res.ok ? res.json() : { data: [] }))
-      .then((json) => setDocuments(json.data || []))
-      .catch(() => setDocuments([]))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => { loadDocuments(); }, [leadId]);
+  const queryClient = useQueryClient();
+  const documentsQuery = useQuery({
+    queryKey: ['lead-management', 'evaluation-report', 'documents', leadId],
+    staleTime: 0,
+    queryFn: ({ signal }) => apiClient<{ data?: any[] }>(`/api/evaluation-report-documents?leadId=${leadId}`, { signal, cache: 'no-store' }),
+  });
+  useEffect(() => {
+    setLoading(documentsQuery.isLoading);
+    setDocuments(documentsQuery.data?.data || []);
+  }, [documentsQuery.data, documentsQuery.isLoading]);
 
   const handleUpload = async (key: string, label: string, file: File) => {
     setUploading((p) => ({ ...p, [key]: true }));
@@ -624,7 +623,7 @@ function DocumentsStage({ leadId, uploadedBy, onNext, onPrevious }: { leadId: nu
         throw new Error(err.error || `Upload failed for ${file.name}`);
       }
       window.toast.success(`${label} uploaded.`);
-      loadDocuments();
+      await queryClient.invalidateQueries({ queryKey: ['lead-management', 'evaluation-report', 'documents', leadId] });
     } catch (error) {
       console.error('Error uploading evaluation report document:', error);
       window.toast.error(error instanceof Error ? error.message : 'Upload failed');
@@ -693,17 +692,22 @@ function AccountsStage({ leadId, canVerify, onNext, onPrevious }: { leadId: numb
   const [loading, setLoading] = useState(true);
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [acting, setActing] = useState<Record<number, boolean>>({});
-
-  const loadDocuments = () => {
-    setLoading(true);
-    fetch(`/api/evaluation-report-documents?leadId=${leadId}`)
-      .then((res) => (res.ok ? res.json() : { data: [] }))
-      .then((json) => setDocuments(json.data || []))
-      .catch(() => setDocuments([]))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(() => { loadDocuments(); }, [leadId]);
+  const queryClient = useQueryClient();
+  const documentsQuery = useQuery({
+    queryKey: ['lead-management', 'evaluation-report', 'documents', leadId],
+    staleTime: 0,
+    queryFn: ({ signal }) => apiClient<{ data?: any[] }>(`/api/evaluation-report-documents?leadId=${leadId}`, { signal, cache: 'no-store' }),
+  });
+  const documentMutation = useMutation({
+    mutationFn: ({ id, status, reviewNote }: { id: number; status: 'verified' | 'rejected'; reviewNote?: string }) =>
+      apiClient<any>(`/api/evaluation-report-documents/${id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status, reviewNote }),
+      }),
+  });
+  useEffect(() => {
+    setLoading(documentsQuery.isLoading);
+    setDocuments(documentsQuery.data?.data || []);
+  }, [documentsQuery.data, documentsQuery.isLoading]);
 
   const act = async (id: number, status: 'verified' | 'rejected') => {
     const reviewNote = notes[id]?.trim();
@@ -713,16 +717,8 @@ function AccountsStage({ leadId, canVerify, onNext, onPrevious }: { leadId: numb
     }
     setActing((p) => ({ ...p, [id]: true }));
     try {
-      const res = await fetch(`/api/evaluation-report-documents/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status, reviewNote }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to update document');
-      }
-      loadDocuments();
+      await documentMutation.mutateAsync({ id, status, reviewNote });
+      await queryClient.invalidateQueries({ queryKey: ['lead-management', 'evaluation-report', 'documents', leadId] });
     } catch (error) {
       console.error('Error verifying document:', error);
       window.toast.error(error instanceof Error ? error.message : 'Failed to update document');

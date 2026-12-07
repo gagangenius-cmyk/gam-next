@@ -1,6 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { ApiRequestError } from '@/lib/apiClient';
+import { useApiQuery, useInvalidateApi, apiSend, errorMessage } from '@/lib/apiQuery';
 import { RefreshCw } from 'lucide-react';
 
 interface SyncForm {
@@ -23,35 +26,31 @@ interface SyncStatus {
 }
 
 export default function AutoSyncPanel() {
-  const [status, setStatus] = useState<SyncStatus | null>(null);
-  const [busy, setBusy] = useState<'sync' | 'webhook' | null>(null);
+  const statusQuery = useApiQuery<SyncStatus>('/api/admin/meta-leads/sync');
+  const status = statusQuery.data ?? null;
   const [message, setMessage] = useState<string | null>(null);
+  const invalidate = useInvalidateApi();
 
-  const load = useCallback(async () => {
-    const res = await fetch('/api/admin/meta-leads/sync');
-    if (res.ok) setStatus(await res.json());
-  }, []);
-
-  useEffect(() => { load().catch(() => {}); }, [load]);
-
-  const run = async (registerWebhook: boolean) => {
-    setBusy(registerWebhook ? 'webhook' : 'sync');
-    setMessage(null);
-    try {
-      const res = await fetch('/api/admin/meta-leads/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ registerWebhook }),
-      });
-      const s = await res.json();
-      setMessage(s.skipped ? `Skipped: ${s.skipped}` : s.errors?.length ? `Finished with issues: ${s.errors.join(' • ')}` : 'Sync complete.');
-      await load();
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : 'Sync failed');
-    } finally {
-      setBusy(null);
-    }
-  };
+  type SyncRunResult = { skipped?: string; errors?: string[] };
+  const runMutation = useMutation({
+    mutationFn: async (registerWebhook: boolean) => {
+      try {
+        return await apiSend<SyncRunResult>('/api/admin/meta-leads/sync', 'POST', { registerWebhook });
+      } catch (e) {
+        // A failed run still reports what went wrong in the same summary shape.
+        if (e instanceof ApiRequestError && e.payload && typeof e.payload === 'object') return e.payload as SyncRunResult;
+        throw e;
+      }
+    },
+    onMutate: () => setMessage(null),
+    onSuccess: (s) =>
+      setMessage(s.skipped ? `Skipped: ${s.skipped}` : s.errors?.length ? `Finished with issues: ${s.errors.join(' • ')}` : 'Sync complete.'),
+    onError: (e) => setMessage(errorMessage(e, 'Sync failed')),
+    // Sync changes forms, mappings and stats shown across the Meta pages.
+    onSettled: () => invalidate('/api/admin/meta-leads'),
+  });
+  const busy: 'sync' | 'webhook' | null = runMutation.isPending ? (runMutation.variables ? 'webhook' : 'sync') : null;
+  const run = (registerWebhook: boolean) => runMutation.mutate(registerWebhook);
 
   const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : 'never');
 

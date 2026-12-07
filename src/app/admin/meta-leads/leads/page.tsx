@@ -1,10 +1,13 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect, useCallback } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { useDebounce } from '@/hooks/useDebounce';
+import { PanelLoader } from '@/components/ui/skeleton';
 import { Search, RefreshCw, X, ChevronLeft, ChevronRight, UserRound } from 'lucide-react';
 
 interface Lead {
@@ -72,7 +75,20 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export default function MetaLeadsPage() {
-  const [leads, setLeads]       = useState<Lead[]>([]);
+  const [search, setSearch]     = useState('');
+  const [statusFilter, setStatus] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo]     = useState('');
+  const debouncedSearch = useDebounce(search, 350);
+  const [page, setPage] = usePageReset([debouncedSearch, statusFilter, dateFrom, dateTo]);
+  const leadsQuery = useApiQuery<{ data?: Lead[]; pagination?: Pagination }>(
+    withParams('/api/admin/meta-leads', { page, limit: 20, search: debouncedSearch, status: statusFilter, dateFrom, dateTo }),
+    { keepPrevious: true },
+  );
+  const leads = useMemo(() => leadsQuery.data?.data ?? [], [leadsQuery.data]);
+  const pagination = leadsQuery.data?.pagination ?? { page: 1, limit: 20, total: 0, pages: 0 };
+  const loading = leadsQuery.isFetching;
+  const load = (p: number) => (p === page ? leadsQuery.refetch() : setPage(p));
   const { sorted: sortedLeads, sortKey: leadSortKey, sortDirection: leadSortDirection, toggleSort: toggleLeadSort } = useSortableData(
     leads,
     {
@@ -84,57 +100,27 @@ export default function MetaLeadsPage() {
       retries: (l) => l.retry_count,
     },
   );
-  const [pagination, setPag]    = useState<Pagination>({ page: 1, limit: 20, total: 0, pages: 0 });
-  const [loading, setLoading]   = useState(true);
-  const [search, setSearch]     = useState('');
-  const [statusFilter, setStatus] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo]     = useState('');
-  const [detail, setDetail]     = useState<LeadDetail | null>(null);
-  const [detailLoading, setDL]  = useState(false);
-  const [retrying, setRetrying] = useState(false);
+  const [detailId, setDetailId] = useState<number | null>(null);
+  const detailQuery = useApiQuery<LeadDetail>(detailId ? `/api/admin/meta-leads/${detailId}` : null);
+  const detail = detailId ? detailQuery.data ?? null : null;
+  const detailLoading = detailId !== null && detailQuery.isPending;
+  const setDetail = (_: null) => setDetailId(null);
   const [msg, setMsg]           = useState('');
+  const invalidate = useInvalidateApi();
 
-  const debouncedSearch = useDebounce(search, 350);
+  const openDetail = (id: number) => setDetailId(id);
 
-  const load = useCallback(async (page = 1) => {
-    setLoading(true);
-    const params = new URLSearchParams({ page: String(page), limit: '20' });
-    if (debouncedSearch) params.set('search', debouncedSearch);
-    if (statusFilter) params.set('status', statusFilter);
-    if (dateFrom)    params.set('dateFrom', dateFrom);
-    if (dateTo)      params.set('dateTo', dateTo);
-    try {
-      const res = await fetch(`/api/admin/meta-leads?${params}`);
-      const data = await res.json();
-      setLeads(data.data ?? []);
-      setPag(data.pagination ?? { page: 1, limit: 20, total: 0, pages: 0 });
-    } finally { setLoading(false); }
-  }, [debouncedSearch, statusFilter, dateFrom, dateTo]);
-
-  useEffect(() => { load(1); }, [load]);
-
-  const openDetail = async (id: number) => {
-    setDL(true);
-    try {
-      const res = await fetch(`/api/admin/meta-leads/${id}`);
-      if (res.ok) setDetail(await res.json());
-    } finally { setDL(false); }
-  };
-
-  const retryDelivery = async (deliveryId: number) => {
-    setRetrying(true); setMsg('');
-    try {
-      const res = await fetch('/api/admin/meta-leads/retry-failed', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deliveryId }),
-      });
-      const data = await res.json();
-      setMsg(data.succeeded > 0 ? 'Retry succeeded.' : `Retry failed: ${data.error || 'CRM rejected'}`);
-      if (detail) { const d = await (await fetch(`/api/admin/meta-leads/${detail.lead.id}`)).json(); setDetail(d); }
-      load(pagination.page);
-    } finally { setRetrying(false); }
-  };
+  const retryMutation = useMutation({
+    mutationFn: (deliveryId: number) =>
+      apiSend<{ succeeded: number; error?: string }>('/api/admin/meta-leads/retry-failed', 'POST', { deliveryId }),
+    onMutate: () => setMsg(''),
+    onSuccess: (data) => setMsg(data.succeeded > 0 ? 'Retry succeeded.' : `Retry failed: ${data.error || 'CRM rejected'}`),
+    onError: (error) => setMsg(`Retry failed: ${errorMessage(error, 'CRM rejected')}`),
+    // Refreshes the list and the open detail panel.
+    onSettled: () => invalidate('/api/admin/meta-leads'),
+  });
+  const retrying = retryMutation.isPending;
+  const retryDelivery = (deliveryId: number) => retryMutation.mutate(deliveryId);
 
   return (
     <div className="p-6 space-y-4">
@@ -251,7 +237,7 @@ export default function MetaLeadsPage() {
               </button>
             </div>
             {detailLoading ? (
-              <div className="px-5 py-8 text-center text-gray-400">Loading...</div>
+              <PanelLoader label="Loading lead" />
             ) : detail && (
               <div className="divide-y divide-gray-100">
                 {/* Basic info */}

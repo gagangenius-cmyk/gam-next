@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, errorMessage } from '@/lib/apiQuery';
 import { Plus, Trash2, Edit2, Check, X, Info, Gauge } from 'lucide-react';
 import { RecordCard, RecordList } from '@/components/shared/ResponsiveRecordList';
 import { useAuth } from '@/contexts/AuthContext';
@@ -28,52 +30,51 @@ const emptyForm = {
 export default function MetaQualityMappingsPage() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [rows, setRows] = useState<QualityMapping[]>([]);
-  const [loading, setLoading] = useState(true);
+  const qualityQuery = useApiQuery<{ data?: QualityMapping[] }>('/api/admin/meta-leads/quality-mappings');
+  const rows = useMemo(() => qualityQuery.data?.data ?? [], [qualityQuery.data]);
+  const loading = qualityQuery.isFetching;
+  const invalidate = useInvalidateApi();
+  const load = () => invalidate('/api/admin/meta-leads/quality-mappings');
   const [showAdd, setShowAdd] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [form, setForm] = useState<typeof emptyForm>({ ...emptyForm });
-  const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch('/api/admin/meta-leads/quality-mappings');
-      const data = await res.json();
-      setRows(data.data ?? []);
-    } finally { setLoading(false); }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
-  const handleSave = async () => {
-    if (!form.quality_label.trim() || !form.meta_event_name.trim()) {
-      setMsg('Quality label and Meta event name are required'); return;
-    }
-    setSaving(true); setMsg('');
-    try {
-      const url = editId ? `/api/admin/meta-leads/quality-mappings/${editId}` : '/api/admin/meta-leads/quality-mappings';
-      const method = editId ? 'PUT' : 'POST';
-      const res = await fetch(url, {
-        method, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...form,
-          meta_value: form.meta_value === '' ? null : Number(form.meta_value),
-          meta_currency: form.meta_currency || null,
-        }),
-      });
-      if (!res.ok) { const d = await res.json(); setMsg(d.error || 'Failed to save'); return; }
+  const saveMutation = useMutation({
+    mutationFn: () => apiSend(
+      editId ? `/api/admin/meta-leads/quality-mappings/${editId}` : '/api/admin/meta-leads/quality-mappings',
+      editId ? 'PUT' : 'POST',
+      {
+        ...form,
+        meta_value: form.meta_value === '' ? null : Number(form.meta_value),
+        meta_currency: form.meta_currency || null,
+      },
+    ),
+    onSuccess: () => {
       setMsg(editId ? 'Mapping updated.' : 'Mapping added.');
       setShowAdd(false); setEditId(null); setForm({ ...emptyForm });
       load();
-    } finally { setSaving(false); }
+    },
+    onError: (error) => setMsg(errorMessage(error, 'Failed to save')),
+  });
+  const saving = saveMutation.isPending;
+
+  const handleSave = () => {
+    if (!form.quality_label.trim() || !form.meta_event_name.trim()) {
+      setMsg('Quality label and Meta event name are required'); return;
+    }
+    setMsg('');
+    saveMutation.mutate();
   };
 
-  const handleDelete = async (id: number) => {
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/admin/meta-leads/quality-mappings/${id}`, 'DELETE'),
+    onSettled: load,
+  });
+
+  const handleDelete = (id: number) => {
     if (!confirm('Delete this quality option? Any agent picking it will no longer notify Meta.')) return;
-    await fetch(`/api/admin/meta-leads/quality-mappings/${id}`, { method: 'DELETE' });
-    load();
+    deleteMutation.mutate(id);
   };
 
   const startEdit = (m: QualityMapping) => {

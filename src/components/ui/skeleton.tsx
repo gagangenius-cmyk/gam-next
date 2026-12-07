@@ -112,6 +112,23 @@ export function TableSkeleton({ rows = 8, columns = 6, toolbar = true, label }: 
   );
 }
 
+/** Stacked list rows (avatar-less), for side panels and "recent items" lists. */
+export function ListSkeleton({ rows = 5, label }: { rows?: number; label?: string }) {
+  return (
+    <LoadingRegion label={label} className="divide-y divide-gray-50">
+      {Array.from({ length: rows }, (_, i) => (
+        <div key={i} className="flex items-center justify-between gap-3 px-4 py-3">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <Skeleton className="h-4 w-2/5" />
+            <Skeleton className="h-3 w-3/5" />
+          </div>
+          <Skeleton className="h-5 w-16 rounded-full" />
+        </div>
+      ))}
+    </LoadingRegion>
+  );
+}
+
 /** Grid of content cards. */
 export function CardGridSkeleton({ count = 6, label }: { count?: number; label?: string }) {
   return (

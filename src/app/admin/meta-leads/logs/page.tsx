@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { RefreshCw, ChevronLeft, ChevronRight, Send } from 'lucide-react';
@@ -37,7 +39,34 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export default function MetaLogsPage() {
-  const [rows, setRows]         = useState<DeliveryRow[]>([]);
+  const [statusFilter, setStatus] = useState('');
+  const [page, setPage] = usePageReset(statusFilter);
+  // Re-uses the leads API and pivots it to a delivery view.
+  type LeadRow = {
+    id: number; full_name?: string; delivery_status: string; response_status?: number; last_error?: string;
+    retry_count?: number; next_retry_at?: string; delivered_at?: string; created_at: string;
+  };
+  const logsQuery = useApiQuery<{ data?: LeadRow[]; pagination?: Pagination }>(
+    withParams('/api/admin/meta-leads', { page, limit: 25, status: statusFilter }),
+    { keepPrevious: true },
+  );
+  const rows = useMemo<DeliveryRow[]>(() => (logsQuery.data?.data ?? []).slice(0, 25).map((lead) => ({
+    id: lead.id,
+    meta_lead_id: lead.id,
+    full_name: lead.full_name || '—',
+    status: lead.delivery_status,
+    response_status: lead.response_status ?? 0,
+    last_error: lead.last_error || '',
+    retry_count: lead.retry_count || 0,
+    next_retry_at: lead.next_retry_at || '',
+    delivered_at: lead.delivered_at || '',
+    created_at: lead.created_at,
+    updated_at: lead.created_at,
+  })), [logsQuery.data]);
+  const pagination = logsQuery.data?.pagination ?? { page: 1, limit: 25, total: 0, pages: 0 };
+  const loading = logsQuery.isFetching;
+  const invalidate = useInvalidateApi();
+  const load = (p: number) => (p === page ? logsQuery.refetch() : setPage(p));
   const { sorted: sortedRows, sortKey: logSortKey, sortDirection: logSortDirection, toggleSort: toggleLogSort } = useSortableData(
     rows,
     {
@@ -48,56 +77,17 @@ export default function MetaLogsPage() {
       received: (r) => r.created_at,
     },
   );
-  const [pagination, setPag]    = useState<Pagination>({ page: 1, limit: 25, total: 0, pages: 0 });
-  const [loading, setLoading]   = useState(true);
-  const [statusFilter, setStatus] = useState('');
-  const [retrying, setRetrying] = useState<number | null>(null);
   const [msg, setMsg]           = useState('');
 
-  const load = useCallback(async (page = 1) => {
-    setLoading(true);
-    const params = new URLSearchParams({ page: String(page), limit: '25' });
-    if (statusFilter) params.set('status', statusFilter);
-    try {
-      // Re-use the leads API and pivot to delivery view
-      const res = await fetch(`/api/admin/meta-leads?${params}`);
-      const data = await res.json();
-
-      // Fetch delivery details for each lead row to build log view
-      const deliveries: DeliveryRow[] = [];
-      for (const lead of (data.data ?? []).slice(0, 25)) {
-        deliveries.push({
-          id: lead.id,
-          meta_lead_id: lead.id,
-          full_name: lead.full_name || '—',
-          status: lead.delivery_status,
-          response_status: lead.response_status ?? 0,
-          last_error: lead.last_error || '',
-          retry_count: lead.retry_count || 0,
-          next_retry_at: lead.next_retry_at || '',
-          delivered_at: lead.delivered_at || '',
-          created_at: lead.created_at,
-          updated_at: lead.created_at,
-        });
-      }
-      setRows(deliveries);
-      setPag(data.pagination ?? { page: 1, limit: 25, total: 0, pages: 0 });
-    } finally { setLoading(false); }
-  }, [statusFilter]);
-
-  useEffect(() => { load(1); }, [load]);
-
-  const retryOne = async (leadId: number) => {
-    setRetrying(leadId); setMsg('');
-    const res = await fetch('/api/admin/meta-leads/retry-failed', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    });
-    const data = await res.json();
-    setMsg(data.succeeded > 0 ? `${data.succeeded} delivery(s) retried successfully.` : 'No successful retries.');
-    setRetrying(null);
-    load(pagination.page);
-  };
+  const retryMutation = useMutation({
+    mutationFn: (_leadId: number) => apiSend<{ succeeded: number }>('/api/admin/meta-leads/retry-failed', 'POST', {}),
+    onMutate: () => setMsg(''),
+    onSuccess: (data) => setMsg(data.succeeded > 0 ? `${data.succeeded} delivery(s) retried successfully.` : 'No successful retries.'),
+    onError: (error) => setMsg(errorMessage(error, 'Retry request failed')),
+    onSettled: () => invalidate('/api/admin/meta-leads'),
+  });
+  const retrying = retryMutation.isPending ? retryMutation.variables ?? 0 : null;
+  const retryOne = (leadId: number) => retryMutation.mutate(leadId);
 
   return (
     <div className="p-6 space-y-4">

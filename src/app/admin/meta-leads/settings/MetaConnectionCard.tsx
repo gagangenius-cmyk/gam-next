@@ -1,6 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
+import { apiQueryKey, apiSend, errorMessage, useApiQuery, useInvalidateApi } from '@/lib/apiQuery';
 import { CheckCircle, AlertTriangle, XCircle, RefreshCw, Facebook, Loader2 } from 'lucide-react';
 import { loadFacebookSdk } from '@/lib/facebookSdk';
 
@@ -74,41 +77,30 @@ function TokenRow({ label, t }: { label: string; t: TokenSummary }) {
 }
 
 export default function MetaConnectionCard() {
-  const [data, setData] = useState<ConnectionResponse | null>(null);
-  const [busy, setBusy] = useState<'' | 'check' | 'connect'>('');
-  const [error, setError] = useState('');
+  const queryClient = useQueryClient();
+  const invalidate = useInvalidateApi();
+  const connectionKey = apiQueryKey('/api/admin/meta-leads/connection');
+  const connectionQuery = useApiQuery<ConnectionResponse>('/api/admin/meta-leads/connection');
+  const data = connectionQuery.data ?? null;
+  const [actionError, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const error = actionError || (connectionQuery.error ? errorMessage(connectionQuery.error) : '');
 
-  const load = useCallback(async (refresh: boolean) => {
-    const res = await fetch(`/api/admin/meta-leads/connection${refresh ? '?refresh=1' : ''}`);
-    const json = (await res.json()) as ConnectionResponse;
-    if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
-    setData(json);
-    return json;
-  }, []);
-
-  useEffect(() => {
-    load(false).catch((e) => setError(e instanceof Error ? e.message : String(e)));
-  }, [load]);
-
-  const checkNow = async () => {
-    setBusy('check'); setError(''); setNotice('');
-    try {
-      const json = await load(true);
+  // "Check now" asks the server to re-inspect (and renew) the tokens with Meta.
+  const checkMutation = useMutation({
+    mutationFn: () => apiClient<ConnectionResponse>('/api/admin/meta-leads/connection?refresh=1'),
+    onMutate: () => { setError(''); setNotice(''); },
+    onSuccess: (json) => {
+      queryClient.setQueryData(connectionKey, json);
       const renewed = json.health?.renewed ?? [];
       setNotice(renewed.length ? `Renewed: ${renewed.join(', ')}.` : 'Checked with Meta.');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy('');
-    }
-  };
+    },
+    onError: (e) => setError(errorMessage(e)),
+  });
 
-  const reconnect = async () => {
-    if (!data?.sdk?.appId) { setError('META_APP_ID is not configured on the server.'); return; }
-    setBusy('connect'); setError(''); setNotice('');
-    try {
-      const fb = await loadFacebookSdk(data.sdk.appId, data.sdk.graphApiVersion);
+  const connectMutation = useMutation({
+    mutationFn: async (sdk: NonNullable<ConnectionResponse['sdk']>) => {
+      const fb = await loadFacebookSdk(sdk.appId, sdk.graphApiVersion);
       const accessToken = await new Promise<string>((resolve, reject) => {
         fb.login((response) => {
           const token = response.authResponse?.accessToken;
@@ -116,20 +108,28 @@ export default function MetaConnectionCard() {
           else reject(new Error('Facebook login was cancelled.'));
         }, { scope: LOGIN_SCOPES, auth_type: 'rerequest', return_scopes: true });
       });
-      const res = await fetch('/api/admin/meta-leads/connection', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accessToken }),
-      });
-      const json = (await res.json()) as { success?: boolean; error?: string; health?: MetaTokenHealth };
-      if (!res.ok || !json.success) throw new Error(json.error || `HTTP ${res.status}`);
-      setData((d) => ({ ...d, health: json.health }));
+      const json = await apiSend<{ success?: boolean; error?: string; health?: MetaTokenHealth }>(
+        '/api/admin/meta-leads/connection', 'POST', { accessToken },
+      );
+      if (!json.success) throw new Error(json.error || 'Connection failed');
+      return json;
+    },
+    onMutate: () => { setError(''); setNotice(''); },
+    onSuccess: (json) => {
+      queryClient.setQueryData<ConnectionResponse>(connectionKey, (d) => ({ ...d, health: json.health }));
+      // Token health feeds the settings form and the sync panel too.
+      invalidate('/api/admin/meta-leads/settings', '/api/admin/meta-leads/sync');
       setNotice('Connected. Tokens are stored encrypted and will be renewed automatically.');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy('');
-    }
+    },
+    onError: (e) => setError(errorMessage(e)),
+  });
+
+  const busy: '' | 'check' | 'connect' = checkMutation.isPending ? 'check' : connectMutation.isPending ? 'connect' : '';
+  const checkNow = () => checkMutation.mutate();
+
+  const reconnect = () => {
+    if (!data?.sdk?.appId) { setError('META_APP_ID is not configured on the server.'); return; }
+    connectMutation.mutate(data.sdk);
   };
 
   const h = data?.health;

@@ -1,7 +1,9 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect, useCallback } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from '@/lib/apiQuery';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { Plus, Trash2, Edit2, Check, X, Info, ArrowLeftRight } from 'lucide-react';
@@ -61,7 +63,12 @@ const emptyForm: {
 export default function MetaMappingsPage() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [rows, setRows]       = useState<Mapping[]>([]);
+  const [scopeFilter, setScope] = useState('');
+  const mappingsQuery = useApiQuery<{ data?: Mapping[] }>(withParams('/api/admin/meta-leads/mappings', { scope: scopeFilter }));
+  const rows = useMemo(() => mappingsQuery.data?.data ?? [], [mappingsQuery.data]);
+  const loading = mappingsQuery.isFetching;
+  const invalidate = useInvalidateApi();
+  const load = () => invalidate('/api/admin/meta-leads/mappings');
   const { sorted: sortedRows, sortKey: mappingSortKey, sortDirection: mappingSortDirection, toggleSort: toggleMappingSort } = useSortableData(
     rows,
     {
@@ -73,55 +80,48 @@ export default function MetaMappingsPage() {
       status: (m) => (m.is_enabled ? 'Enabled' : 'Disabled'),
     },
   );
-  const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
   const [editId, setEditId]   = useState<number | null>(null);
   const [form, setForm]       = useState<typeof emptyForm>({ ...emptyForm });
-  const [saving, setSaving]   = useState(false);
   const [msg, setMsg]         = useState('');
-  const [scopeFilter, setScope] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const params = scopeFilter ? `?scope=${scopeFilter}` : '';
-    try {
-      const res = await fetch(`/api/admin/meta-leads/mappings${params}`);
-      const data = await res.json();
-      setRows(data.data ?? []);
-    } finally { setLoading(false); }
-  }, [scopeFilter]);
-
-  useEffect(() => { load(); }, [load]);
-
-  const handleSave = async () => {
-    if (!form.meta_field_key.trim() || !form.crm_field_key.trim()) {
-      setMsg('Meta field key and CRM field key are required'); return;
-    }
-    setSaving(true); setMsg('');
-    try {
-      const url = editId ? `/api/admin/meta-leads/mappings/${editId}` : '/api/admin/meta-leads/mappings';
-      const method = editId ? 'PUT' : 'POST';
-      const res = await fetch(url, {
-        method, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...form,
-          campaign_id: form.campaign_id || null,
-          form_id: form.form_id || null,
-          fallback_value: form.fallback_value || null,
-          transform_type: form.transform_type || null,
-        }),
-      });
-      if (!res.ok) { const d = await res.json(); setMsg(d.error || 'Failed to save'); return; }
+  const saveMutation = useMutation({
+    mutationFn: () => apiSend(
+      editId ? `/api/admin/meta-leads/mappings/${editId}` : '/api/admin/meta-leads/mappings',
+      editId ? 'PUT' : 'POST',
+      {
+        ...form,
+        campaign_id: form.campaign_id || null,
+        form_id: form.form_id || null,
+        fallback_value: form.fallback_value || null,
+        transform_type: form.transform_type || null,
+      },
+    ),
+    onSuccess: () => {
       setMsg(editId ? 'Mapping updated.' : 'Mapping added.');
       setShowAdd(false); setEditId(null); setForm({ ...emptyForm });
       load();
-    } finally { setSaving(false); }
+    },
+    onError: (error) => setMsg(errorMessage(error, 'Failed to save')),
+  });
+  const saving = saveMutation.isPending;
+
+  const handleSave = () => {
+    if (!form.meta_field_key.trim() || !form.crm_field_key.trim()) {
+      setMsg('Meta field key and CRM field key are required'); return;
+    }
+    setMsg('');
+    saveMutation.mutate();
   };
 
-  const handleDelete = async (id: number) => {
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/admin/meta-leads/mappings/${id}`, 'DELETE'),
+    onSettled: load,
+  });
+
+  const handleDelete = (id: number) => {
     if (!confirm('Delete this mapping?')) return;
-    await fetch(`/api/admin/meta-leads/mappings/${id}`, { method: 'DELETE' });
-    load();
+    deleteMutation.mutate(id);
   };
 
   const startEdit = (m: Mapping) => {

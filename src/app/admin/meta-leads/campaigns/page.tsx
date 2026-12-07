@@ -1,6 +1,9 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { Search, RefreshCw, Activity, ChevronLeft, ChevronRight, Megaphone } from 'lucide-react';
@@ -36,7 +39,18 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export default function MetaCampaignsPage() {
-  const [rows, setRows]         = useState<Campaign[]>([]);
+  const [search, setSearch]     = useState('');
+  const debouncedSearch = useDebounce(search, 350);
+  const [page, setPage] = usePageReset(debouncedSearch);
+  const campaignsQuery = useApiQuery<{ data?: Campaign[]; pagination?: Pagination }>(
+    withParams('/api/admin/meta-leads/campaigns', { page, limit: 20, search: debouncedSearch }),
+    { keepPrevious: true },
+  );
+  const rows = useMemo(() => campaignsQuery.data?.data ?? [], [campaignsQuery.data]);
+  const pagination = campaignsQuery.data?.pagination ?? { page: 1, limit: 20, total: 0, pages: 0 };
+  const loading = campaignsQuery.isFetching;
+  const invalidate = useInvalidateApi();
+  const load = (p: number) => (p === page ? campaignsQuery.refetch() : setPage(p));
   const { sorted: sortedRows, sortKey: campaignSortKey, sortDirection: campaignSortDirection, toggleSort: toggleCampaignSort } = useSortableData(
     rows,
     {
@@ -49,35 +63,20 @@ export default function MetaCampaignsPage() {
       lastSynced: (c) => c.last_synced_at,
     },
   );
-  const [pagination, setPag]    = useState<Pagination>({ page: 1, limit: 20, total: 0, pages: 0 });
-  const [loading, setLoading]   = useState(true);
-  const [search, setSearch]     = useState('');
-  const [syncing, setSyncing]   = useState(false);
   const [msg, setMsg]           = useState('');
 
-  const load = useCallback(async (page = 1) => {
-    setLoading(true);
-    const params = new URLSearchParams({ page: String(page), limit: '20' });
-    if (search) params.set('search', search);
-    try {
-      const res = await fetch(`/api/admin/meta-leads/campaigns?${params}`);
-      const data = await res.json();
-      setRows(data.data ?? []);
-      setPag(data.pagination ?? { page: 1, limit: 20, total: 0, pages: 0 });
-    } finally { setLoading(false); }
-  }, [search]);
-
-  useEffect(() => { load(1); }, [load]);
-
-  const syncCampaigns = async () => {
-    setSyncing(true); setMsg('');
-    try {
-      const res = await fetch('/api/admin/meta-leads/sync-campaigns', { method: 'POST' });
-      const data = await res.json();
-      setMsg(res.ok ? `Synced ${data.synced} campaigns.` : `Error: ${data.error}`);
-      if (res.ok) load(1);
-    } finally { setSyncing(false); }
-  };
+  const syncMutation = useMutation({
+    mutationFn: () => apiSend<{ synced: number }>('/api/admin/meta-leads/sync-campaigns', 'POST'),
+    onMutate: () => setMsg(''),
+    onSuccess: (data) => {
+      setMsg(`Synced ${data.synced} campaigns.`);
+      setPage(1);
+      invalidate('/api/admin/meta-leads');
+    },
+    onError: (error) => setMsg(`Error: ${errorMessage(error)}`),
+  });
+  const syncing = syncMutation.isPending;
+  const syncCampaigns = () => syncMutation.mutate();
 
   return (
     <div className="p-6 space-y-4">

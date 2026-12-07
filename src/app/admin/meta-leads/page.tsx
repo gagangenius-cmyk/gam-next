@@ -1,6 +1,10 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { ApiRequestError } from '@/lib/apiClient';
+import { useApiQuery, useInvalidateApi, apiSend } from '@/lib/apiQuery';
+import { ListSkeleton, SkeletonText } from '@/components/ui/skeleton';
 import Link from 'next/link';
 import WhatsAppConnectCard from './WhatsAppConnectCard';
 import {
@@ -43,50 +47,36 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export default function MetaLeadsDashboard() {
-  const [stats, setStats] = useState<Stats | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
-  const [retrying, setRetrying] = useState(false);
-  const [message, setMessage] = useState('');
+  const [actionMessage, setMessage] = useState('');
+  const invalidate = useInvalidateApi();
 
-  const loadStats = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch('/api/admin/meta-leads/stats');
-      if (!res.ok) throw new Error('Failed to load stats');
-      setStats(await res.json());
-    } catch {
-      setMessage('Failed to load dashboard stats');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const statsQuery = useApiQuery<Stats>('/api/admin/meta-leads/stats');
+  const stats = statsQuery.data ?? null;
+  const loading = statsQuery.isFetching;
+  const loadStats = () => invalidate('/api/admin/meta-leads');
 
-  useEffect(() => { loadStats(); }, [loadStats]);
-
-  const syncCampaigns = async () => {
-    setSyncing(true);
-    setMessage('');
-    try {
-      const res = await fetch('/api/admin/meta-leads/sync-campaigns', { method: 'POST' });
-      const data = await res.json();
-      setMessage(res.ok ? `Synced ${data.synced} campaigns successfully.` : `Sync failed: ${data.error}`);
-      if (res.ok) loadStats();
-    } catch { setMessage('Campaign sync request failed'); }
-    finally { setSyncing(false); }
-  };
-
-  const retryFailed = async () => {
-    setRetrying(true);
-    setMessage('');
-    try {
-      const res = await fetch('/api/admin/meta-leads/retry-failed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-      const data = await res.json();
-      setMessage(`Retry complete: ${data.succeeded}/${data.retried} succeeded.`);
+  const syncMutation = useMutation({
+    mutationFn: () => apiSend<{ synced: number }>('/api/admin/meta-leads/sync-campaigns', 'POST'),
+    onMutate: () => setMessage(''),
+    onSuccess: (data) => {
+      setMessage(`Synced ${data.synced} campaigns successfully.`);
       loadStats();
-    } catch { setMessage('Retry request failed'); }
-    finally { setRetrying(false); }
-  };
+    },
+    onError: (error) => setMessage(error instanceof ApiRequestError ? `Sync failed: ${error.message}` : 'Campaign sync request failed'),
+  });
+  const syncing = syncMutation.isPending;
+  const syncCampaigns = () => syncMutation.mutate();
+
+  const retryMutation = useMutation({
+    mutationFn: () => apiSend<{ succeeded: number; retried: number }>('/api/admin/meta-leads/retry-failed', 'POST', {}),
+    onMutate: () => setMessage(''),
+    onSuccess: (data) => setMessage(`Retry complete: ${data.succeeded}/${data.retried} succeeded.`),
+    onError: () => setMessage('Retry request failed'),
+    onSettled: loadStats,
+  });
+  const retrying = retryMutation.isPending;
+  const retryFailed = () => retryMutation.mutate();
+  const message = actionMessage || (statsQuery.isError ? 'Failed to load dashboard stats' : '');
 
   const statCards = [
     { label: 'Leads Today', value: stats?.todayCount ?? 0, icon: Users, color: 'text-blue-600', bg: 'bg-blue-50' },
@@ -173,7 +163,7 @@ export default function MetaLeadsDashboard() {
               <card.icon className={`h-5 w-5 ${card.color}`} />
             </div>
             <div className="text-2xl font-bold text-gray-900">
-              {loading ? '—' : card.value.toLocaleString()}
+              {statsQuery.isPending ? <SkeletonText className="h-7 w-12" /> : card.value.toLocaleString()}
             </div>
             <div className="mt-0.5 text-xs text-gray-500">{card.label}</div>
           </div>
@@ -188,8 +178,8 @@ export default function MetaLeadsDashboard() {
             <Link href="/admin/meta-leads/leads" className="text-xs text-blue-600 hover:underline">View all</Link>
           </div>
           <div className="divide-y divide-gray-50">
-            {loading ? (
-              <div className="px-4 py-8 text-center text-sm text-gray-400">Loading...</div>
+            {statsQuery.isPending ? (
+              <ListSkeleton rows={5} />
             ) : (stats?.recentLeads ?? []).length === 0 ? (
               <div className="px-4 py-8 text-center text-sm text-gray-400">No leads yet</div>
             ) : (
@@ -216,8 +206,8 @@ export default function MetaLeadsDashboard() {
             <Link href="/admin/meta-leads/campaigns" className="text-xs text-blue-600 hover:underline">View all</Link>
           </div>
           <div className="divide-y divide-gray-50">
-            {loading ? (
-              <div className="px-4 py-8 text-center text-sm text-gray-400">Loading...</div>
+            {statsQuery.isPending ? (
+              <ListSkeleton rows={5} />
             ) : (stats?.campaignCounts ?? []).length === 0 ? (
               <div className="px-4 py-8 text-center text-sm text-gray-400">No campaign data yet</div>
             ) : (

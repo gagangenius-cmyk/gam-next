@@ -1,6 +1,10 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { ApiRequestError } from '@/lib/apiClient';
+import { useApiQuery, useInvalidateApi, apiSend, errorMessage } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import AutoSyncPanel from './AutoSyncPanel';
 import MetaConnectionCard from './MetaConnectionCard';
 import { Save, CheckCircle, XCircle, Zap, Activity } from 'lucide-react';
@@ -37,13 +41,13 @@ interface TokenStatus {
 }
 
 export default function MetaSettingsPage() {
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [env, setEnv]           = useState<EnvStatus | null>(null);
-  const [tokenStatus, setTokenStatus] = useState<TokenStatus | null>(null);
-  const [loading, setLoading]   = useState(true);
-  const [saving, setSaving]     = useState(false);
-  const [testingCrm, setTestingCrm]   = useState(false);
-  const [testingMeta, setTestingMeta] = useState(false);
+  type SettingsResponse = { settings: Settings | null; envStatus: EnvStatus | null; tokenStatus: TokenStatus | null };
+  const settingsQuery = useApiQuery<SettingsResponse>('/api/admin/meta-leads/settings');
+  const settings = settingsQuery.data?.settings ?? null;
+  const env = settingsQuery.data?.envStatus ?? null;
+  const tokenStatus = settingsQuery.data?.tokenStatus ?? null;
+  const loading = settingsQuery.isPending;
+  const invalidate = useInvalidateApi();
   const [msg, setMsg]           = useState('');
   const [form, setForm]         = useState({
     is_enabled: 0,
@@ -60,63 +64,70 @@ export default function MetaSettingsPage() {
   // the stored token as-is", not "clear it".
   const [tokenForm, setTokenForm] = useState({ page_access_token: '', conversions_access_token: '' });
 
-  const loadSettings = () => (
-    fetch('/api/admin/meta-leads/settings')
-      .then(r => r.json())
-      .then(data => {
-        setSettings(data.settings);
-        setEnv(data.envStatus);
-        setTokenStatus(data.tokenStatus);
-        if (data.settings) {
-          setForm({
-            is_enabled: data.settings.is_enabled,
-            page_id: data.settings.page_id || '',
-            page_name: data.settings.page_name || '',
-            ad_account_id: data.settings.ad_account_id || '',
-            graph_api_version: data.settings.graph_api_version || 'v21.0',
-            default_branch: data.settings.default_branch || '',
-            default_lead_source: data.settings.default_lead_source || 'Facebook Lead Ads',
-            default_utm_source: data.settings.default_utm_source || 'Facebook Lead Ads',
-          });
-        }
-      })
-  );
+  // Fill the form from each fresh copy of the saved settings.
+  const [formSource, setFormSource] = useState<SettingsResponse | undefined>(undefined);
+  if (settingsQuery.data && settingsQuery.data !== formSource) {
+    setFormSource(settingsQuery.data);
+    const saved = settingsQuery.data.settings;
+    if (saved) {
+      setForm({
+        is_enabled: saved.is_enabled,
+        page_id: saved.page_id || '',
+        page_name: saved.page_name || '',
+        ad_account_id: saved.ad_account_id || '',
+        graph_api_version: saved.graph_api_version || 'v21.0',
+        default_branch: saved.default_branch || '',
+        default_lead_source: saved.default_lead_source || 'Facebook Lead Ads',
+        default_utm_source: saved.default_utm_source || 'Facebook Lead Ads',
+      });
+    }
+  }
 
-  useEffect(() => { loadSettings().finally(() => setLoading(false)); }, []);
+  const saveMutation = useMutation({
+    mutationFn: () => apiSend('/api/admin/meta-leads/settings', 'PUT', { ...form, ...tokenForm }),
+    onMutate: () => setMsg(''),
+    onSuccess: () => {
+      setMsg('Settings saved.');
+      // Keep what was typed on failure so it can be corrected; clear it once stored.
+      setTokenForm({ page_access_token: '', conversions_access_token: '' });
+      return invalidate('/api/admin/meta-leads');
+    },
+    onError: (error) => setMsg(`Failed to save settings: ${errorMessage(error)}`),
+  });
+  const saving = saveMutation.isPending;
+  const save = () => saveMutation.mutate();
 
-  const save = async () => {
-    setSaving(true); setMsg('');
-    const res = await fetch('/api/admin/meta-leads/settings', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...form, ...tokenForm }),
-    });
-    const data = await res.json().catch(() => ({})) as { error?: string };
-    setMsg(res.ok ? 'Settings saved.' : `Failed to save settings: ${data.error || `HTTP ${res.status}`}`);
-    // Keep what was typed on failure so it can be corrected; clear it once stored.
-    if (res.ok) setTokenForm({ page_access_token: '', conversions_access_token: '' });
-    if (res.ok) await loadSettings();
-    setSaving(false);
+  // Test endpoints report failures in the body; read it whatever the status.
+  const readResult = async <T,>(url: string): Promise<T> => {
+    try {
+      return await apiSend<T>(url, 'POST');
+    } catch (e) {
+      if (e instanceof ApiRequestError && e.payload) return e.payload as T;
+      throw e;
+    }
   };
 
-  const testCrm = async () => {
-    setTestingCrm(true); setMsg('');
-    const res = await fetch('/api/admin/meta-leads/test-crm', { method: 'POST' });
-    const data = await res.json();
-    setMsg(data.success
+  const testCrmMutation = useMutation({
+    mutationFn: () => readResult<{ success?: boolean; status?: number; error?: string }>('/api/admin/meta-leads/test-crm'),
+    onMutate: () => setMsg(''),
+    onSuccess: (data) => setMsg(data.success
       ? `CRM test successful! HTTP ${data.status}.`
-      : `CRM test failed: ${data.error || `HTTP ${data.status}`}`);
-    setTestingCrm(false);
-  };
+      : `CRM test failed: ${data.error || `HTTP ${data.status}`}`),
+    onError: (error) => setMsg(`CRM test failed: ${errorMessage(error)}`),
+  });
+  const testingCrm = testCrmMutation.isPending;
+  const testCrm = () => testCrmMutation.mutate();
 
-  const testMeta = async () => {
-    setTestingMeta(true); setMsg('');
-    const res = await fetch('/api/admin/meta-leads/test-meta', { method: 'POST' });
-    const data = await res.json();
-    setMsg(data.ok ? `Meta API: ${data.message}` : `Meta API error: ${data.message}`);
-    setTestingMeta(false);
-  };
+  const testMetaMutation = useMutation({
+    mutationFn: () => readResult<{ ok?: boolean; message?: string }>('/api/admin/meta-leads/test-meta'),
+    onMutate: () => setMsg(''),
+    onSuccess: (data) => setMsg(data.ok ? `Meta API: ${data.message}` : `Meta API error: ${data.message}`),
+    onError: (error) => setMsg(`Meta API error: ${errorMessage(error)}`),
+  });
+  const testingMeta = testMetaMutation.isPending;
+  const testMeta = () => testMetaMutation.mutate();
 
-  if (loading) return <div className="p-6 text-gray-400">Loading settings...</div>;
+  if (loading) return <PageSkeleton variant="form" label="Loading settings" />;
 
   const webhookUrl = typeof window !== 'undefined'
     ? `${window.location.origin}/api/webhooks/meta`

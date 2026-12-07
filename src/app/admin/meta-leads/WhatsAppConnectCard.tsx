@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageCircle, CheckCircle, AlertTriangle, Loader2 } from 'lucide-react';
 import { loadFacebookSdk } from '@/lib/facebookSdk';
+import { ApiRequestError } from '@/lib/apiClient';
+import { apiSend, useApiQuery } from '@/lib/apiQuery';
 
 interface SignupConfig {
   configured: boolean;
@@ -30,22 +32,17 @@ interface SignupResponse {
 const FACEBOOK_ORIGINS = new Set(['https://www.facebook.com', 'https://web.facebook.com']);
 
 export default function WhatsAppConnectCard() {
-  const [config, setConfig] = useState<SignupConfig | null>(null);
+  const configQuery = useApiQuery<SignupConfig>('/api/admin/meta-leads/whatsapp-signup');
+  const config = configQuery.data ?? null;
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setError] = useState('');
+  const error = actionError || (configQuery.isError ? 'Could not load the WhatsApp connection settings' : '');
   const [result, setResult] = useState<SignupResponse | null>(null);
 
   // Meta delivers the auth code (FB.login callback) and the account ids (a
   // postMessage) separately, in either order - hold both until we have them.
   const codeRef = useRef<string | null>(null);
   const sessionRef = useRef<{ wabaId: string; phoneNumberId: string | null } | null>(null);
-
-  useEffect(() => {
-    fetch('/api/admin/meta-leads/whatsapp-signup')
-      .then((r) => r.json())
-      .then(setConfig)
-      .catch(() => setError('Could not load the WhatsApp connection settings'));
-  }, []);
 
   const submit = useCallback(async () => {
     const code = codeRef.current;
@@ -54,16 +51,13 @@ export default function WhatsAppConnectCard() {
     codeRef.current = null;
     sessionRef.current = null;
     try {
-      const res = await fetch('/api/admin/meta-leads/whatsapp-signup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, wabaId: session.wabaId, phoneNumberId: session.phoneNumberId }),
+      const data = await apiSend<SignupResponse>('/api/admin/meta-leads/whatsapp-signup', 'POST', {
+        code, wabaId: session.wabaId, phoneNumberId: session.phoneNumberId,
       });
-      const data: SignupResponse = await res.json();
-      if (!res.ok || !data.success) setError(data.error || 'WhatsApp connection failed');
+      if (!data.success) setError(data.error || 'WhatsApp connection failed');
       else setResult(data);
-    } catch {
-      setError('WhatsApp connection request failed');
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.message || 'WhatsApp connection failed' : 'WhatsApp connection request failed');
     } finally {
       setBusy(false);
     }

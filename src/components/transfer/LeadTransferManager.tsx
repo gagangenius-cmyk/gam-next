@@ -2,7 +2,9 @@
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
-import { useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { apiSend, errorMessage, useApiQuery, useInvalidateApi } from '@/lib/apiQuery';
 import {
   Users, CheckCircle, XCircle, Clock,
   Search, Eye, Plus,
@@ -38,15 +40,29 @@ interface BranchManagerRow {
   conversionRate: number;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const mapRow = (row: any): LeadTransferRequest => ({
+  id: String(row.id),
+  leadId: row.leadId,
+  leadName: `${row.lead_fname || ''} ${row.lead_lname || ''}`.trim() || `Lead #${row.leadId}`,
+  leadEmail: row.lead_email || '',
+  leadPhone: row.lead_mobile,
+  fromEmployeeName: row.from_employee_name || 'Unknown',
+  toEmployeeName: row.to_employee_name || 'Unknown',
+  approverName: row.approved_employee_name,
+  reason: row.reason,
+  reassignmentType: row.reassignmentType,
+  status: row.status,
+  requestedAt: row.createdAt,
+  approvedAt: row.approvedAt,
+  notes: row.notes,
+});
+
 export default function LeadTransferManager() {
   const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<'requests' | 'managers' | 'analytics'>('requests');
-  const [transferRequests, setTransferRequests] = useState<LeadTransferRequest[]>([]);
-  const [branchManagers, setBranchManagers] = useState<BranchManagerRow[]>([]);
   const [selectedRequest, setSelectedRequest] = useState<LeadTransferRequest | null>(null);
   const [showRequestModal, setShowRequestModal] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
 
@@ -54,111 +70,63 @@ export default function LeadTransferManager() {
     leadId: '', fromEmployeeId: '', toEmployeeId: '', reassignmentType: 'manual', reason: '',
   });
 
-  const mapRow = (row: any): LeadTransferRequest => ({
-    id: String(row.id),
-    leadId: row.leadId,
-    leadName: `${row.lead_fname || ''} ${row.lead_lname || ''}`.trim() || `Lead #${row.leadId}`,
-    leadEmail: row.lead_email || '',
-    leadPhone: row.lead_mobile,
-    fromEmployeeName: row.from_employee_name || 'Unknown',
-    toEmployeeName: row.to_employee_name || 'Unknown',
-    approverName: row.approved_employee_name,
-    reason: row.reason,
-    reassignmentType: row.reassignmentType,
-    status: row.status,
-    requestedAt: row.createdAt,
-    approvedAt: row.approvedAt,
-    notes: row.notes,
+
+  const invalidate = useInvalidateApi();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const requestsQuery = useApiQuery<{ success?: boolean; data?: any[] }>('/api/lead-reassignments-working');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const counselorsQuery = useApiQuery<{ counselors?: any[] }>('/api/admin/counselors');
+  const transferRequests = useMemo(
+    () => (requestsQuery.data?.success ? (requestsQuery.data.data || []).map(mapRow) : []),
+    [requestsQuery.data],
+  );
+  const branchManagers = useMemo<BranchManagerRow[]>(
+    () => (counselorsQuery.data?.counselors || []).filter((c) => {
+      const type = String(c.type || '').toLowerCase();
+      return type.includes('branch manager') || type.includes('team leader') || type.includes('area manager');
+    }),
+    [counselorsQuery.data],
+  );
+  const isLoading = requestsQuery.isFetching || counselorsQuery.isFetching;
+  const load = () => invalidate('/api/lead-reassignments-working', '/api/admin/counselors');
+
+  const decisionMutation = useMutation({
+    mutationFn: ({ requestId, ...body }: { requestId: string; status: 'approved' | 'rejected'; approvedBy?: number; notes?: string }) =>
+      apiSend(`/api/lead-reassignments-working?id=${requestId}`, 'PUT', body),
+    onSettled: () => invalidate('/api/lead-reassignments-working', '/api/leads'),
+    onError: (error) => console.error('Error updating transfer request:', error),
   });
+  const handleApproveRequest = (requestId: string) =>
+    decisionMutation.mutate({ requestId, status: 'approved', approvedBy: user?.id });
+  const handleRejectRequest = (requestId: string, reason: string) =>
+    decisionMutation.mutate({ requestId, status: 'rejected', approvedBy: user?.id, notes: reason });
 
-  const load = async () => {
-    setIsLoading(true);
-    try {
-      const [reqRes, mgrRes] = await Promise.all([
-        fetch('/api/lead-reassignments-working'),
-        fetch('/api/admin/counselors'),
-      ]);
-      const reqJson = await reqRes.json();
-      if (reqJson.success) setTransferRequests((reqJson.data || []).map(mapRow));
+  const createMutation = useMutation({
+    mutationFn: (body: Record<string, unknown>) => apiSend('/api/lead-reassignments-working', 'POST', body),
+    onSuccess: () => {
+      setShowRequestModal(false);
+      setNewRequest({ leadId: '', fromEmployeeId: '', toEmployeeId: '', reassignmentType: 'manual', reason: '' });
+      return invalidate('/api/lead-reassignments-working');
+    },
+    onError: (error) => window.toast.error(errorMessage(error, 'Failed to create transfer request')),
+  });
+  const loading = decisionMutation.isPending || createMutation.isPending;
 
-      const mgrJson = await mgrRes.json();
-      const managers = (mgrJson.counselors || []).filter((c: any) => {
-        const type = String(c.type || '').toLowerCase();
-        return type.includes('branch manager') || type.includes('team leader') || type.includes('area manager');
-      });
-      setBranchManagers(managers);
-    } catch (error) {
-      console.error('Error loading lead transfers:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => { load(); }, []);
-
-  const handleApproveRequest = async (requestId: string) => {
-    setLoading(true);
-    try {
-      await fetch(`/api/lead-reassignments-working?id=${requestId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'approved', approvedBy: user?.id }),
-      });
-      load();
-    } catch (error) {
-      console.error('Error approving request:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleRejectRequest = async (requestId: string, reason: string) => {
-    setLoading(true);
-    try {
-      await fetch(`/api/lead-reassignments-working?id=${requestId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'rejected', approvedBy: user?.id, notes: reason }),
-      });
-      load();
-    } catch (error) {
-      console.error('Error rejecting request:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleCreateRequest = async () => {
+  const handleCreateRequest = () => {
     if (!newRequest.leadId || !newRequest.fromEmployeeId || !newRequest.toEmployeeId || !newRequest.reason) {
       window.toast.warning('Lead ID, from/to employee, and reason are required.');
       return;
     }
-    setLoading(true);
-    try {
-      const res = await fetch('/api/lead-reassignments-working', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          leadId: Number(newRequest.leadId),
-          fromEmployeeId: Number(newRequest.fromEmployeeId),
-          toEmployeeId: Number(newRequest.toEmployeeId),
-          reassignmentType: newRequest.reassignmentType,
-          reason: newRequest.reason,
-          previousStatus: 'assigned',
-          newStatus: 'assigned',
-          createdBy: user?.id || 1,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to create transfer request');
-      setShowRequestModal(false);
-      setNewRequest({ leadId: '', fromEmployeeId: '', toEmployeeId: '', reassignmentType: 'manual', reason: '' });
-      load();
-    } catch (error) {
-      window.toast.error(error instanceof Error ? error.message : 'Failed to create transfer request');
-    } finally {
-      setLoading(false);
-    }
+    createMutation.mutate({
+      leadId: Number(newRequest.leadId),
+      fromEmployeeId: Number(newRequest.fromEmployeeId),
+      toEmployeeId: Number(newRequest.toEmployeeId),
+      reassignmentType: newRequest.reassignmentType,
+      reason: newRequest.reason,
+      previousStatus: 'assigned',
+      newStatus: 'assigned',
+      createdBy: user?.id || 1,
+    });
   };
 
   const getStatusColor = (status: string) => {

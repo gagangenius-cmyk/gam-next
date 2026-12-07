@@ -28,6 +28,7 @@ import { priorityChoices } from '@/lib/leadPriorities';
 import { isBranchManagerOrCeo, isCeo, isFoe, isFoeOrBranchManagerOrCeo, isCounsellor, isCeoOrDirectorOfSales } from '@/lib/roleChecks';
 import { getLeadBranchDetails, printReceipt as printReceiptDocument } from '@/lib/receiptTemplate';
 import { apiClient } from '@/lib/apiClient';
+import { apiSend, errorMessage } from '@/lib/apiQuery';
 
 interface LeadManagementProps {
   onLeadSelect?: (lead: Lead) => void;
@@ -1739,20 +1740,17 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
         reader.readAsDataURL(file);
       });
 
-      const response = await fetch('/api/leads', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          importType: 'excel',
-          fileData: base64
-        })
-      });
+      let data: { message?: string; errors?: { row: number; error: string }[] } | null = null;
+      try {
+        data = await apiSend('/api/leads', 'POST', { importType: 'excel', fileData: base64 }, {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
+      } catch (err) {
+        window.toast.error(errorMessage(err, 'Error importing leads'));
+        console.error('Error importing leads');
+      }
 
-      if (response.ok) {
-        const data = await response.json();
+      if (data) {
         // The summary count alone ("3 errors") gives no way to fix a bad
         // file - surface the actual per-row reasons (e.g. an unmatched
         // Source/Country value) so a failed import is diagnosable without
@@ -1762,13 +1760,9 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
           const more = data.errors.length > 5 ? `\n…and ${data.errors.length - 5} more` : '';
           window.toast.error(`${data.message}\n${sample}${more}`, { durationMs: 12000 });
         } else {
-          window.toast.info(data.message);
+          window.toast.info(data.message || 'Import complete');
         }
         fetchLeads();
-      } else {
-        const data = await response.json().catch(() => null);
-        window.toast.error(data?.error || 'Error importing leads');
-        console.error('Error importing leads');
       }
     } catch (error) {
       console.error('Error importing leads:', error);

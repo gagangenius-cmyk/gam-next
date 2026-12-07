@@ -7,6 +7,7 @@ import { resolveLeadAssignment } from '@/lib/assignmentRuleEngine'
 import { QueryTypes } from 'sequelize'
 import { jsonToSheetBuffer, readWorkbookFromBase64, sheetToJson } from '@/lib/excelCompat'
 import { verifyToken } from '@/lib/auth'
+import { PUT as updateLeadById } from './[id]/route'
 import { isCeo, isFoeOrBranchManagerOrCeo, isBranchManagerOrCeo, isCounsellor } from '@/lib/roleChecks'
 import { checkForDuplicate, findExistingLead, recordDuplicateLeadAttempt, normalizePhone, checkForFuzzyDuplicate, getContractSummary } from '@/lib/duplicateLeadCheck'
 import { resolveLeadReferenceId, resolveLeadReferences } from '@/lib/leadReferenceResolver'
@@ -1083,127 +1084,21 @@ export async function POST(request: NextRequest) {
     console.error('Error creating lead:', error)
     captureError(error, { route: 'POST /api/leads' })
     return NextResponse.json(
-      { error: 'Internal server error', message: error.message },
+      { error: 'Internal server error', ...(process.env.NODE_ENV === 'development' ? { message: error.message } : {}) },
       { status: 500 }
     )
   }
 }
 
-// PUT endpoint for updating leads
+// PUT /api/leads?id=123 - legacy alias. It used to build `UPDATE ... SET ${key} = ?` from every key in the request
+// body (SQL injection through JSON key names, plus mass-assignment of any column with no lead-access check). It now
+// delegates to PUT /api/leads/[id], which enforces the editable-field allow-list and assertLeadAccess().
 export async function PUT(request: NextRequest) {
-  try {
-    const token = request.cookies.get('auth-token')?.value
-      || request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-    const currentUser = token ? verifyToken(token) : null;
-    if (!currentUser) {
-      return NextResponse.json({ error: 'Authentication is required' }, { status: 401 })
-    }
-
-    // Ensure database connection is established
-    await ensureDBConnection();
-
-    const { searchParams } = new URL(request.url)
-    const pathId = request.url.split('/').pop()
-    const queryId = searchParams.get('id')
-    const id = pathId || queryId
-
-    if (!id) {
-      return NextResponse.json(
-        { error: 'Lead ID is required' },
-        { status: 400 }
-      )
-    }
-
-    const data = await request.json()
-
-    // Check if lead exists
-    const existingLeads = await sequelize.query('SELECT id FROM crm_forum_leads WHERE id = ?', {
-      replacements: [id],
-      type: QueryTypes.SELECT
-    })
-
-    if (!existingLeads || existingLeads.length === 0) {
-      return NextResponse.json(
-        { error: 'Lead not found' },
-        { status: 404 }
-      )
-    }
-
-    // Build dynamic update query
-    const updateFields: string[] = []
-    const updateValues: unknown[] = []
-
-    for (const key of Object.keys(data)) {
-      if (data[key] !== undefined && key !== 'id') {
-        updateFields.push(`${key} = ?`)
-        if (key === 'country_interest' || key === 'service_interest' || key === 'market_source') {
-          try {
-            updateValues.push(await resolveLeadReferenceId(key, data[key]))
-          } catch (error) {
-            return NextResponse.json(
-              { error: error instanceof Error ? error.message : 'Invalid lead reference value' },
-              { status: 422 }
-            )
-          }
-        } else if (key === 'branch') {
-          const branch = await resolveBranchReference(data[key])
-          if (!branch) {
-            return NextResponse.json({ error: `No matching branch found for "${String(data[key]).trim()}"` }, { status: 422 })
-          }
-          updateValues.push(branch.id)
-        } else {
-          updateValues.push(data[key])
-        }
-      }
-    }
-
-    // Add timestamp updates
-    updateFields.push('last_updated = ?')
-    updateFields.push('last_updtd_time = ?')
-    updateValues.push(dubaiToday())
-    updateValues.push(new Date().toTimeString().split(' ')[0])
-
-    // Add the id for the WHERE clause
-    updateValues.push(id)
-
-    const updateQuery = `UPDATE crm_forum_leads SET ${updateFields.join(', ')} WHERE id = ?`
-
-    await sequelize.query(updateQuery, {
-      replacements: updateValues,
-      type: QueryTypes.UPDATE
-    })
-
-    // Get updated lead with relations
-    const updatedLeads = await sequelize.query(`
-      SELECT
-        l.*, e1.name as assigned_to_name, e2.name as counselor_name, b.branch as branch_name, b.name as branch_legal_name
-      FROM crm_forum_leads l
-      LEFT JOIN crm_employee e1 ON l.assignTo = e1.id
-      LEFT JOIN crm_employee e2 ON l.Counsilor = e2.id
-      LEFT JOIN crm_branch b ON l.branch = b.id
-      WHERE l.id = ?
-    `, {
-      replacements: [id],
-      type: QueryTypes.SELECT
-    })
-
-    // Format the response to match the expected structure
-    const leadData = (updatedLeads as any[])[0]
-    const formattedLead = {
-      ...leadData,
-      dmEmployeeByASSIGNTo: leadData.assigned_to_name ? { id: leadData.assignTo, name: leadData.assigned_to_name } : null,
-      dmEmployeeByCoUNSILOR: leadData.counselor_name ? { id: leadData.Counsilor, name: leadData.counselor_name } : null,
-      dmBranch: leadData.branch_name ? { id: leadData.branch, name: leadData.branch_name, legalName: leadData.branch_legal_name } : null
-    }
-
-    return NextResponse.json(formattedLead)
-  } catch (error) {
-    console.error('Error updating lead:', error)
-    return NextResponse.json(
-      { error: 'Internal server error' },
-      { status: 500 }
-    )
+  const id = new URL(request.url).searchParams.get('id') || ''
+  if (!/^\d+$/.test(id)) {
+    return NextResponse.json({ error: 'Lead ID is required' }, { status: 400 })
   }
+  return updateLeadById(request, { params: Promise.resolve({ id }) })
 }
 
 // DELETE endpoint for deleting leads

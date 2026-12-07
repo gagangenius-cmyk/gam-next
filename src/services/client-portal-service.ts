@@ -295,6 +295,16 @@ export class ClientPortalService {
     };
   }
 
+  static async verifyCurrentPassword(leadId: number, password: string): Promise<boolean> {
+    await this.ensureTables();
+    const [credential] = await sequelize.query<{ password_hash: string; status: string }>(
+      `SELECT password_hash, status FROM crm_client_credentials WHERE lead_id = :leadId LIMIT 1`,
+      { replacements: { leadId }, type: QueryTypes.SELECT }
+    );
+    if (!credential || credential.status !== 'active' || !credential.password_hash) return false;
+    return verifyPassword(password, credential.password_hash).catch(() => false);
+  }
+
   static async changePassword(leadId: number, newPassword: string) {
     await this.ensureTables();
     const passwordHash = await hashPassword(newPassword);

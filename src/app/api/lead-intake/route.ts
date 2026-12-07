@@ -9,10 +9,49 @@ import { checkForDuplicate } from '@/lib/duplicateLeadCheck';
 import { buildDefaultLeadData, insertLeadRecord } from '@/lib/leadDefaults';
 import { captureError } from '@/lib/errorTracking';
 import { fireFormSubmittedTrigger } from '@/lib/workflowTriggers';
+import { checkRateLimit, recordFailedAttempt, getClientIp } from '@/lib/rateLimiter';
+import { cronSecretMatches } from '@/lib/cronAuth';
+
+// Public, unauthenticated intake - throttle per source IP (same budget as /api/web-to-leads) so it can't be used to
+// flood crm_forum_leads or fan out assignment/workflow sends. When LEAD_INTAKE_SECRET is set, callers must send it
+// as `x-api-key` / `Authorization: Bearer`; only such trusted callers may name an owner (assignTo / counselor / case
+// officer / createdBy) - anonymous submissions always go through the normal assignment rules.
+const INTAKE_RATE_LIMIT = { windowMs: 10 * 60 * 1000, maxAttempts: 20 };
+
+function presentedSecretMatches(request: NextRequest): boolean {
+  const secret = process.env.LEAD_INTAKE_SECRET;
+  if (!secret) return false;
+  const presented = request.headers.get('x-api-key') || request.headers.get('authorization') || '';
+  return cronSecretMatches(presented, secret);
+}
 
 export async function POST(request: NextRequest) {
   try {
+    const trustedCaller = presentedSecretMatches(request);
+    if (process.env.LEAD_INTAKE_SECRET && !trustedCaller) {
+      return NextResponse.json({ error: 'Invalid or missing API key' }, { status: 401 });
+    }
+
+    const rateLimitKey = `lead-intake:${getClientIp(request)}`;
+    const rateLimit = await checkRateLimit(rateLimitKey, INTAKE_RATE_LIMIT);
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Too many submissions. Please try again later.' },
+        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } },
+      );
+    }
+    await recordFailedAttempt(rateLimitKey, INTAKE_RATE_LIMIT);
+
+    if (Number(request.headers.get('content-length') || 0) > 64 * 1024) {
+      return NextResponse.json({ error: 'Payload too large' }, { status: 413 });
+    }
     const data = await request.json();
+    if (!trustedCaller) {
+      delete data.assignTo;
+      delete data.counselorId;
+      delete data.caseOfficer;
+      delete data.createdBy;
+    }
     const requiredFields = ['name', 'email', 'phone'];
     for (const field of requiredFields) {
       if (!data[field]) {
@@ -116,7 +155,7 @@ export async function POST(request: NextRequest) {
   } catch (error: any) {
     console.error('Error processing lead intake:', error);
     captureError(error, { route: '/api/lead-intake' });
-    return NextResponse.json({ error: 'Internal server error', details: error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Internal server error', ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) }, { status: 500 });
   }
 }
 
@@ -168,7 +207,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ message: 'Available actions: system-stats, counselors, rules' });
   } catch (error: any) {
     console.error('Error in lead intake GET:', error);
-    return NextResponse.json({ error: 'Internal server error', details: error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Internal server error', ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) }, { status: 500 });
   }
 }
 

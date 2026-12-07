@@ -5,7 +5,7 @@ import { Drawer } from '@/components/ui/drawer';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { useState, useEffect } from 'react';
-import { CrmEmployeeAttributes } from '@/models';
+import type { CrmEmployeeAttributes } from '@/models';
 import { useBulkSelection } from '@/hooks/useBulkSelection';
 import BulkActionBar from '@/components/admin/BulkActionBar';
 import EmployeeDocumentsPanel from '@/components/admin/EmployeeDocumentsPanel';

@@ -3,6 +3,7 @@ import { QueryTypes } from 'sequelize';
 import { sequelize, connectDB } from '@/lib/sequelize';
 import { verifyToken, verifyPassword, hashPassword } from '@/lib/auth';
 import { HRService } from '@/services/hr-service';
+import { checkRateLimit, recordFailedAttempt, clearRateLimit } from '@/lib/rateLimiter';
 
 let dbReady = false;
 const ensureDB = async () => { if (!dbReady) { await connectDB(); dbReady = true; } };
@@ -25,6 +26,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'New password must be at least 8 characters' }, { status: 400 });
   }
 
+  // A stolen/left-open session must not be able to brute-force the current password.
+  const rateLimitKey = `change-password:${currentUser.id}`;
+  const rateLimit = await checkRateLimit(rateLimitKey);
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: 'Too many attempts. Please try again in a few minutes.' },
+      { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } }
+    );
+  }
+
   const [row] = await sequelize.query<{ password: string | null }>(
     'SELECT password FROM crm_employee WHERE id = :userId LIMIT 1',
     { replacements: { userId: currentUser.id }, type: QueryTypes.SELECT }
@@ -34,8 +45,10 @@ export async function POST(request: NextRequest) {
   const passwordOk = stored ? await verifyPassword(currentPassword, stored).catch(() => false) : false;
 
   if (!passwordOk) {
+    await recordFailedAttempt(rateLimitKey);
     return NextResponse.json({ error: 'Current password is incorrect' }, { status: 400 });
   }
+  await clearRateLimit(rateLimitKey);
 
   const newHash = await hashPassword(newPassword);
   await sequelize.query(

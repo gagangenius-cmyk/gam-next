@@ -68,18 +68,24 @@ export function generateToken(user: User, expiresIn: jwt.SignOptions['expiresIn'
       permissions: user.permissions
     },
     JWT_SECRET,
-    { expiresIn }
+    { expiresIn, algorithm: 'HS256' }
   )
 }
 
 export function verifyToken(token: string): User | null {
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as User & { purpose?: string }
+    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as User & { purpose?: string; principalType?: string }
     // Reject any special-purpose token (e.g. the MFA-pending token below) here,
     // at the one function every requireAuth() call funnels through - otherwise
     // a token minted for a narrow purpose would authenticate as a full session
     // on any route that doesn't itself re-check `purpose`.
     if (decoded.purpose) return null
+    // A client-portal token (src/lib/clientAuth.ts) is signed with the same
+    // secret. ~50 routes call verifyToken() directly instead of requireAuth(),
+    // so it must be rejected here too - otherwise a portal client could send it
+    // as `Authorization: Bearer` and be treated as a staff session.
+    if (decoded.principalType === 'client') return null
+    if (decoded.id === undefined || decoded.id === null) return null
     return decoded
   } catch {
     return null
@@ -100,7 +106,7 @@ export function generateMfaPendingToken(employeeId: number): string {
 
 export function verifyMfaPendingToken(token: string): number | null {
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as { id: number; purpose: string }
+    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as { id: number; purpose: string }
     return decoded.purpose === MFA_PENDING_PURPOSE ? decoded.id : null
   } catch {
     return null

@@ -6,6 +6,9 @@ import { requireClientAuth, isClientAuthError } from '@/lib/clientApiAuth';
 import { ClientPortalService } from '@/services/client-portal-service';
 import { classifyDocumentMatch } from '@/lib/documentClassification';
 import { notifyUser } from '@/lib/notify';
+import { safeUploadTarget } from '@/lib/uploadValidation';
+
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
 const IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 
@@ -72,6 +75,13 @@ export async function POST(request: NextRequest) {
     if (!file || !opportunityId || !checklistKey) {
       return NextResponse.json({ error: 'file, opportunityId, and checklistKey are required' }, { status: 400 });
     }
+    const uploadTarget = safeUploadTarget(file);
+    if (!uploadTarget) {
+      return NextResponse.json({ error: 'Upload a PDF, image, Word, Excel, CSV or text file.' }, { status: 415 });
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return NextResponse.json({ error: 'Files must be 20 MB or smaller.' }, { status: 413 });
+    }
 
     await ClientPortalService.getChecklist(client.leadId);
 
@@ -102,9 +112,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'This file was already uploaded a moment ago.' }, { status: 409 });
     }
 
-    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const blob = await put(`client-portal-documents/${client.leadId}/${checklistKey}/${Date.now()}_${safeName}`, file, {
+    // Readable base name, but the extension (and so the content-type the blob is served with) comes from the allow-list.
+    const baseName = file.name.replace(/\.[^.]*$/, '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80) || 'document';
+    const safeName = `${baseName}.${uploadTarget.ext}`;
+    const safeKey = checklistKey.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const blob = await put(`client-portal-documents/${client.leadId}/${safeKey}/${Date.now()}_${safeName}`, file, {
       access: 'public',
+      contentType: uploadTarget.contentType,
       addRandomSuffix: true,
     });
 

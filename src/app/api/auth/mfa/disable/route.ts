@@ -3,6 +3,7 @@ import { requireAuth, isAuthError } from '@/lib/apiAuth';
 import { verifyPassword } from '@/lib/auth';
 import { disableMfa } from '@/lib/mfa';
 import { CrmEmployee } from '@/models';
+import { checkRateLimit, recordFailedAttempt, clearRateLimit } from '@/lib/rateLimiter';
 
 // Requires the current password (not just an active session) to disable —
 // otherwise a hijacked/left-open session could silently strip the one
@@ -16,12 +17,23 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Current password is required' }, { status: 400 });
     }
 
+    const rateLimitKey = `mfa-disable:${auth.id}`;
+    const rateLimit = await checkRateLimit(rateLimitKey);
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Too many attempts. Please try again in a few minutes.' },
+        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } }
+      );
+    }
+
     const employee = await CrmEmployee.findByPk(auth.id, { raw: true }) as { password?: string | null } | null;
     const stored = employee?.password ?? '';
     const passwordOk = stored ? await verifyPassword(password, stored) : false;
     if (!passwordOk) {
+      await recordFailedAttempt(rateLimitKey);
       return NextResponse.json({ error: 'Incorrect password' }, { status: 401 });
     }
+    await clearRateLimit(rateLimitKey);
 
     await disableMfa(auth.id);
     return NextResponse.json({ success: true });

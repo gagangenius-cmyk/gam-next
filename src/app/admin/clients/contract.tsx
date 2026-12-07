@@ -2,7 +2,7 @@
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react';
-import { CrmClients, CrmClientsAttributes, CrmcForumLeadsContracts, CrmcForumLeadsContractsAttributes } from '@/models';
+import type { CrmClients, CrmClientsAttributes, CrmcForumLeadsContracts, CrmcForumLeadsContractsAttributes } from '@/models';
 
 interface ClientContractWizardProps {
   clientId: number;

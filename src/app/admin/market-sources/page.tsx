@@ -4,7 +4,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
-import { CrmSourceAttributes } from '@/models';
+import type { CrmSourceAttributes } from '@/models';
 import { useBulkSelection } from '@/hooks/useBulkSelection';
 import BulkActionBar from '@/components/admin/BulkActionBar';
 import { useAuth } from '@/contexts/AuthContext';

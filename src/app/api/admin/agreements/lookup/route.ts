@@ -228,6 +228,6 @@ export async function GET(request: NextRequest) {
   });
   } catch (err: any) {
     console.error('[agreements/lookup] error:', err);
-    return NextResponse.json({ error: 'Internal server error', detail: err.message }, { status: 500 });
+    return NextResponse.json({ error: 'Internal server error', ...(process.env.NODE_ENV === 'development' ? { detail: err.message } : {}) }, { status: 500 });
   }
 }

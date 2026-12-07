@@ -3,7 +3,7 @@
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { CrmcForumLeads } from '@/models';
+import type { CrmcForumLeads } from '@/models';
 import {
   Search, Plus, Edit, Trash2, Download, Upload, CheckCircle, XCircle, Clock, AlertCircle, FileText, Send, Eye, User, Calendar, DollarSign, FileSignature, Shield, X, ChevronRight, ChevronLeft, Save, Mail, Phone, MapPin, Globe, Target, TrendingUp, Users, Briefcase, Flag, MessageSquare
 } from 'lucide-react';

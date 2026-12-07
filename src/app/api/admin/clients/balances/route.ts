@@ -69,6 +69,6 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ data: rows });
   } catch (err: any) {
     console.error('[clients/balances] error:', err.message);
-    return NextResponse.json({ error: err.message, data: [] }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to load client balances', data: [] }, { status: 500 });
   }
 }

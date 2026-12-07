@@ -90,7 +90,7 @@ export async function GET(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Error fetching expenses:', error);
-    return NextResponse.json({ error: 'Failed to fetch expenses', details: error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch expenses', ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) }, { status: 500 });
   }
 }
 
@@ -149,7 +149,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(expense.get({ plain: true }), { status: 201 });
   } catch (error: any) {
     console.error('Error creating expense:', error);
-    return NextResponse.json({ error: 'Failed to create expense', details: error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to create expense', ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) }, { status: 500 });
   }
 }
 

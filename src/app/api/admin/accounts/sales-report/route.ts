@@ -94,6 +94,6 @@ export async function GET(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('[sales-report] error:', error);
-    return NextResponse.json({ error: 'Internal server error', details: error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Internal server error', ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) }, { status: 500 });
   }
 }

@@ -4,7 +4,7 @@ import { escapeHtml } from '@/lib/escapeHtml';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react';
 import { Eye, Printer, Download, ChevronLeft, ChevronRight, Trash2, FileText } from 'lucide-react';
-import { CrmB2bInvoicesAttributes } from '@/models';
+import type { CrmB2bInvoicesAttributes } from '@/models';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { useDebounce } from '@/hooks/useDebounce';

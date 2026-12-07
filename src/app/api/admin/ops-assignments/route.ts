@@ -63,7 +63,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: true, count: rows.length, data: rows });
   } catch (error: any) {
     console.error('Failed to list ops assignments:', error);
-    return NextResponse.json({ success: false, error: error.message || 'Failed to list assignments' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Failed to list assignments' }, { status: 500 });
   }
 }
 
@@ -103,6 +103,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, data: record }, { status: 201 });
   } catch (error: any) {
     console.error('Failed to create ops assignment:', error);
-    return NextResponse.json({ success: false, error: error.message || 'Failed to create assignment' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Failed to create assignment' }, { status: 500 });
   }
 }

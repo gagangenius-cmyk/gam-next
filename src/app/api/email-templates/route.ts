@@ -115,7 +115,7 @@ export async function GET(request: NextRequest) {
   } catch (error: any) {
     console.error('Error in email templates API:', error);
     return NextResponse.json(
-      { error: 'Internal server error', details: error.message },
+      { error: 'Internal server error', ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) },
       { status: 500 }
     );
   }
@@ -160,7 +160,7 @@ export async function POST(request: NextRequest) {
   } catch (error: any) {
     console.error('Error in email templates API:', error);
     return NextResponse.json(
-      { error: 'Internal server error', details: error.message },
+      { error: 'Internal server error', ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) },
       { status: 500 }
     );
   }
@@ -199,7 +199,7 @@ export async function PUT(request: NextRequest) {
   } catch (error: any) {
     console.error('Error updating email template:', error);
     return NextResponse.json(
-      { error: 'Internal server error', details: error.message },
+      { error: 'Internal server error', ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) },
       { status: 500 }
     );
   }
@@ -224,7 +224,7 @@ export async function DELETE(request: NextRequest) {
   } catch (error: any) {
     console.error('Error deleting email template:', error);
     return NextResponse.json(
-      { error: 'Internal server error', details: error.message },
+      { error: 'Internal server error', ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) },
       { status: 500 }
     );
   }

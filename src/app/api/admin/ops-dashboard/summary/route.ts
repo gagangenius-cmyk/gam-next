@@ -386,6 +386,6 @@ export async function GET(request: NextRequest) {
     });
   } catch (error: any) {
     console.error('Ops dashboard summary failed:', error);
-    return NextResponse.json({ success: false, error: error.message || 'Failed to load operations dashboard' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Failed to load operations dashboard' }, { status: 500 });
   }
 }

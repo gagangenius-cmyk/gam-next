@@ -16,7 +16,7 @@ export function generateClientToken(payload: Omit<ClientPrincipal, 'principalTyp
 
 export function verifyClientToken(token: string): ClientPrincipal | null {
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as ClientPrincipal;
+    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as ClientPrincipal;
     return decoded.principalType === 'client' ? decoded : null;
   } catch {
     return null;

@@ -40,6 +40,6 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     return NextResponse.json({ success: true, data: record });
   } catch (error: any) {
     console.error('Failed to update call request:', error);
-    return NextResponse.json({ success: false, error: error.message || 'Failed to update call request' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Failed to update call request' }, { status: 500 });
   }
 }

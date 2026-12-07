@@ -1,4 +1,5 @@
 import { sequelize } from '@/lib/sequelize';
+import { clientIpFromHeaders } from '@/lib/clientNetwork';
 
 // Sliding-window rate limiter, MySQL-backed (no Redis in production).
 // Used to throttle login attempts, which previously had no protection at all.
@@ -91,8 +92,10 @@ export async function clearRateLimit(key: string): Promise<void> {
   }
 }
 
+// Same trusted-hop logic as the office-network check: never the client-controlled first X-Forwarded-For entry,
+// otherwise rotating that header gives unlimited attempts against one username.
 export function getClientIp(request: Request): string {
-  return request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  return clientIpFromHeaders(request.headers);
 }
 
 // Keep the map from growing unbounded under sustained scanning/abuse. Uses a

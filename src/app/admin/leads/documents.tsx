@@ -3,7 +3,7 @@
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { CrmcForumLeads } from '@/models';
+import type { CrmcForumLeads } from '@/models';
 
 interface DocumentWizardProps {
   leadId: number;

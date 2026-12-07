@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/apiClient';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
-import { CrmCampaigns, CrmCampaignsAttributes } from '@/models/CrmCampaigns';
+import type { CrmCampaigns, CrmCampaignsAttributes } from '@/models/CrmCampaigns';
 import { useAuth } from '@/contexts/AuthContext';
 import { isCeo } from '@/lib/roleChecks';
 import { useDebounce } from '@/hooks/useDebounce';

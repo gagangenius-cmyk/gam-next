@@ -360,7 +360,7 @@ export async function POST(request: NextRequest) {
   } catch (error: any) {
     console.error('Error generating report:', error);
     return NextResponse.json(
-      { error: 'Failed to generate report', details: error.message },
+      { error: 'Failed to generate report', ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) },
       { status: 500 }
     );
   }
@@ -465,7 +465,7 @@ export async function GET(request: NextRequest) {
   } catch (error: any) {
     console.error('Error in reports API:', error);
     return NextResponse.json(
-      { error: 'Internal server error', details: error.message },
+      { error: 'Internal server error', ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) },
       { status: 500 }
     );
   }

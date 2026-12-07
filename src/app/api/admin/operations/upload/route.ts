@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import path from 'path';
+import { safeUploadTarget } from '@/lib/uploadValidation';
 import { randomUUID } from 'crypto';
 import { put } from '@vercel/blob';
 import { apiError, invalidRequest } from '@/lib/apiError';
@@ -26,13 +26,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Files must be 20 MB or smaller' }, { status: 413 });
     }
 
-    const extension = path.extname(file.name).replace(/[^.a-z0-9]/gi, '').slice(0, 12);
-    const fileName = `${randomUUID()}${extension}`;
+    // Extension + served content-type come from the allow-list, never the filename, so an .html/.svg upload can't
+    // become an active page on a public blob URL.
+    const uploadTarget = safeUploadTarget(file);
+    if (!uploadTarget) {
+      return NextResponse.json({ success: false, error: 'Upload a PDF, image, Word, Excel, CSV or text file' }, { status: 415 });
+    }
+    const fileName = `${randomUUID()}.${uploadTarget.ext}`;
 
     // Serverless functions (Vercel) have a read-only filesystem, so files are
     // stored in Vercel Blob rather than written to local disk.
     const blob = await put(`operations/${operationsModule}/${leadId}/${fileName}`, file, {
       access: 'public',
+      contentType: uploadTarget.contentType,
     });
 
     return NextResponse.json({

@@ -65,7 +65,7 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
     return NextResponse.json({ success: true, data: record });
   } catch (error: any) {
     console.error('Failed to update ops assignment:', error);
-    return NextResponse.json({ success: false, error: error.message || 'Failed to update assignment' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Failed to update assignment' }, { status: 500 });
   }
 }
 
@@ -90,6 +90,6 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     return NextResponse.json({ success: true });
   } catch (error: any) {
     console.error('Failed to delete ops assignment:', error);
-    return NextResponse.json({ success: false, error: error.message || 'Failed to delete assignment' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Failed to delete assignment' }, { status: 500 });
   }
 }

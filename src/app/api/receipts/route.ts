@@ -586,7 +586,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         error: 'Failed to generate receipt',
-        details: error.message 
+        ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) 
       },
       { status: 500 }
     );
@@ -684,7 +684,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       { 
         error: 'Failed to fetch receipts', 
-        details: error.message 
+        ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) 
       },
       { status: 500 }
     );

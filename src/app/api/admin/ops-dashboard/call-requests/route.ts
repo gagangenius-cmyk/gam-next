@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: true, data: rows });
   } catch (error: any) {
     console.error('Failed to list call requests:', error);
-    return NextResponse.json({ success: false, error: error.message || 'Failed to list call requests' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Failed to list call requests' }, { status: 500 });
   }
 }
 
@@ -65,6 +65,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, data: record }, { status: 201 });
   } catch (error: any) {
     console.error('Failed to create call request:', error);
-    return NextResponse.json({ success: false, error: error.message || 'Failed to create call request' }, { status: 500 });
+    return NextResponse.json({ success: false, error: 'Failed to create call request' }, { status: 500 });
   }
 }

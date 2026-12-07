@@ -39,7 +39,13 @@ export function isIpAllowed(ip: string, allowListText: string): boolean {
   return entries.some((entry) => ipMatchesEntry(ip, entry));
 }
 
+// The FIRST X-Forwarded-For entry is whatever the client sent, so trusting it lets anyone spoof their IP (bypassing
+// the office-network lock and the per-IP login rate limit). x-real-ip is set by the edge itself (Vercel, or nginx
+// `proxy_set_header X-Real-IP $remote_addr`); failing that, the LAST X-Forwarded-For hop is the one appended by the
+// nearest proxy we actually sit behind. On Vercel the header holds a single, platform-written address, so both agree.
 export function clientIpFromHeaders(headers: Headers): string {
-  const forwarded = headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  return normalizeIp(forwarded || headers.get('x-real-ip') || 'unknown');
+  const realIp = headers.get('x-real-ip')?.trim();
+  if (realIp) return normalizeIp(realIp);
+  const hops = (headers.get('x-forwarded-for') || '').split(',').map((h) => h.trim()).filter(Boolean);
+  return normalizeIp(hops[hops.length - 1] || 'unknown');
 }

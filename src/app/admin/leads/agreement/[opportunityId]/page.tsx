@@ -100,6 +100,9 @@ export default function AgreementPage() {
           <iframe
             ref={iframeRef}
             title="Agreement"
+            // No allow-scripts: the document holds lead/client data, so any script that slipped past template escaping
+            // must not run with app privileges. allow-same-origin + allow-modals keep contentWindow.print() working.
+            sandbox="allow-same-origin allow-modals"
             srcDoc={html}
             className="w-full bg-white shadow border-0 mx-auto block"
             style={{ height: 'calc(100vh - 110px)', maxWidth: 900 }}

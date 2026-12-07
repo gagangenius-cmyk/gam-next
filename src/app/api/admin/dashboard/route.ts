@@ -580,14 +580,14 @@ export async function GET(request: NextRequest) {
     const dateFromParam = searchParams.get('dateFrom');
     const dateToParam = searchParams.get('dateTo');
 
-    const data = await getCachedDashboardData(cat, userBranch, userId, dateFromParam, dateToParam);
+    const cached = await getCachedDashboardData(cat, userBranch, userId, dateFromParam, dateToParam);
 
     // Company-wide totals (staff, branches, every opportunity) are not a counselor's business: blank them so they
-    // aren't in the payload even though the counselor dashboard doesn't draw them.
-    if (cat === 'counselor') {
-      const companyWide = { totalEmployees: 0, totalBranches: 0, totalOperations: 0, activeOperations: 0, completedOperations: 0, completionRate: 0 };
-      Object.assign(data.stats, companyWide);
-    }
+    // aren't in the payload even though the counselor dashboard doesn't draw them. Copy rather than mutate: the
+    // object can be the cache's own instance, and mutating it would corrupt what later hits are served.
+    const data = cat === 'counselor'
+      ? { ...cached, stats: { ...cached.stats, totalEmployees: 0, totalBranches: 0, totalOperations: 0, activeOperations: 0, completedOperations: 0, completionRate: 0 } }
+      : cached;
 
     return NextResponse.json({
       ...data.stats,
@@ -598,7 +598,7 @@ export async function GET(request: NextRequest) {
   } catch (error: any) {
     console.error('Dashboard API error:', error);
     return NextResponse.json(
-      { success: false, error: 'Failed to fetch dashboard data', details: error.message },
+      { success: false, error: 'Failed to fetch dashboard data', ...(process.env.NODE_ENV === 'development' ? { details: error.message } : {}) },
       { status: 500 }
     );
   }

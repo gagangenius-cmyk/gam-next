@@ -72,8 +72,8 @@ export async function GET(
 
     // Paginated crm_remarks — defaults (50/0) match the old unconditional
     // LIMIT 50 so callers that don't pass these params see no change.
-    const remarksLimit = Math.min(Math.max(Number(searchParams.get('remarksLimit')) || 50, 1), 200);
-    const remarksOffset = Math.max(Number(searchParams.get('remarksOffset')) || 0, 0);
+    const remarksLimit = Math.min(Math.max(Math.floor(Number(searchParams.get('remarksLimit'))) || 50, 1), 200);
+    const remarksOffset = Math.min(Math.max(Math.floor(Number(searchParams.get('remarksOffset'))) || 0, 0), 1_000_000);
 
     const appointments = wants('appointments') ? await sequelize.query<any>(`
       SELECT

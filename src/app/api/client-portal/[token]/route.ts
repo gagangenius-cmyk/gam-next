@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { extname } from 'path';
+import { safeUploadTarget, IMAGE_AND_PDF_EXTENSIONS } from '@/lib/uploadValidation';
 import crypto from 'crypto';
 import { put } from '@vercel/blob';
 import { sequelize } from '@/lib/sequelize';
 
-const allowedTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 async function portal(token: string) {
   const [rows] = await sequelize.query('SELECT * FROM crm_client_upload_portals WHERE access_token=? AND status=\'active\' AND (expires_at IS NULL OR expires_at > NOW())', { replacements: [token] });
@@ -30,16 +30,17 @@ export async function POST(request: NextRequest, context: { params: Promise<{ to
     const itemId = Number(form.get('itemId'));
     const file = form.get('file');
     if (!itemId || !(file instanceof File)) return NextResponse.json({ error: 'Checklist item and file are required.' }, { status: 400 });
-    if (!allowedTypes.has(file.type) || file.size > 10 * 1024 * 1024) return NextResponse.json({ error: 'Use a PDF, JPEG, PNG, or WebP file up to 10 MB.' }, { status: 422 });
+    const target = safeUploadTarget(file, IMAGE_AND_PDF_EXTENSIONS);
+    if (!target || file.size > MAX_UPLOAD_BYTES) return NextResponse.json({ error: 'Use a PDF, JPEG, PNG, or WebP file up to 10 MB.' }, { status: 422 });
     const [items] = await sequelize.query('SELECT id FROM crm_client_upload_checklist_items WHERE id=? AND portal_id=?', { replacements: [itemId, record.id] });
     if (!(items as any[]).length) return NextResponse.json({ error: 'Checklist item not found.' }, { status: 404 });
-    const extension = extname(file.name).toLowerCase() || '.bin';
-    const filename = `${crypto.randomUUID()}${extension}`;
+    const filename = `${crypto.randomUUID()}.${target.ext}`;
     // Serverless functions (Vercel) have a read-only filesystem, so client
     // uploads go to Vercel Blob rather than local disk — the returned
     // blob.url is a permanent, publicly-fetchable HTTPS URL.
     const blob = await put(`client-documents/${record.id}/${filename}`, file, {
       access: 'public',
+      contentType: target.contentType,
     });
     await sequelize.query('UPDATE crm_client_upload_checklist_items SET status=\'uploaded\', file_url=?, uploaded_at=NOW(), notes=NULL WHERE id=?', { replacements: [blob.url, itemId] });
     return NextResponse.json({ success: true, fileUrl: blob.url });

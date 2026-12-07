@@ -5,7 +5,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { useState, useEffect, useCallback } from 'react';
-import { CrmClientsAttributes } from '@/models';
+import type { CrmClientsAttributes } from '@/models';
 import { Printer, DollarSign, X, AlertCircle, CheckCircle, Loader2, Receipt, KeyRound, FileCheck2, Send, FileText, Eye } from 'lucide-react';
 import ConversationHistoryModal from '@/components/shared/ConversationHistoryModal';
 import { useAuth } from '@/contexts/AuthContext';

@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from '@/lib/apiQuery';
 import {
   FileText, Eye, Upload, Search, Trash2, User, RefreshCw, X
 } from 'lucide-react';
@@ -37,7 +39,16 @@ const SOURCE_LABELS: Record<DocumentRow['source'], string> = {
 export default function DocumentsPage() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [documents, setDocuments] = useState<DocumentRow[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearchTerm = useDebounce(searchTerm, 350);
+  const documentsQuery = useApiQuery<{ documents?: DocumentRow[] }>(
+    withParams('/api/documents', { search: debouncedSearchTerm }),
+    { keepPrevious: true },
+  );
+  const documents = useMemo(() => documentsQuery.data?.documents ?? [], [documentsQuery.data]);
+  const isLoading = documentsQuery.isFetching;
+  const invalidate = useInvalidateApi();
+  const load = (_search?: string) => invalidate('/api/documents');
   const { sorted: sortedDocuments, sortKey: documentSortKey, sortDirection: documentSortDirection, toggleSort: toggleDocumentSort } = useSortableData(
     documents,
     {
@@ -48,68 +59,49 @@ export default function DocumentsPage() {
       uploaded: (doc) => doc.created,
     },
   );
-  const [searchTerm, setSearchTerm] = useState('');
-  const [isLoading, setIsLoading] = useState(true);
   const [showUpload, setShowUpload] = useState(false);
   const [uploadForm, setUploadForm] = useState({ leadId: '', purpose: '', file: null as File | null });
-  const [uploading, setUploading] = useState(false);
-
-  const load = async (search = '') => {
-    setIsLoading(true);
-    try {
-      const res = await fetch(`/api/documents${search ? `?search=${encodeURIComponent(search)}` : ''}`);
-      const json = await res.json();
-      setDocuments(json.documents || []);
-    } catch (error) {
-      console.error('Error loading documents:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const debouncedSearchTerm = useDebounce(searchTerm, 350);
-  useEffect(() => { load(debouncedSearchTerm); }, [debouncedSearchTerm]);
 
   const handleSearch = (value: string) => {
     setSearchTerm(value);
   };
 
-  const handleDelete = async (doc: DocumentRow) => {
+  const deleteMutation = useMutation({
+    mutationFn: (doc: DocumentRow) => apiSend(`/api/documents?id=${doc.id}&source=${doc.source}`, 'DELETE'),
+    onSettled: () => load(),
+  });
+
+  const handleDelete = (doc: DocumentRow) => {
     if (!confirm(`Delete "${doc.name}"?`)) return;
-    await fetch(`/api/documents?id=${doc.id}&source=${doc.source}`, { method: 'DELETE' });
-    load(searchTerm);
+    deleteMutation.mutate(doc);
   };
 
-  const handleUpload = async () => {
+  const uploadMutation = useMutation({
+    mutationFn: async ({ leadId, purpose, file }: { leadId: string; purpose: string; file: File }) => {
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const blob = await uploadFileToBlob(file, `documents/${leadId}/${Date.now()}_${safeName}`);
+      return apiSend('/api/documents', 'POST', {
+        documentType: 'additional',
+        leadId: Number(leadId),
+        document: blob.url,
+        purpose: purpose || 'Document',
+      }).catch(() => { throw new Error('Failed to save document record'); });
+    },
+    onSuccess: () => {
+      setShowUpload(false);
+      setUploadForm({ leadId: '', purpose: '', file: null });
+      return load();
+    },
+    onError: (error) => window.toast.error(errorMessage(error, 'Upload failed')),
+  });
+  const uploading = uploadMutation.isPending;
+
+  const handleUpload = () => {
     if (!uploadForm.leadId || !uploadForm.file) {
       window.toast.error('Lead ID and a file are required.');
       return;
     }
-    setUploading(true);
-    try {
-      const safeName = uploadForm.file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const blob = await uploadFileToBlob(uploadForm.file, `documents/${uploadForm.leadId}/${Date.now()}_${safeName}`);
-
-      const createRes = await fetch('/api/documents', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          documentType: 'additional',
-          leadId: Number(uploadForm.leadId),
-          document: blob.url,
-          purpose: uploadForm.purpose || 'Document',
-        }),
-      });
-      if (!createRes.ok) throw new Error('Failed to save document record');
-
-      setShowUpload(false);
-      setUploadForm({ leadId: '', purpose: '', file: null });
-      load(searchTerm);
-    } catch (error) {
-      window.toast.error(error instanceof Error ? error.message : 'Upload failed');
-    } finally {
-      setUploading(false);
-    }
+    uploadMutation.mutate({ leadId: uploadForm.leadId, purpose: uploadForm.purpose, file: uploadForm.file });
   };
 
   return (

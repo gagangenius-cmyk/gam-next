@@ -1,7 +1,8 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useApiQuery } from '@/lib/apiQuery';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { Database, ExternalLink, RefreshCw, Package } from 'lucide-react';
@@ -36,24 +37,11 @@ const statusClass = {
 };
 
 export default function LegacyModulesPage() {
-  const [data, setData] = useState<LegacyModulesResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const modulesQuery = useApiQuery<LegacyModulesResponse>('/api/admin/legacy-modules');
+  const data = modulesQuery.data ?? null;
+  const loading = modulesQuery.isFetching;
   const [filter, setFilter] = useState<'all' | LegacyModule['status']>('all');
-
-  const fetchModules = async () => {
-    setLoading(true);
-    try {
-      const response = await fetch('/api/admin/legacy-modules');
-      const result = await response.json();
-      setData(result);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchModules();
-  }, []);
+  const fetchModules = () => modulesQuery.refetch();
 
   const modules = useMemo(() => {
     if (!data) return [];

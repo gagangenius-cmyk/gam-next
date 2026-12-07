@@ -1,7 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { Mail, Download, Loader2, XCircle, ArrowLeft, RefreshCw } from 'lucide-react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, ensureSuccess, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
+import { TableRowsSkeleton } from '@/components/ui/skeleton';
+import { Mail, Download, XCircle, ArrowLeft, RefreshCw } from 'lucide-react';
 
 interface SendRow {
   id: number; template_name: string; sender_mode: string; status: string; scheduled_at_utc: string | null;
@@ -24,76 +27,46 @@ const when = (value: string | null) => (value ? new Date(value.endsWith('Z') ? v
 const n = (v: string | number | null | undefined) => Number(v || 0);
 
 export default function TemplateSendReportPage() {
-  const [sends, setSends] = useState<SendRow[]>([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
+  const [page, setPage] = usePageReset([status, from, to]);
   const [openId, setOpenId] = useState<number | null>(null);
-  const [items, setItems] = useState<ItemRow[]>([]);
-  const [itemsTotal, setItemsTotal] = useState(0);
   const [itemStatus, setItemStatus] = useState('');
-  const [events, setEvents] = useState<EventRow[]>([]);
-  const [job, setJob] = useState<SendRow | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
+  const invalidate = useInvalidateApi();
 
-  const loadList = useCallback(async () => {
-    setLoading(true); setError('');
-    try {
-      const qs = new URLSearchParams({ page: String(page) });
-      if (status) qs.set('status', status);
-      if (from) qs.set('from', from);
-      if (to) qs.set('to', to);
-      const res = await fetch(`/api/template-sends?${qs}`);
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load the report');
-      setSends(data.sends); setTotal(data.total);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load the report');
-    } finally {
-      setLoading(false);
-    }
-  }, [page, status, from, to]);
+  const listQuery = useApiQuery<{ success?: boolean; sends: SendRow[]; total: number }>(
+    withParams('/api/template-sends', { page, status, from, to }),
+    { keepPrevious: true, checkSuccess: true },
+  );
+  const sends = listQuery.data?.sends ?? [];
+  const total = listQuery.data?.total ?? 0;
+  const loading = listQuery.isFetching;
+  const error = listQuery.error ? errorMessage(listQuery.error, 'Failed to load the report') : '';
+  const loadList = () => invalidate('/api/template-sends');
 
-  useEffect(() => { void loadList(); }, [loadList]);
+  // A dropped request keeps the previous detail on screen.
+  const jobQuery = useApiQuery<{ success?: boolean; job?: SendRow; events?: EventRow[] }>(openId ? `/api/template-sends/${openId}` : null, { checkSuccess: true });
+  const itemsQuery = useApiQuery<{ success?: boolean; items: ItemRow[]; total: number }>(
+    openId ? withParams(`/api/template-sends/${openId}/items`, { limit: 200, status: itemStatus }) : null,
+    { checkSuccess: true, keepPrevious: true },
+  );
+  const job = openId ? jobQuery.data?.job ?? null : null;
+  const events = jobQuery.data?.events ?? [];
+  const items = itemsQuery.data?.items ?? [];
+  const itemsTotal = itemsQuery.data?.total ?? 0;
+  const detailLoading = jobQuery.isFetching || itemsQuery.isFetching;
 
-  const loadDetail = useCallback(async (id: number, filter: string) => {
-    setDetailLoading(true);
-    try {
-      const [detail, list] = await Promise.all([
-        fetch(`/api/template-sends/${id}`).then((r) => r.json()),
-        fetch(`/api/template-sends/${id}/items?limit=200${filter ? `&status=${filter}` : ''}`).then((r) => r.json()),
-      ]);
-      if (detail.success) { setJob(detail.job); setEvents(detail.events || []); }
-      if (list.success) { setItems(list.items); setItemsTotal(list.total); }
-    } catch (e) {
-      // A dropped request keeps the previous detail on screen instead of throwing an unhandled rejection.
-      console.error('Failed to load send detail:', e);
-    } finally {
-      setDetailLoading(false);
-    }
-  }, []);
+  const cancelMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/template-sends/${id}/cancel`, 'POST').then((r) => ensureSuccess(r, 'Could not cancel')),
+    onSuccess: () => loadList(),
+    onError: (e) => alert(errorMessage(e, 'Could not cancel')),
+  });
+  const cancelling = cancelMutation.isPending;
 
-  useEffect(() => { if (openId) void loadDetail(openId, itemStatus); }, [openId, itemStatus, loadDetail]);
-
-  const cancel = async () => {
+  const cancel = () => {
     if (!openId || !confirm('Cancel this send? Emails already sent stay sent; everything still waiting is stopped.')) return;
-    setCancelling(true);
-    try {
-      const res = await fetch(`/api/template-sends/${openId}/cancel`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Could not cancel');
-      await Promise.all([loadDetail(openId, itemStatus), loadList()]);
-    } catch (e) {
-      alert(e instanceof Error ? e.message : 'Could not cancel');
-    } finally {
-      setCancelling(false);
-    }
+    cancelMutation.mutate(openId);
   };
 
   // ── Detail view ──
@@ -101,7 +74,7 @@ export default function TemplateSendReportPage() {
     const cancellable = job && ['queued', 'scheduled', 'sending'].includes(job.status);
     return (
       <div className="space-y-4 p-4 md:p-6">
-        <button onClick={() => { setOpenId(null); setJob(null); setItemStatus(''); void loadList(); }} className="inline-flex items-center gap-1 text-sm font-medium text-gray-600 hover:text-gray-900"><ArrowLeft className="h-4 w-4" /> All sends</button>
+        <button onClick={() => { setOpenId(null); setItemStatus(''); void loadList(); }} className="inline-flex items-center gap-1 text-sm font-medium text-gray-600 hover:text-gray-900"><ArrowLeft className="h-4 w-4" /> All sends</button>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-semibold text-gray-900">{job?.template_name || `Send #${openId}`}</h1>
@@ -137,7 +110,7 @@ export default function TemplateSendReportPage() {
                 <tr><th className="px-4 py-2">Lead</th><th className="px-4 py-2">To</th><th className="px-4 py-2">From</th><th className="px-4 py-2">Subject</th><th className="px-4 py-2">Status</th><th className="px-4 py-2">Reason / error</th><th className="px-4 py-2">Sent</th></tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {detailLoading && !items.length && <tr><td colSpan={7} className="px-4 py-6 text-center text-gray-500"><Loader2 className="mx-auto h-4 w-4 animate-spin" /></td></tr>}
+                {detailLoading && !items.length && <TableRowsSkeleton rows={5} columns={7} />}
                 {items.map((i) => (
                   <tr key={i.id}>
                     <td className="px-4 py-2">#{i.lead_id} {i.lead_name}</td>
@@ -197,8 +170,8 @@ export default function TemplateSendReportPage() {
             <tr><th className="px-4 py-2">#</th><th className="px-4 py-2">Template</th><th className="px-4 py-2">By</th><th className="px-4 py-2">Created</th><th className="px-4 py-2">Status</th><th className="px-4 py-2">Sent / queued</th><th className="px-4 py-2">Failed</th><th className="px-4 py-2">Skipped</th></tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {loading && <tr><td colSpan={8} className="px-4 py-6 text-center text-gray-500"><Loader2 className="mx-auto h-4 w-4 animate-spin" /></td></tr>}
-            {!loading && sends.map((s) => (
+            {loading && !sends.length && <TableRowsSkeleton rows={6} columns={8} />}
+            {sends.map((s) => (
               <tr key={s.id} onClick={() => setOpenId(s.id)} className="cursor-pointer hover:bg-gray-50">
                 <td className="px-4 py-2 text-gray-500">{s.id}</td>
                 <td className="px-4 py-2 font-medium text-gray-900">{s.template_name}</td>

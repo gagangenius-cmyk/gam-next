@@ -1,6 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, ensureSuccess, errorMessage } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useParams, useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -45,100 +48,106 @@ export default function TemplateEditorPage() {
   const [whatsappBody, setWhatsappBody] = useState('');
   const [whatsappFooter, setWhatsappFooter] = useState('');
   const [smsText, setSmsText] = useState('');
-  const [loading, setLoading] = useState(!isNew);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const invalidate = useInvalidateApi();
+
+  const templateQuery = useApiQuery<{ success?: boolean; template: TemplateDetail; versions: TemplateVersion[] }>(
+    isNew ? null : `/api/broadcast/templates/${params.id}`,
+    { checkSuccess: true },
+  );
+  const loading = !isNew && templateQuery.isPending && !templateQuery.isError;
+  const error = actionError ?? (templateQuery.error ? errorMessage(templateQuery.error, 'Failed to load template') : null);
+  // The editor works on a local copy, seeded from each fresh server copy.
+  const [seededFrom, setSeededFrom] = useState<unknown>(null);
+  if (templateQuery.data && templateQuery.data !== seededFrom) {
+    const data = templateQuery.data;
+    setSeededFrom(data);
+    setTemplate(data.template);
+    setVersions(data.versions);
+    setName(data.template.name);
+    setCategory(data.template.category || 'marketing');
+    setChannel(data.template.channel);
+    const latest = data.versions.find((v) => v.id === data.template.currentDraftVersionId) ?? data.versions[0];
+    if (latest?.channel === 'whatsapp') {
+      setWhatsappBody((latest.components as { body?: { text?: string } })?.body?.text ?? '');
+      setWhatsappFooter((latest.components as { footer?: { text?: string } })?.footer?.text ?? '');
+    } else if (latest?.channel === 'sms') {
+      setSmsText((latest.components as { text?: string })?.text ?? '');
+    }
+  }
 
   const draftVersion = useMemo(
     () => versions.find((v) => v.id === template?.currentDraftVersionId) ?? versions[0] ?? null,
     [versions, template]
   );
 
-  useEffect(() => {
-    if (isNew) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/broadcast/templates/${params.id}`);
-        const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load template');
-        if (cancelled) return;
-        setTemplate(data.template);
-        setVersions(data.versions);
-        setName(data.template.name);
-        setCategory(data.template.category || 'marketing');
-        setChannel(data.template.channel);
-        const latest = data.versions.find((v: TemplateVersion) => v.id === data.template.currentDraftVersionId) ?? data.versions[0];
-        if (latest?.channel === 'whatsapp') {
-          setWhatsappBody((latest.components as { body?: { text?: string } })?.body?.text ?? '');
-          setWhatsappFooter((latest.components as { footer?: { text?: string } })?.footer?.text ?? '');
-        } else if (latest?.channel === 'sms') {
-          setSmsText((latest.components as { text?: string })?.text ?? '');
-        }
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load template');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [isNew, params.id]);
-
-  async function saveVersion(components: Record<string, unknown>, extra?: { designJson?: unknown; exportHtml?: string; exportText?: string }) {
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
+  type Extra = { designJson?: unknown; exportHtml?: string; exportText?: string };
+  const saveMutation = useMutation({
+    mutationFn: async ({ components, extra }: { components: Record<string, unknown>; extra?: Extra }) => {
       if (isNew) {
         if (!name.trim()) throw new Error('Name is required');
         if (!channel) throw new Error('Channel is required');
-        const res = await fetch('/api/broadcast/templates', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ channel, name, category, components, ...extra }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to create template');
-        router.push(`/admin/broadcast/templates/${data.template.id}`);
+        const data = await apiSend<{ success?: boolean; template: { id: number } }>('/api/broadcast/templates', 'POST', { channel, name, category, components, ...extra })
+          .then((r) => ensureSuccess(r, 'Failed to create template'));
+        return { created: data.template.id } as const;
+      }
+      const data = await apiSend<{ success?: boolean; version: TemplateVersion & { versionNumber: number } }>(
+        `/api/broadcast/templates/${template!.id}/versions`, 'POST', { components, ...extra },
+      ).then((r) => ensureSuccess(r, 'Failed to save version'));
+      return { version: data.version } as const;
+    },
+    onMutate: () => { setError(null); setNotice(null); },
+    onSuccess: (result) => {
+      invalidate('/api/broadcast/templates');
+      if ('created' in result) {
+        router.push(`/admin/broadcast/templates/${result.created}`);
         return;
       }
+      setNotice(`Saved as version ${result.version.versionNumber}`);
+      setVersions((prev) => [result.version, ...prev]);
+      setTemplate((prev) => (prev ? { ...prev, currentDraftVersionId: result.version.id } : prev));
+    },
+    onError: (err) => setError(errorMessage(err, 'Failed to save')),
+  });
 
-      const res = await fetch(`/api/broadcast/templates/${template!.id}/versions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ components, ...extra }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to save version');
-      setNotice(`Saved as version ${data.version.versionNumber}`);
-      setVersions((prev) => [data.version, ...prev]);
-      setTemplate((prev) => (prev ? { ...prev, currentDraftVersionId: data.version.id } : prev));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save');
-    } finally {
-      setSaving(false);
-    }
+  const publishMutation = useMutation({
+    mutationFn: ({ templateId, versionId }: { templateId: number; versionId: number }) =>
+      apiSend<{ success?: boolean; template: TemplateDetail; version: { versionNumber: number } }>(
+        `/api/broadcast/templates/${templateId}/versions/${versionId}/publish`, 'POST',
+      ).then((r) => ensureSuccess(r, 'Failed to publish')),
+    onMutate: () => setError(null),
+    onSuccess: (data) => {
+      setTemplate(data.template);
+      setNotice(`Version ${data.version.versionNumber} published (status: ${data.template.status})`);
+      invalidate('/api/broadcast/templates');
+    },
+    onError: (err) => setError(errorMessage(err, 'Failed to publish')),
+  });
+
+  const categoryMutation = useMutation({
+    mutationFn: ({ templateId, value }: { templateId: number; value: string }) =>
+      apiSend(`/api/broadcast/templates/${templateId}`, 'PUT', { category: value }),
+    onSuccess: () => {
+      setNotice('Template type updated');
+      invalidate('/api/broadcast/templates');
+    },
+    onError: () => setError('Failed to update template type'),
+  });
+
+  const saving = saveMutation.isPending || publishMutation.isPending;
+  const settle = () => undefined;
+
+  async function saveVersion(components: Record<string, unknown>, extra?: Extra) {
+    await saveMutation.mutateAsync({ components, extra }).then(settle, settle);
   }
 
   async function publishVersion(versionId: number) {
     if (!template) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/broadcast/templates/${template.id}/versions/${versionId}/publish`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to publish');
-      setTemplate(data.template);
-      setNotice(`Version ${data.version.versionNumber} published (status: ${data.template.status})`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to publish');
-    } finally {
-      setSaving(false);
-    }
+    await publishMutation.mutateAsync({ templateId: template.id, versionId }).then(settle, settle);
   }
 
-  if (loading) return <div className="p-4 text-sm text-[var(--cmg-muted)]">Loading…</div>;
+  if (loading) return <PageSkeleton variant="detail" label="Loading template" />;
 
   const smsEstimate = channel === 'sms' && smsText ? estimateSmsSegments(smsText) : null;
 
@@ -166,13 +175,9 @@ export default function TemplateEditorPage() {
               Type
               <Select
                 value={category}
-                onValueChange={async (value) => {
+                onValueChange={(value) => {
                   setCategory(value);
-                  if (template) {
-                    const res = await fetch(`/api/broadcast/templates/${template.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ category: value }) });
-                    if (res.ok) setNotice('Template type updated');
-                    else setError('Failed to update template type');
-                  }
+                  if (template) categoryMutation.mutate({ templateId: template.id, value });
                 }}
               >
                 <SelectTrigger><SelectValue /></SelectTrigger>

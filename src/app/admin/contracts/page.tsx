@@ -3,7 +3,10 @@
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
-import { useState, useEffect, useCallback } from 'react';
+import { useMemo, useState } from 'react';
+import { useApiQuery, withParams, errorMessage } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
+import { TableSkeleton } from '@/components/ui/skeleton';
 import { FileText, CheckCircle, Clock, XCircle, Search, RefreshCw, AlertCircle } from 'lucide-react';
 
 interface Contract {
@@ -41,7 +44,31 @@ const STATUS_ICON: Record<string, React.ReactNode> = {
 };
 
 export default function ContractsPage() {
-  const [contracts, setContracts] = useState<Contract[]>([]);
+  const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 350);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [datePreset, setDatePreset] = useState<'all' | 'today' | '7d' | '30d' | 'month' | 'custom'>('all');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
+  const [page, setPage] = useState(1);
+
+  const day = (offset: number) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const dateRange: { dateFrom?: string; dateTo?: string } =
+    datePreset === 'today' ? { dateFrom: day(0), dateTo: day(0) }
+    : datePreset === '7d' ? { dateFrom: day(-6), dateTo: day(0) }
+    : datePreset === '30d' ? { dateFrom: day(-29), dateTo: day(0) }
+    : datePreset === 'month' ? { dateFrom: `${day(0).slice(0, 8)}01`, dateTo: day(0) }
+    : datePreset === 'custom' ? { dateFrom: customFrom, dateTo: customTo }
+    : {};
+  const contractsQuery = useApiQuery<{ contracts?: Contract[]; pagination?: Pagination }>(
+    withParams('/api/admin/contracts', { page, limit: 50, search: debouncedSearch, status: statusFilter, ...dateRange }),
+    { keepPrevious: true },
+  );
+  const contracts = useMemo(() => contractsQuery.data?.contracts ?? [], [contractsQuery.data]);
+  const pagination = contractsQuery.data?.pagination ?? null;
+  const loading = contractsQuery.isPending && !contractsQuery.isError;
+  const error = contractsQuery.error ? errorMessage(contractsQuery.error, 'Failed to load contracts') : '';
+  const fetchContracts = () => contractsQuery.refetch();
   const { sorted: sortedContracts, sortKey: contractSortKey, sortDirection: contractSortDirection, toggleSort: toggleContractSort } = useSortableData(
     contracts,
     {
@@ -54,44 +81,6 @@ export default function ContractsPage() {
       signed: (c) => c.signedDate,
     },
   );
-  const [pagination, setPagination] = useState<Pagination | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [datePreset, setDatePreset] = useState<'all' | 'today' | '7d' | '30d' | 'month' | 'custom'>('all');
-  const [customFrom, setCustomFrom] = useState('');
-  const [customTo, setCustomTo] = useState('');
-  const [page, setPage] = useState(1);
-
-  const fetchContracts = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({ page: String(page), limit: '50' });
-      if (search) params.set('search', search);
-      if (statusFilter) params.set('status', statusFilter);
-      const day = (offset: number) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-      if (datePreset === 'today') { params.set('dateFrom', day(0)); params.set('dateTo', day(0)); }
-      else if (datePreset === '7d') { params.set('dateFrom', day(-6)); params.set('dateTo', day(0)); }
-      else if (datePreset === '30d') { params.set('dateFrom', day(-29)); params.set('dateTo', day(0)); }
-      else if (datePreset === 'month') { params.set('dateFrom', `${day(0).slice(0, 8)}01`); params.set('dateTo', day(0)); }
-      else if (datePreset === 'custom') { if (customFrom) params.set('dateFrom', customFrom); if (customTo) params.set('dateTo', customTo); }
-
-      const res = await fetch(`/api/admin/contracts?${params}`);
-      if (!res.ok) throw new Error(await res.text());
-      const data = await res.json();
-      setContracts(data.contracts || []);
-      setPagination(data.pagination || null);
-    } catch (e: any) {
-      setError(e.message || 'Failed to load contracts');
-    } finally {
-      setLoading(false);
-    }
-  }, [page, search, statusFilter, datePreset, customFrom, customTo]);
-
-  useEffect(() => { fetchContracts(); }, [fetchContracts]);
-
   const signed = contracts.filter(c => c.status === 'signed').length;
   const pending = contracts.filter(c => c.status === 'pending').length;
   const draft = contracts.filter(c => c.status === 'draft').length;
@@ -186,9 +175,7 @@ export default function ContractsPage() {
       {/* Table */}
       <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden">
         {loading ? (
-          <div className="flex items-center justify-center h-48 gap-3 text-gray-400">
-            <RefreshCw className="w-5 h-5 animate-spin" /> Loading contracts…
-          </div>
+          <TableSkeleton rows={8} columns={7} toolbar={false} label="Loading contracts" />
         ) : contracts.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-48 text-gray-400 gap-2">
             <FileText className="w-8 h-8" />

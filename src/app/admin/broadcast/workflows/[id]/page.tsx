@@ -1,6 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { ApiRequestError } from '@/lib/apiClient';
+import { useApiQuery, useInvalidateApi, apiSend, ensureSuccess, errorMessage } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import dynamic from 'next/dynamic';
 import { useParams, useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
@@ -40,116 +44,112 @@ export default function WorkflowEditorPage() {
   const [workflowType, setWorkflowType] = useState<'automation' | 'bot'>('automation');
   const [workflow, setWorkflow] = useState<WorkflowDetail | null>(null);
   const [versions, setVersions] = useState<WorkflowVersion[]>([]);
-  const [loading, setLoading] = useState(!isNew);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<WorkflowGraphError[]>([]);
 
-  useEffect(() => {
-    if (isNew) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`/api/broadcast/workflows/${params.id}`);
-        const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load workflow');
-        if (cancelled) return;
-        setWorkflow(data.workflow);
-        setVersions(data.versions);
-        setName(data.workflow.name);
-        setWorkflowType(data.workflow.workflowType);
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load workflow');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [isNew, params.id]);
+  const workflowQuery = useApiQuery<{ success?: boolean; workflow: WorkflowDetail; versions: WorkflowVersion[] }>(
+    isNew ? null : `/api/broadcast/workflows/${params.id}`,
+    { checkSuccess: true },
+  );
+  const loading = !isNew && workflowQuery.isPending && !workflowQuery.isError;
+  const error = actionError ?? (workflowQuery.error ? errorMessage(workflowQuery.error, 'Failed to load workflow') : null);
+  // The editor works on a local copy, seeded from each fresh server copy.
+  const [seededFrom, setSeededFrom] = useState<unknown>(null);
+  if (workflowQuery.data && workflowQuery.data !== seededFrom) {
+    setSeededFrom(workflowQuery.data);
+    setWorkflow(workflowQuery.data.workflow);
+    setVersions(workflowQuery.data.versions);
+    setName(workflowQuery.data.workflow.name);
+    setWorkflowType(workflowQuery.data.workflow.workflowType);
+  }
 
   const draftVersion = versions.find((v) => v.id === workflow?.currentDraftVersionId) ?? versions[0] ?? null;
 
-  async function handleValidate(graph: WorkflowGraph) {
-    setError(null);
-    try {
-      const res = await fetch('/api/broadcast/workflows/validate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ graph }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Validation request failed');
+  // Failed saves/publishes return the graph's validation errors in the body.
+  const showPayloadErrors = (err: unknown) => {
+    const payload = err instanceof ApiRequestError ? (err.payload as { errors?: WorkflowGraphError[] } | null) : null;
+    setValidationErrors(payload?.errors ?? []);
+  };
+
+  type VersionResult = { success?: boolean; version: WorkflowVersion & { versionNumber: number } };
+  const validateMutation = useMutation({
+    mutationFn: (graph: WorkflowGraph) =>
+      apiSend<{ success?: boolean; valid: boolean; errors: WorkflowGraphError[] }>('/api/broadcast/workflows/validate', 'POST', { graph })
+        .then((r) => ensureSuccess(r, 'Validation request failed')),
+    onMutate: () => setError(null),
+    onSuccess: (data) => {
       setValidationErrors(data.errors);
       setNotice(data.valid ? 'Graph is valid.' : `${data.errors.length} validation error(s) found.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Validation failed');
-    }
+    },
+    onError: (err) => setError(errorMessage(err, 'Validation failed')),
+  });
+
+  const saveMutation = useMutation({
+    mutationFn: async (graph: WorkflowGraph) => {
+      if (isNew) {
+        if (!name.trim()) throw new Error('Name is required');
+        const data = await apiSend<{ success?: boolean; workflow: { id: number } }>('/api/broadcast/workflows', 'POST', { name, workflowType, graph })
+          .then((r) => ensureSuccess(r, 'Failed to create workflow'));
+        return { created: data.workflow.id } as const;
+      }
+      const data = await apiSend<VersionResult>(`/api/broadcast/workflows/${workflow!.id}/versions`, 'POST', { graph })
+        .then((r) => ensureSuccess(r, 'Failed to save version'));
+      return { version: data.version } as const;
+    },
+    onMutate: () => { setError(null); setNotice(null); },
+    onSuccess: (result) => {
+      if ('created' in result) {
+        invalidate('/api/broadcast/workflows');
+        router.push(`/admin/broadcast/workflows/${result.created}`);
+        return;
+      }
+      setValidationErrors([]);
+      setNotice(`Saved as version ${result.version.versionNumber}`);
+      setVersions((prev) => [result.version, ...prev]);
+      setWorkflow((prev) => (prev ? { ...prev, currentDraftVersionId: result.version.id } : prev));
+      invalidate('/api/broadcast/workflows');
+    },
+    onError: (err) => {
+      showPayloadErrors(err);
+      setError(errorMessage(err, 'Failed to save'));
+    },
+  });
+
+  const publishMutation = useMutation({
+    mutationFn: ({ workflowId, versionId }: { workflowId: number; versionId: number }) =>
+      apiSend<{ success?: boolean; workflow: WorkflowDetail; version: { versionNumber: number } }>(
+        `/api/broadcast/workflows/${workflowId}/versions/${versionId}/publish`, 'POST',
+      ).then((r) => ensureSuccess(r, 'Failed to publish')),
+    onMutate: () => setError(null),
+    onSuccess: (data) => {
+      setWorkflow(data.workflow);
+      setNotice(`Version ${data.version.versionNumber} published`);
+      invalidate('/api/broadcast/workflows');
+    },
+    onError: (err) => {
+      showPayloadErrors(err);
+      setError(errorMessage(err, 'Failed to publish'));
+    },
+  });
+  const invalidate = useInvalidateApi();
+  const saving = saveMutation.isPending || publishMutation.isPending;
+
+  const settle = () => undefined;
+  async function handleValidate(graph: WorkflowGraph) {
+    await validateMutation.mutateAsync(graph).then(settle, settle);
   }
 
   async function handleSave(graph: WorkflowGraph) {
-    setSaving(true);
-    setError(null);
-    setNotice(null);
-    try {
-      if (isNew) {
-        if (!name.trim()) throw new Error('Name is required');
-        const res = await fetch('/api/broadcast/workflows', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, workflowType, graph }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.success) {
-          setValidationErrors(data.errors ?? []);
-          throw new Error(data.error || 'Failed to create workflow');
-        }
-        router.push(`/admin/broadcast/workflows/${data.workflow.id}`);
-        return;
-      }
-
-      const res = await fetch(`/api/broadcast/workflows/${workflow!.id}/versions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ graph }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        setValidationErrors(data.errors ?? []);
-        throw new Error(data.error || 'Failed to save version');
-      }
-      setValidationErrors([]);
-      setNotice(`Saved as version ${data.version.versionNumber}`);
-      setVersions((prev) => [data.version, ...prev]);
-      setWorkflow((prev) => (prev ? { ...prev, currentDraftVersionId: data.version.id } : prev));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save');
-    } finally {
-      setSaving(false);
-    }
+    await saveMutation.mutateAsync(graph).then(settle, settle);
   }
 
   async function handlePublish(versionId: number) {
     if (!workflow) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/broadcast/workflows/${workflow.id}/versions/${versionId}/publish`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        setValidationErrors(data.errors ?? []);
-        throw new Error(data.error || 'Failed to publish');
-      }
-      setWorkflow(data.workflow);
-      setNotice(`Version ${data.version.versionNumber} published`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to publish');
-    } finally {
-      setSaving(false);
-    }
+    await publishMutation.mutateAsync({ workflowId: workflow.id, versionId }).then(settle, settle);
   }
 
-  if (loading) return <div className="p-4 text-sm text-[var(--cmg-muted)]">Loading…</div>;
+  if (loading) return <PageSkeleton variant="detail" label="Loading workflow" />;
 
   return (
     <div className="flex flex-col gap-4 p-3 lg:p-4">

@@ -1,6 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, errorMessage } from '@/lib/apiQuery';
+import { TableRowsSkeleton } from '@/components/ui/skeleton';
 import { Mail, Plus, RefreshCw, Trash2, CheckCircle, AlertCircle, Power, Pencil } from 'lucide-react';
 
 interface Mailbox {
@@ -35,34 +38,18 @@ const emptyForm = {
 };
 
 export default function MailboxesAdminPage() {
-  const [mailboxes, setMailboxes] = useState<Mailbox[]>([]);
-  const [employees, setEmployees] = useState<{ id: number; name: string }[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const mailboxesQuery = useApiQuery<{ data?: Mailbox[]; availableEmployees?: { id: number; name: string }[] }>('/api/admin/mailboxes');
+  const mailboxes = mailboxesQuery.data?.data ?? [];
+  const employees = mailboxesQuery.data?.availableEmployees ?? [];
+  const loading = mailboxesQuery.isPending && !mailboxesQuery.isError;
+  const [actionError, setError] = useState('');
+  const error = actionError || (mailboxesQuery.error ? errorMessage(mailboxesQuery.error, 'Failed to load mailboxes') : '');
   const [notice, setNotice] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptyForm);
-  const [saving, setSaving] = useState(false);
-  const [busyId, setBusyId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch('/api/admin/mailboxes');
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to load mailboxes');
-      setMailboxes(json.data || []);
-      setEmployees(json.availableEmployees || []);
-      setError('');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load mailboxes');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
+  const invalidate = useInvalidateApi();
+  const load = () => invalidate('/api/admin/mailboxes', '/api/mail');
 
   const startEdit = (mb: Mailbox) => {
     setEditingId(mb.id);
@@ -84,61 +71,51 @@ export default function MailboxesAdminPage() {
     setForm(emptyForm);
   };
 
-  const create = async () => {
-    setSaving(true);
-    setError('');
-    try {
-      const res = editingId
-        ? await fetch(`/api/admin/mailboxes/${editingId}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
+  const saveMutation = useMutation({
+    mutationFn: () =>
+      editingId
+        ? apiSend(`/api/admin/mailboxes/${editingId}`, 'PATCH', {
             // Blank password is ignored by the API = keep the stored one.
-            body: JSON.stringify({
-              displayName: form.displayName, username: form.username, password: form.password,
-              smtpHost: form.smtpHost, smtpPort: Number(form.smtpPort), smtpSecure: form.smtpSecure,
-              imapHost: form.imapHost, imapPort: Number(form.imapPort), imapSecure: form.imapSecure,
-              dailyLimit: Number(form.dailyLimit), signature: form.signature, saveToSent: form.saveToSent,
-            }),
+            displayName: form.displayName, username: form.username, password: form.password,
+            smtpHost: form.smtpHost, smtpPort: Number(form.smtpPort), smtpSecure: form.smtpSecure,
+            imapHost: form.imapHost, imapPort: Number(form.imapPort), imapSecure: form.imapSecure,
+            dailyLimit: Number(form.dailyLimit), signature: form.signature, saveToSent: form.saveToSent,
           })
-        : await fetch('/api/admin/mailboxes', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...form, employeeId: Number(form.employeeId) }),
-          });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to save mailbox');
+        : apiSend('/api/admin/mailboxes', 'POST', { ...form, employeeId: Number(form.employeeId) }),
+    onMutate: () => setError(''),
+    onSuccess: () => {
       const wasEditing = Boolean(editingId);
       closeForm();
       setNotice(wasEditing ? 'Mailbox updated. Use "Test" to verify the new settings.' : 'Mailbox connected. Use "Test" to verify the credentials.');
-      await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to save mailbox');
-    } finally {
-      setSaving(false);
-    }
-  };
+      return load();
+    },
+    onError: (e) => setError(errorMessage(e, 'Failed to save mailbox')),
+  });
+  const saving = saveMutation.isPending;
+  const create = () => saveMutation.mutate();
 
-  const act = async (mb: Mailbox, action: 'test' | 'toggle' | 'sync' | 'delete') => {
+  type MailboxAction = 'test' | 'toggle' | 'sync' | 'delete';
+  const actMutation = useMutation({
+    mutationFn: ({ mb, action }: { mb: Mailbox; action: MailboxAction }) => {
+      if (action === 'test') return apiSend<{ result: { smtp: string; imap: string } }>(`/api/admin/mailboxes/${mb.id}/test`, 'POST');
+      if (action === 'sync') return apiSend<{ fetched: number }>('/api/mail/sync', 'POST', { mailboxId: mb.id });
+      if (action === 'delete') return apiSend(`/api/admin/mailboxes/${mb.id}`, 'DELETE');
+      return apiSend(`/api/admin/mailboxes/${mb.id}`, 'PATCH', { isActive: !mb.is_active });
+    },
+    onMutate: () => { setError(''); setNotice(''); },
+    onSuccess: (json, { mb, action }) => {
+      const result = json as { result?: { smtp: string; imap: string }; fetched?: number };
+      if (action === 'test') setNotice(`${mb.email} — SMTP: ${result.result?.smtp}, IMAP: ${result.result?.imap}`);
+      if (action === 'sync') setNotice(`${mb.email} — ${result.fetched} new message(s) fetched`);
+      return load();
+    },
+    onError: (e) => setError(errorMessage(e, 'Action failed')),
+  });
+  const busyId = actMutation.isPending ? actMutation.variables?.mb.id ?? null : null;
+
+  const act = (mb: Mailbox, action: MailboxAction) => {
     if (action === 'delete' && !window.confirm(`Revoke ${mb.email}? Credentials and cached mail for this mailbox will be deleted.`)) return;
-    setBusyId(mb.id);
-    setError('');
-    setNotice('');
-    try {
-      let res: Response;
-      if (action === 'test') res = await fetch(`/api/admin/mailboxes/${mb.id}/test`, { method: 'POST' });
-      else if (action === 'sync') res = await fetch('/api/mail/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mailboxId: mb.id }) });
-      else if (action === 'delete') res = await fetch(`/api/admin/mailboxes/${mb.id}`, { method: 'DELETE' });
-      else res = await fetch(`/api/admin/mailboxes/${mb.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ isActive: !mb.is_active }) });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Action failed');
-      if (action === 'test') setNotice(`${mb.email} — SMTP: ${json.result.smtp}, IMAP: ${json.result.imap}`);
-      if (action === 'sync') setNotice(`${mb.email} — ${json.fetched} new message(s) fetched`);
-      await load();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Action failed');
-    } finally {
-      setBusyId(null);
-    }
+    actMutation.mutate({ mb, action });
   };
 
   const field = 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm';
@@ -229,7 +206,7 @@ export default function MailboxesAdminPage() {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-500">Loading…</td></tr>
+              <TableRowsSkeleton rows={4} columns={6} />
             ) : mailboxes.length === 0 ? (
               <tr><td colSpan={6} className="px-4 py-8 text-center text-gray-500">No mailboxes connected yet.</td></tr>
             ) : mailboxes.map((mb) => (

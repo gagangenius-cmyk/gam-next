@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useApiQuery, errorMessage } from '@/lib/apiQuery';
+import { ListSkeleton } from '@/components/ui/skeleton';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -15,26 +16,10 @@ interface SegmentRow {
 }
 
 export default function SegmentsPage() {
-  const [segments, setSegments] = useState<SegmentRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch('/api/broadcast/segments');
-        const data = await res.json();
-        if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load segments');
-        if (!cancelled) setSegments(data.segments);
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to load segments');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, []);
+  const segmentsQuery = useApiQuery<{ success?: boolean; segments?: SegmentRow[] }>('/api/broadcast/segments', { checkSuccess: true });
+  const segments = segmentsQuery.data?.segments ?? [];
+  const loading = segmentsQuery.isPending && !segmentsQuery.isError;
+  const error = segmentsQuery.error ? errorMessage(segmentsQuery.error, 'Failed to load segments') : null;
 
   return (
     <div className="flex flex-col gap-4 p-3 lg:p-4">
@@ -51,7 +36,7 @@ export default function SegmentsPage() {
       <Card>
         <CardHeader><CardTitle className="text-base">All segments</CardTitle></CardHeader>
         <CardContent>
-          {loading && <p className="text-sm text-[var(--cmg-muted)]">Loading…</p>}
+          {loading && <ListSkeleton rows={4} label="Loading segments" />}
           {error && <p className="text-sm text-[var(--cmg-red)]">{error}</p>}
           {!loading && !error && segments.length === 0 && (
             <p className="text-sm text-[var(--cmg-muted)]">No segments yet.</p>

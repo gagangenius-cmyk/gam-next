@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { errorMessage, useApiQuery, withParams } from '@/lib/apiQuery';
+import { ListSkeleton } from '@/components/ui/skeleton';
 import { AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
 
 interface DeliveryEntry {
@@ -18,25 +20,15 @@ interface DeliveryEntry {
 // Resend outage, expired API key) left no trace except whatever console.error
 // happened to catch on the server.
 export default function EmailDeliveryLogPanel() {
-  const [entries, setEntries] = useState<DeliveryEntry[]>([]);
   const [filter, setFilter] = useState<'all' | 'failed'>('failed');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const load = async () => {
-    setLoading(true); setError('');
-    try {
-      const params = filter === 'failed' ? '?status=failed&limit=100' : '?limit=100';
-      const res = await fetch(`/api/admin/email-delivery-log${params}`);
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to load delivery log');
-      setEntries(json.entries || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load delivery log');
-    } finally { setLoading(false); }
-  };
-
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [filter]);
+  const logQuery = useApiQuery<{ success?: boolean; entries?: DeliveryEntry[] }>(
+    withParams('/api/admin/email-delivery-log', { status: filter === 'failed' ? 'failed' : undefined, limit: 100 }),
+    { keepPrevious: true, checkSuccess: true },
+  );
+  const entries = logQuery.data?.entries ?? [];
+  const loading = logQuery.isPending && !logQuery.isError;
+  const error = logQuery.error ? errorMessage(logQuery.error, 'Failed to load delivery log') : '';
+  const load = () => logQuery.refetch();
 
   return (
     <div className="mt-8 rounded-xl border border-gray-200 bg-white shadow-sm">
@@ -57,7 +49,7 @@ export default function EmailDeliveryLogPanel() {
             <option value="all">All sends</option>
           </select>
           <button onClick={load} className="flex items-center gap-1.5 rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50">
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+            <RefreshCw className={`h-3.5 w-3.5 ${logQuery.isFetching ? 'animate-spin' : ''}`} /> Refresh
           </button>
         </div>
       </div>
@@ -65,7 +57,7 @@ export default function EmailDeliveryLogPanel() {
       {error && <p className="p-4 text-sm text-red-600">{error}</p>}
 
       {loading ? (
-        <p className="p-6 text-sm text-gray-500">Loading…</p>
+        <ListSkeleton rows={5} label="Loading delivery log" />
       ) : entries.length === 0 ? (
         <div className="flex items-center gap-2 p-6 text-sm text-emerald-700">
           <CheckCircle2 className="h-4 w-4" /> {filter === 'failed' ? 'No failed sends.' : 'No email activity recorded yet.'}

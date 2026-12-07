@@ -1,7 +1,9 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useMemo } from 'react';
+import { errorMessage, useApiQuery, withParams } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import {
   BarChart, Bar, LineChart, Line, XAxis, YAxis,
@@ -146,9 +148,6 @@ export default function DMCFinanceModule() {
   // currency instead, with no other changes needed.
   const fmtMoney = (n: number, currency = currencyCode) =>
     `${currency} ${Number(n || 0).toLocaleString('en', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
-  const [data, setData] = useState<FinanceData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [months, setMonths] = useState('6');
   const [activeTab, setActiveTab] = useState<'overview' | 'revenue' | 'expenses' | 'branches' | 'counselors'>('overview');
   const [search, setSearch] = useState('');
@@ -158,34 +157,18 @@ export default function DMCFinanceModule() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [branchFilter, setBranchFilter] = useState('');
-  const [branchOptions, setBranchOptions] = useState<{ value: string; label: string }[]>([]);
 
-  useEffect(() => {
-    fetch('/api/lead-filter-options')
-      .then(res => res.ok ? res.json() : null)
-      .then(json => { if (json?.branches) setBranchOptions(json.branches); })
-      .catch(() => {});
-  }, []);
+  const filterOptionsQuery = useApiQuery<{ branches?: { value: string; label: string }[] }>('/api/lead-filter-options');
+  const branchOptions = filterOptionsQuery.data?.branches ?? [];
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({ months });
-      if (dateFrom) params.set('dateFrom', dateFrom);
-      if (dateTo) params.set('dateTo', dateTo);
-      if (branchFilter) params.set('branch', branchFilter);
-      const res = await fetch(`/api/admin/finance?${params}`);
-      if (!res.ok) throw new Error(await res.text());
-      setData(await res.json());
-    } catch (e: any) {
-      setError(e.message || 'Failed to load finance data');
-    } finally {
-      setLoading(false);
-    }
-  }, [months, dateFrom, dateTo, branchFilter]);
-
-  useEffect(() => { load(); }, [load]);
+  const financeQuery = useApiQuery<FinanceData>(
+    withParams('/api/admin/finance', { months, dateFrom, dateTo, branch: branchFilter }),
+    { keepPrevious: true },
+  );
+  const data = financeQuery.data ?? null;
+  const loading = financeQuery.isPending && !financeQuery.isError;
+  const error = financeQuery.error ? errorMessage(financeQuery.error, 'Failed to load finance data') : '';
+  const load = () => financeQuery.refetch();
 
   // Filtered opportunities
   const filteredOps = useMemo(() => {
@@ -264,9 +247,7 @@ export default function DMCFinanceModule() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64 gap-3 text-gray-400">
-        <RefreshCw className="w-6 h-6 animate-spin text-[#9A6A2B]" /> Loading finance data…
-      </div>
+      <PageSkeleton variant="dashboard" label="Loading finance data" />
     );
   }
 

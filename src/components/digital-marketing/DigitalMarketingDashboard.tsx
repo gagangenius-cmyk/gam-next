@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
+import { useApiQuery } from '@/lib/apiQuery';
 import {
   Users, TrendingUp, CheckCircle2, Calendar, RefreshCw, Megaphone, Target,
 } from 'lucide-react';
@@ -58,55 +59,46 @@ function StatTile({
 
 export default function DigitalMarketingDashboard() {
   const { user } = useAuth();
-  const [stats, setStats] = useState<DashboardStats>(emptyStats);
-  const [meta, setMeta] = useState<MetaStats>(emptyMeta);
-  const [isLoading, setIsLoading] = useState(true);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const dashboardQuery = useApiQuery<any>('/api/admin/dashboard');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const metaQuery = useApiQuery<any>('/api/admin/meta-leads/stats');
 
-  const load = async () => {
-    setIsLoading(true);
-    try {
-      const [dashRes, metaRes] = await Promise.all([
-        fetch('/api/admin/dashboard'),
-        fetch('/api/admin/meta-leads/stats'),
-      ]);
+  const stats = useMemo<DashboardStats>(() => {
+    const json = dashboardQuery.data;
+    const s = json && (json.success && json.data ? json.data.stats : json);
+    if (!s) return emptyStats;
+    return {
+      totalLeads: s.totalLeads || 0,
+      todayLeads: s.todayLeads || 0,
+      weekLeads: s.weekLeads || 0,
+      monthLeads: s.monthLeads || 0,
+      convertedLeads: s.convertedLeads || 0,
+      conversionRate: parseFloat(s.conversionRate || 0) || 0,
+      statusBreakdown: s.statusBreakdown || [],
+      sourceBreakdown: s.sourceBreakdown || [],
+      monthlyLeads: s.monthlyLeads || [],
+    };
+  }, [dashboardQuery.data]);
 
-      if (dashRes.ok) {
-        const json = await dashRes.json();
-        const s = json.success && json.data ? json.data.stats : json;
-        if (s) {
-          setStats({
-            totalLeads: s.totalLeads || 0,
-            todayLeads: s.todayLeads || 0,
-            weekLeads: s.weekLeads || 0,
-            monthLeads: s.monthLeads || 0,
-            convertedLeads: s.convertedLeads || 0,
-            conversionRate: parseFloat(s.conversionRate || 0) || 0,
-            statusBreakdown: s.statusBreakdown || [],
-            sourceBreakdown: s.sourceBreakdown || [],
-            monthlyLeads: s.monthlyLeads || [],
-          });
-        }
-      }
+  const meta = useMemo<MetaStats>(() => {
+    const metaJson = metaQuery.data;
+    if (!metaJson) return emptyMeta;
+    return {
+      todayCount: metaJson.todayCount || 0,
+      weekCount: metaJson.weekCount || 0,
+      delivered: metaJson.delivered || 0,
+      failed: metaJson.failed || 0,
+      pending: metaJson.pending || 0,
+      campaignCounts: metaJson.campaignCounts || [],
+    };
+  }, [metaQuery.data]);
 
-      if (metaRes.ok) {
-        const metaJson = await metaRes.json();
-        setMeta({
-          todayCount: metaJson.todayCount || 0,
-          weekCount: metaJson.weekCount || 0,
-          delivered: metaJson.delivered || 0,
-          failed: metaJson.failed || 0,
-          pending: metaJson.pending || 0,
-          campaignCounts: metaJson.campaignCounts || [],
-        });
-      }
-    } catch (error) {
-      console.error('Digital marketing dashboard load error:', error);
-    } finally {
-      setIsLoading(false);
-    }
+  const isLoading = dashboardQuery.isFetching || metaQuery.isFetching;
+  const load = () => {
+    void dashboardQuery.refetch();
+    void metaQuery.refetch();
   };
-
-  useEffect(() => { load(); }, []);
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">

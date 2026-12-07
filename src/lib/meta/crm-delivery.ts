@@ -2,7 +2,7 @@ import { QueryTypes } from 'sequelize';
 import type { CrmPayload, DeliveryResult } from './types';
 import { ingestWebToLead } from '@/lib/webToLeadsIngest';
 import { sequelize } from '@/lib/sequelize';
-import { isCharsetError, toLatin1Safe } from './reliability';
+import { isCharsetError, parseReferenceError, toLatin1Safe } from './reliability';
 
 // Forms without a name question (email + phone + screening only) would be rejected
 // with 'Missing required lead fields'. Applied at delivery time, not only when the
@@ -84,6 +84,20 @@ export async function deliverToCrm(payload: CrmPayload): Promise<DeliveryResult>
     }
 
     let result = await ingest(withName(payload));
+
+    // An answer the CRM has no picklist entry for (a wrongly mapped question, a new
+    // country) must not block the lead: drop that field, keep the answer in
+    // AdditionalInfo, retry. At most once per field (country, then source).
+    for (let i = 0; i < 2 && !result.success; i++) {
+      const ref = parseReferenceError(result.error);
+      const fields = payload as unknown as Record<string, unknown>;
+      if (!ref || !(ref.payloadKey in fields)) break;
+      const { [ref.payloadKey]: _dropped, ...rest } = fields;
+      void _dropped;
+      const note = `${ref.label}: ${ref.value}`;
+      payload = { ...rest, AdditionalInfo: [rest.AdditionalInfo, note].filter(Boolean).join(' | ') } as unknown as CrmPayload;
+      result = await ingest(withName(payload));
+    }
 
     // crm_forum_leads was converted to utf8mb4 on 2026-12-08, so any name now
     // stores as-is. Safety net kept for a rejected charset (e.g. a restored

@@ -26,7 +26,7 @@ import {
   ensurePageSubscribed,
   registerAppWebhook,
 } from './graph-api';
-import { suggestMappingsForForm, normalizeFieldKey } from './auto-map';
+import { suggestMappingsForForm, suggestCrmField, normalizeFieldKey } from './auto-map';
 import { processWebhookEvent } from './processor';
 import { ensureMetaCampaignNameColumn } from '@/lib/ensureMetaCampaignNameColumn';
 import { computeBackfillHours } from './reliability';
@@ -287,6 +287,32 @@ export async function upsertFormAndMappings(
   return { isNew: !existing, mappingsCreated, mappingsRemoved };
 }
 
+/**
+ * Drops auto-generated mappings the current rules would no longer create (e.g. a
+ * yes/no question once mapped to DestinationCountry, whose answers the CRM rejects).
+ * Admin-created mappings (auto_generated = 0) are never touched. The form's next
+ * changed sync, or a lead from it, re-suggests a correct mapping if one exists.
+ */
+async function pruneStaleAutoMappings(forms: MetaLeadForm[]): Promise<number> {
+  const questionsByForm = new Map(forms.map((f) => [String(f.id), f.questions ?? []]));
+  const auto = await sequelize.query<{ id: number; form_id: string; meta_field_key: string; crm_field_key: string }>(
+    `SELECT id, form_id, meta_field_key, crm_field_key FROM crm_meta_lead_mappings
+     WHERE scope_type = 'FORM' AND auto_generated = 1`,
+    { type: QueryTypes.SELECT },
+  );
+  const stale = auto.filter((m) => {
+    const questions = questionsByForm.get(String(m.form_id));
+    if (!questions) return false; // form not returned by Meta this run - leave it alone
+    const q = questions.find((x) => x?.key && normalizeFieldKey(x.key) === m.meta_field_key);
+    if (!q) return false; // removed questions are handled by upsertFormAndMappings
+    return suggestCrmField(q) !== m.crm_field_key;
+  }).map((m) => m.id);
+  if (!stale.length) return 0;
+  await sequelize.query(`DELETE FROM crm_meta_lead_mappings WHERE id IN (:ids)`, { replacements: { ids: stale } });
+  console.log(`[Meta Sync] removed ${stale.length} auto-mapping(s) the current rules no longer produce`);
+  return stale.length;
+}
+
 /** Key-order-independent JSON (MySQL's JSON column re-orders object keys). */
 function stableJson(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
@@ -336,6 +362,7 @@ export async function syncForms(pageId: string): Promise<{ forms: number; newFor
       { replacements: { ids: unchangedIds }, type: QueryTypes.UPDATE },
     );
   }
+  mappingsRemoved += await pruneStaleAutoMappings(forms);
   return { forms: forms.length, newForms, mappingsCreated, mappingsRemoved, unchanged: unchangedIds.length };
 }
 

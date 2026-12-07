@@ -3,6 +3,7 @@ import { QueryTypes } from 'sequelize';
 import { sequelize, connectDB } from '@/lib/sequelize';
 import { requireAuth, isAuthError } from '@/lib/apiAuth';
 import { getMetaTokenStatus, setMetaPageAccessToken, setMetaConversionsAccessToken } from '@/lib/meta/token-store';
+import { inspectToken, checkMetaTokens } from '@/lib/meta/token-manager';
 
 let dbReady = false;
 async function ensureDB() {
@@ -74,11 +75,34 @@ export async function PUT(request: NextRequest) {
   // Secret fields: only touch them when the form actually sent a new value —
   // an empty/omitted field means "leave the current token alone", not "clear
   // it", since the settings page never round-trips the real token back out.
-  if (body.page_access_token?.trim()) {
-    await setMetaPageAccessToken(body.page_access_token.trim());
+  // A stored token overrides the env one, so never store one Meta rejects (a
+  // partial paste, or a browser autofilling a saved password into the field).
+  const pageToken = body.page_access_token?.trim() || '';
+  const conversionsToken = body.conversions_access_token?.trim() || '';
+  for (const [label, token, requirePage] of [
+    ['Page Access Token', pageToken, true],
+    ['Conversions API Access Token', conversionsToken, false],
+  ] as const) {
+    if (!token) continue;
+    const info = await inspectToken(token);
+    if (!info) {
+      return NextResponse.json({ error: `Could not reach Meta to verify the ${label}. Nothing was saved; try again.` }, { status: 502 });
+    }
+    if (!info.valid) {
+      return NextResponse.json({ error: `Meta rejected the ${label}${info.error ? `: ${info.error}` : ''}. Nothing was saved.` }, { status: 400 });
+    }
+    if (info.appId && process.env.META_APP_ID && info.appId !== process.env.META_APP_ID) {
+      return NextResponse.json({ error: `The ${label} belongs to a different Meta app. Nothing was saved.` }, { status: 400 });
+    }
+    if (requirePage && info.type !== 'PAGE') {
+      return NextResponse.json({ error: `The ${label} is a ${info.type ?? 'non-Page'} token; paste a Page token, or use "Reconnect with Facebook". Nothing was saved.` }, { status: 400 });
+    }
   }
-  if (body.conversions_access_token?.trim()) {
-    await setMetaConversionsAccessToken(body.conversions_access_token.trim());
+  if (pageToken) await setMetaPageAccessToken(pageToken);
+  if (conversionsToken) await setMetaConversionsAccessToken(conversionsToken);
+  if (pageToken || conversionsToken) {
+    // Re-check now so the Facebook Connection card reflects the new token immediately.
+    await checkMetaTokens({ force: true }).catch(() => {});
   }
 
   await sequelize.query(

@@ -90,8 +90,10 @@ export default function MetaSettingsPage() {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...form, ...tokenForm }),
     });
-    setMsg(res.ok ? 'Settings saved.' : 'Failed to save settings.');
-    setTokenForm({ page_access_token: '', conversions_access_token: '' });
+    const data = await res.json().catch(() => ({})) as { error?: string };
+    setMsg(res.ok ? 'Settings saved.' : `Failed to save settings: ${data.error || `HTTP ${res.status}`}`);
+    // Keep what was typed on failure so it can be corrected; clear it once stored.
+    if (res.ok) setTokenForm({ page_access_token: '', conversions_access_token: '' });
     if (res.ok) await loadSettings();
     setSaving(false);
   };
@@ -190,7 +192,10 @@ export default function MetaSettingsPage() {
             </label>
             <input
               type="password"
-              autoComplete="off"
+              autoComplete="new-password"
+              data-1p-ignore
+              data-lpignore="true"
+              spellCheck={false}
               value={tokenForm.page_access_token}
               onChange={e => setTokenForm(p => ({ ...p, page_access_token: e.target.value }))}
               placeholder="•••••••• (leave blank to keep current)"
@@ -208,7 +213,10 @@ export default function MetaSettingsPage() {
             </label>
             <input
               type="password"
-              autoComplete="off"
+              autoComplete="new-password"
+              data-1p-ignore
+              data-lpignore="true"
+              spellCheck={false}
               value={tokenForm.conversions_access_token}
               onChange={e => setTokenForm(p => ({ ...p, conversions_access_token: e.target.value }))}
               placeholder="Falls back to Page Access Token when blank"

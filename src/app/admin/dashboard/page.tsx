@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useApiQuery, errorMessage } from '@/lib/apiQuery';
+import { StatCardsSkeleton, ChartSkeleton, TableSkeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -88,54 +89,33 @@ interface DashboardStats {
   statusBreakdown: Array<{ name: string; value: number }>;
 }
 
+const EMPTY_STATS: DashboardStats = {
+  totalOperations: 0,
+  activeOperations: 0,
+  completedOperations: 0,
+  totalLeads: 0,
+  convertedLeads: 0,
+  pendingTasks: 0,
+  upcomingAppointments: 0,
+  recentActivities: 0,
+  recentLeads: [],
+  branchPerformance: [],
+  topEmployees: [],
+  completionRate: 0,
+  totalEmployees: 0,
+  totalRevenue: 0,
+  totalPaidAmount: 0,
+  totalBalance: 0,
+  monthlyLeads: [],
+  statusBreakdown: [],
+};
+
 export default function Dashboard() {
-  const [stats, setStats] = useState<DashboardStats>({
-    totalOperations: 0,
-    activeOperations: 0,
-    completedOperations: 0,
-    totalLeads: 0,
-    convertedLeads: 0,
-    pendingTasks: 0,
-    upcomingAppointments: 0,
-    recentActivities: 0,
-    recentLeads: [],
-    branchPerformance: [],
-    topEmployees: [],
-    completionRate: 0,
-    totalEmployees: 0,
-    totalRevenue: 0,
-    totalPaidAmount: 0,
-    totalBalance: 0,
-    monthlyLeads: [],
-    statusBreakdown: [],
-  });
-
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetchDashboardData();
-  }, []);
-
-  const fetchDashboardData = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const response = await fetch('/api/admin/dashboard');
-      
-      if (!response.ok) {
-        throw new Error('Failed to fetch dashboard data');
-      }
-      
-      const data = await response.json();
-      setStats(data);
-    } catch (error: any) {
-      console.error('Dashboard fetch error:', error);
-      setError(error.message || 'Failed to load dashboard data');
-    } finally {
-      setLoading(false);
-    }
-  };
+  const dashboardQuery = useApiQuery<DashboardStats>('/api/admin/dashboard');
+  const stats = dashboardQuery.data ?? EMPTY_STATS;
+  const loading = dashboardQuery.isPending && !dashboardQuery.isError;
+  const error = dashboardQuery.error ? errorMessage(dashboardQuery.error, 'Failed to load dashboard data') : null;
+  const fetchDashboardData = () => dashboardQuery.refetch();
 
   return (
     <>
@@ -147,9 +127,14 @@ export default function Dashboard() {
         </div>
 
         {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <div className="animate-spin rounded-full h-12 w-12 border-b-4 border-blue-600"></div>
-            <p className="mt-4 text-gray-600">Loading dashboard...</p>
+          <div className="space-y-6" role="status" aria-busy="true">
+            <span className="sr-only">Loading dashboard…</span>
+            <StatCardsSkeleton />
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <ChartSkeleton />
+              <ChartSkeleton />
+            </div>
+            <TableSkeleton rows={5} toolbar={false} />
           </div>
         ) : error ? (
           <div className="flex items-center justify-center py-12">

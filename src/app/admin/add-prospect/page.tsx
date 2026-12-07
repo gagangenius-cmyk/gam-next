@@ -1,7 +1,11 @@
 'use client'
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react'
+import { useMemo, useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
+import { useApiQuery, useInvalidateApi, apiSend, withParams } from '@/lib/apiQuery'
+import { useDebounce } from '@/hooks/useDebounce'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -62,9 +66,8 @@ interface Prospect {
 }
 
 export default function AddProspectPage() {
-  const [prospects, setProspects] = useState<Prospect[]>([])
-  const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
+  const debouncedSearch = useDebounce(searchTerm, 350)
   const [statusFilter, setStatusFilter] = useState('all')
   const [showAddForm, setShowAddForm] = useState(false)
   const [formData, setFormData] = useState({
@@ -74,32 +77,14 @@ export default function AddProspectPage() {
     remark: '',
     document: null as File | null
   })
+  const invalidate = useInvalidateApi()
 
-  useEffect(() => {
-    fetchProspects()
-  }, [searchTerm, statusFilter])
-
-  const fetchProspects = async () => {
-    setLoading(true)
-    try {
-      const params = new URLSearchParams()
-      if (searchTerm) params.set('search', searchTerm)
-      if (statusFilter !== 'all') params.set('status', statusFilter)
-
-      const response = await fetch(`/api/admin/prospects?${params.toString()}`)
-      if (!response.ok) {
-        throw new Error('Failed to fetch prospects')
-      }
-
-      const result = await response.json()
-      setProspects(result.data || [])
-    } catch (error) {
-      console.error('Error fetching prospects:', error)
-      setProspects([])
-    } finally {
-      setLoading(false)
-    }
-  }
+  const prospectsQuery = useApiQuery<{ data?: Prospect[] }>(
+    withParams('/api/admin/prospects', { search: debouncedSearch, status: statusFilter !== 'all' ? statusFilter : undefined }),
+    { keepPrevious: true },
+  )
+  const prospects = useMemo(() => prospectsQuery.data?.data ?? [], [prospectsQuery.data])
+  const loading = prospectsQuery.isPending && !prospectsQuery.isError
 
   const getStatusBadge = (status: string) => {
     const baseClasses = 'px-2 py-1 text-xs font-medium rounded-full'
@@ -146,37 +131,20 @@ export default function AddProspectPage() {
     }
   }
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    
-    try {
-      // Create FormData for file upload
+  const addMutation = useMutation({
+    mutationFn: (data: typeof formData) => {
       const formDataToSubmit = new FormData()
-      formDataToSubmit.append('agreementNumber', formData.agreementNumber)
-      formDataToSubmit.append('oldNew', formData.oldNew)
-      formDataToSubmit.append('noc', formData.noc)
-      formDataToSubmit.append('remark', formData.remark)
-      if (formData.document) {
-        formDataToSubmit.append('document', formData.document)
+      formDataToSubmit.append('agreementNumber', data.agreementNumber)
+      formDataToSubmit.append('oldNew', data.oldNew)
+      formDataToSubmit.append('noc', data.noc)
+      formDataToSubmit.append('remark', data.remark)
+      if (data.document) {
+        formDataToSubmit.append('document', data.document)
       }
-      
-      // Real API call to add prospect
-      const response = await fetch('/api/admin/prospects', {
-        method: 'POST',
-        body: formDataToSubmit
-      })
-      
-      if (!response.ok) {
-        throw new Error('Failed to add prospect')
-      }
-      
-      const result = await response.json()
-      console.log('Prospect added:', result)
-      
-      // Show success message
+      return apiSend('/api/admin/prospects', 'POST', formDataToSubmit)
+    },
+    onSuccess: () => {
       window.toast.success('Prospect added successfully!')
-      
-      // Reset form
       setFormData({
         agreementNumber: '',
         oldNew: 'new',
@@ -185,23 +153,18 @@ export default function AddProspectPage() {
         document: null
       })
       setShowAddForm(false)
-      
-      // Refresh prospects list
-      fetchProspects()
-    } catch (error) {
-      console.error('Error adding prospect:', error)
-      window.toast.error('Error adding prospect. Please try again.')
-    }
+      return invalidate('/api/admin/prospects')
+    },
+    onError: () => window.toast.error('Error adding prospect. Please try again.'),
+  })
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    addMutation.mutate(formData)
   }
 
   if (loading) {
-    return (
-      <>
-        <div className="flex items-center justify-center h-64">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-        </div>
-      </>
-    )
+    return <PageSkeleton variant="table" label="Loading prospects" />
   }
 
   return (
@@ -407,9 +370,9 @@ export default function AddProspectPage() {
                   >
                     Cancel
                   </Button>
-                  <Button type="submit">
+                  <Button type="submit" disabled={addMutation.isPending}>
                     <Save className="h-4 w-4 mr-2" />
-                    Add Prospect
+                    {addMutation.isPending ? 'Saving…' : 'Add Prospect'}
                   </Button>
                 </div>
               </form>

@@ -3,7 +3,9 @@
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
-import { useState, useEffect } from 'react'
+import { useMemo, useState } from 'react'
+import { useApiQuery, withParams } from '@/lib/apiQuery'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import Layout from '@/components/Layout'
 import { useDebounce } from '@/hooks/useDebounce'
 import { Calendar, Wallet, DollarSign } from 'lucide-react'
@@ -38,8 +40,61 @@ interface PaymentSchedule {
   transactionId?: string
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const toOpportunityPayment = (payment: any): OpportunityPayment => ({
+  id: Number(payment.id || 0),
+  opportunityId: Number(payment.opportunityId || payment.opportunity_id || 0),
+  opportunityName: payment.dmcOpportunity?.opportunityName || payment.opportunityName || `Opportunity ${payment.opportunityId || ''}`.trim(),
+  clientName: payment.clientName || payment.dmcOpportunity?.clientName || 'Not set',
+  totalAmount: String(payment.totalAmount || payment.amount || 0),
+  currency: payment.currency || payment.dmcOpportunity?.currency || 'AED',
+  paymentStructure: payment.paymentStructure || 'full',
+  status: payment.status === 'paid' ? 'completed' : payment.status || 'pending',
+  nextPaymentDue: payment.dueDate || payment.nextPaymentDue || '',
+  totalPaid: String(payment.paidAmount || payment.amount || 0),
+  remainingBalance: String(payment.remainingBalance || 0),
+  paymentSchedule: [],
+  createdDate: payment.createdAt || payment.created || '',
+  lastPaymentDate: payment.paymentDate || payment.lastPaymentDate || undefined,
+  counsilorName: payment.createdEmployee?.name || payment.counsilorName || 'Not set',
+  branchName: payment.branchName || 'Not set'
+})
+
 export default function OpportunityPaymentsPage() {
-  const [opportunityPayments, setOpportunityPayments] = useState<OpportunityPayment[]>([])
+  const [filters, setFilters] = useState({
+    search: '',
+    status: '',
+    paymentStructure: '',
+    branch: '',
+    dateRange: ''
+  })
+  const [showCreateModal, setShowCreateModal] = useState(false)
+  const [selectedOpportunity, setSelectedOpportunity] = useState<OpportunityPayment | null>(null)
+  const [pager, setPagination] = useState({ page: 1, limit: 20 })
+  const debouncedSearch = useDebounce(filters.search, 350)
+
+  const paymentsQuery = useApiQuery<{ data?: unknown[]; pagination?: { total?: number; totalPages?: number } }>(
+    withParams('/api/opportunity-payments', { page: pager.page, limit: pager.limit, status: filters.status, search: debouncedSearch }),
+    { keepPrevious: true },
+  )
+  const pagination = { ...pager, total: paymentsQuery.data?.pagination?.total ?? 0, totalPages: paymentsQuery.data?.pagination?.totalPages ?? 0 }
+  const loading = paymentsQuery.isPending && !paymentsQuery.isError
+  const fetchOpportunityPayments = () => paymentsQuery.refetch()
+
+  // search/status are applied server-side (see the params above);
+  // paymentStructure/branch have no backend equivalent today, so they
+  // narrow whichever page is currently loaded.
+  const opportunityPayments = useMemo(() => {
+    const records = paymentsQuery.data?.data
+    let list = (Array.isArray(records) ? records : []).map(toOpportunityPayment)
+    if (filters.paymentStructure) {
+      list = list.filter(payment => payment.paymentStructure === filters.paymentStructure)
+    }
+    if (filters.branch) {
+      list = list.filter(payment => payment.branchName.toLowerCase().includes(filters.branch.toLowerCase()))
+    }
+    return list
+  }, [paymentsQuery.data, filters.paymentStructure, filters.branch])
   const { sorted: sortedOpportunityPayments, sortKey: oppPaymentSortKey, sortDirection: oppPaymentSortDirection, toggleSort: toggleOppPaymentSort } = useSortableData(
     opportunityPayments,
     {
@@ -52,76 +107,7 @@ export default function OpportunityPaymentsPage() {
       nextPayment: (o) => o.nextPaymentDue,
     },
   )
-  const [loading, setLoading] = useState(true)
-  const [filters, setFilters] = useState({
-    search: '',
-    status: '',
-    paymentStructure: '',
-    branch: '',
-    dateRange: ''
-  })
-  const [showCreateModal, setShowCreateModal] = useState(false)
-  const [selectedOpportunity, setSelectedOpportunity] = useState<OpportunityPayment | null>(null)
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 })
-  const debouncedSearch = useDebounce(filters.search, 350)
 
-  useEffect(() => {
-    fetchOpportunityPayments()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters.status, debouncedSearch, pagination.page, pagination.limit])
-
-  const fetchOpportunityPayments = async () => {
-    setLoading(true)
-    try {
-      const params = new URLSearchParams({
-        page: String(pagination.page),
-        limit: String(pagination.limit),
-      })
-      if (filters.status) params.set('status', filters.status)
-      if (debouncedSearch) params.set('search', debouncedSearch)
-      const response = await fetch(`/api/opportunity-payments?${params.toString()}`)
-      if (!response.ok) throw new Error('Failed to load opportunity payments')
-      const result = await response.json()
-      const records = result.data || []
-      setPagination((prev) => ({ ...prev, total: result.pagination?.total ?? 0, totalPages: result.pagination?.totalPages ?? 0 }))
-      const mappedPayments: OpportunityPayment[] = (Array.isArray(records) ? records : []).map((payment: any) => ({
-        id: Number(payment.id || 0),
-        opportunityId: Number(payment.opportunityId || payment.opportunity_id || 0),
-        opportunityName: payment.dmcOpportunity?.opportunityName || payment.opportunityName || `Opportunity ${payment.opportunityId || ''}`.trim(),
-        clientName: payment.clientName || payment.dmcOpportunity?.clientName || 'Not set',
-        totalAmount: String(payment.totalAmount || payment.amount || 0),
-        currency: payment.currency || payment.dmcOpportunity?.currency || 'AED',
-        paymentStructure: payment.paymentStructure || 'full',
-        status: payment.status === 'paid' ? 'completed' : payment.status || 'pending',
-        nextPaymentDue: payment.dueDate || payment.nextPaymentDue || '',
-        totalPaid: String(payment.paidAmount || payment.amount || 0),
-        remainingBalance: String(payment.remainingBalance || 0),
-        paymentSchedule: [],
-        createdDate: payment.createdAt || payment.created || '',
-        lastPaymentDate: payment.paymentDate || payment.lastPaymentDate || undefined,
-        counsilorName: payment.createdEmployee?.name || payment.counsilorName || 'Not set',
-        branchName: payment.branchName || 'Not set'
-      }))
-
-      // search/status are now applied server-side (see the params above);
-      // paymentStructure/branch have no backend equivalent today, so they
-      // still narrow whichever page is currently loaded.
-      let filteredPayments = mappedPayments
-      if (filters.paymentStructure) {
-        filteredPayments = filteredPayments.filter(payment => payment.paymentStructure === filters.paymentStructure)
-      }
-      if (filters.branch) {
-        filteredPayments = filteredPayments.filter(payment => payment.branchName.toLowerCase().includes(filters.branch.toLowerCase()))
-      }
-
-      setOpportunityPayments(filteredPayments)
-    } catch (error) {
-      console.error('Error fetching opportunity payments:', error)
-      setOpportunityPayments([])
-    } finally {
-      setLoading(false)
-    }
-  }
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'completed':
@@ -199,9 +185,7 @@ export default function OpportunityPaymentsPage() {
   if (loading) {
     return (
       <Layout>
-        <div className="flex items-center justify-center h-64">
-          <div className="text-lg text-gray-500">Loading opportunity payments...</div>
-        </div>
+        <PageSkeleton variant="table" label="Loading opportunity payments" />
       </Layout>
     )
   }
@@ -467,7 +451,7 @@ export default function OpportunityPaymentsPage() {
                 Previous
               </button>
               <button
-                onClick={() => setPagination(prev => ({ ...prev, page: Math.min(prev.totalPages || prev.page, prev.page + 1) }))}
+                onClick={() => setPagination(prev => ({ ...prev, page: Math.min(pagination.totalPages || prev.page, prev.page + 1) }))}
                 disabled={pagination.page >= pagination.totalPages}
                 className="px-3 py-1.5 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
               >

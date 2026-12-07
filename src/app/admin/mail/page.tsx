@@ -1,6 +1,9 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { apiQueryKey, apiSend, errorMessage, useApiQuery, useInvalidateApi, usePageReset, withParams } from '@/lib/apiQuery';
+import { ListSkeleton } from '@/components/ui/skeleton';
 import { useSearchParams } from 'next/navigation';
 import {
   Inbox, Send, Star, Archive, Trash2, RefreshCw, PenSquare, Reply, ReplyAll, Forward, AlertCircle, CheckCircle,
@@ -25,6 +28,19 @@ interface Compose {
   to: string; cc: string; bcc: string; subject: string; body: string; inReplyTo: string | null;
   leadId: number | null; leadName: string | null; files: File[];
 }
+interface MessagesResponse {
+  data?: Row[];
+  pagination?: { total?: number; totalPages?: number };
+  counts?: { inbox_unread: number; starred: number; trash: number; archive: number };
+  mailbox?: MailboxInfo | null;
+  mailboxes?: { id: number; email: string; employee_name: string | null; unread: number }[];
+  readOnly?: boolean;
+}
+const EMPTY_ROWS: Row[] = [];
+const EMPTY_THREAD: never[] = [];
+const EMPTY_COUNTS = { inbox_unread: 0, starred: 0, trash: 0, archive: 0 };
+const EMPTY_MAILBOXES: NonNullable<MessagesResponse['mailboxes']> = [];
+
 interface MailboxInfo { id: number; email: string; imap_host: string | null; last_error: string | null; last_sync_at: string | null; employee_name?: string | null }
 
 const MAX_FILES_BYTES = 4 * 1024 * 1024;
@@ -54,84 +70,80 @@ function HtmlBody({ html }: { html: string }) {
 function MailContent() {
   const params = useSearchParams();
   const [folder, setFolder] = useState<Folder>('inbox');
-  const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const debouncedSearch = useDebounce(search, 350);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [withAttachments, setWithAttachments] = useState(false);
   const [mailboxId, setMailboxId] = useState<number | null>(null);
+  const filterKey = [folder, debouncedSearch, unreadOnly, withAttachments, mailboxId];
+  const [page, setPage] = usePageReset(filterKey);
 
-  const [rows, setRows] = useState<Row[]>([]);
-  const [pagination, setPagination] = useState({ total: 0, totalPages: 0 });
-  const [counts, setCounts] = useState({ inbox_unread: 0, starred: 0, trash: 0, archive: 0 });
-  const [mailbox, setMailbox] = useState<MailboxInfo | null>(null);
-  const [allMailboxes, setAllMailboxes] = useState<{ id: number; email: string; employee_name: string | null; unread: number }[]>([]);
-  const [readOnly, setReadOnly] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [dismissedError, setDismissedError] = useState<unknown>(null);
   const [notice, setNotice] = useState('');
 
-  const [checked, setChecked] = useState<Set<number>>(new Set());
+  // Selection is cleared whenever the folder, search or filters change.
+  const [checkedState, setCheckedState] = useState({ key: JSON.stringify(filterKey), ids: new Set<number>() });
+  const checked = checkedState.key === JSON.stringify(filterKey) ? checkedState.ids : new Set<number>();
+  const setChecked = (next: Set<number> | ((prev: Set<number>) => Set<number>)) =>
+    setCheckedState((prev) => {
+      const key = JSON.stringify(filterKey);
+      const current = prev.key === key ? prev.ids : new Set<number>();
+      return { key, ids: typeof next === 'function' ? next(current) : next };
+    });
   const [openId, setOpenId] = useState<number | null>(null);
-  const [thread, setThread] = useState<ThreadMessage[]>([]);
   const [showHtml, setShowHtml] = useState(true);
 
   const [compose, setCompose] = useState<Compose | null>(
     params.get('to') ? { ...emptyCompose(), to: params.get('to') || '', leadId: Number(params.get('leadId')) || null } : null,
   );
   const [showCcBcc, setShowCcBcc] = useState(false);
-  const [sending, setSending] = useState(false);
   const [leadQuery, setLeadQuery] = useState('');
-  const [leadResults, setLeadResults] = useState<{ id: number; name: string; email: string }[]>([]);
+  const debouncedLeadQuery = useDebounce(leadQuery.trim(), 300);
   const fileInput = useRef<HTMLInputElement>(null);
+  const queryClient = useQueryClient();
+  const invalidate = useInvalidateApi();
 
-  const load = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const qs = new URLSearchParams({ folder, page: String(page) });
-      if (debouncedSearch) qs.set('q', debouncedSearch);
-      if (unreadOnly) qs.set('unread', '1');
-      if (withAttachments) qs.set('attachments', '1');
-      if (mailboxId) qs.set('mailboxId', String(mailboxId));
-      if (params.get('leadId') && !compose) qs.set('leadId', params.get('leadId') as string);
-      const res = await fetch(`/api/mail/messages?${qs}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to load mail');
-      setRows(json.data || []);
-      setPagination({ total: json.pagination?.total || 0, totalPages: json.pagination?.totalPages || 0 });
-      setCounts(json.counts || { inbox_unread: 0, starred: 0, trash: 0, archive: 0 });
-      setMailbox(json.mailbox);
-      setAllMailboxes(json.mailboxes || []);
-      setReadOnly(Boolean(json.readOnly));
-      setError('');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load mail');
-    } finally {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folder, page, debouncedSearch, unreadOnly, withAttachments, mailboxId]);
+  // ?leadId= filters the list to that lead, unless the page was opened to
+  // compose a new message to the lead (?to=...&leadId=...).
+  const leadFilter = params.get('to') ? null : params.get('leadId');
+  const messagesUrl = withParams('/api/mail/messages', {
+    folder,
+    page,
+    q: debouncedSearch,
+    unread: unreadOnly ? '1' : undefined,
+    attachments: withAttachments ? '1' : undefined,
+    mailboxId,
+    leadId: leadFilter,
+  });
+  const messagesQuery = useApiQuery<MessagesResponse>(messagesUrl, { keepPrevious: true });
+  const rows = messagesQuery.data?.data ?? EMPTY_ROWS;
+  const pagination = { total: messagesQuery.data?.pagination?.total || 0, totalPages: messagesQuery.data?.pagination?.totalPages || 0 };
+  const counts = messagesQuery.data?.counts ?? EMPTY_COUNTS;
+  const mailbox = messagesQuery.data?.mailbox ?? null;
+  const allMailboxes = messagesQuery.data?.mailboxes ?? EMPTY_MAILBOXES;
+  const readOnly = Boolean(messagesQuery.data?.readOnly);
+  const loading = messagesQuery.isPending && !messagesQuery.isError;
+  const refreshList = () => invalidate('/api/mail/messages');
 
-  useEffect(() => { load(); }, [load]);
-  useEffect(() => { setPage(1); setChecked(new Set()); }, [folder, debouncedSearch, unreadOnly, withAttachments, mailboxId]);
+
   useEffect(() => { document.title = counts.inbox_unread > 0 ? `(${counts.inbox_unread}) Mail` : 'Mail'; }, [counts.inbox_unread]);
 
+  const canSync = !readOnly && Boolean(mailbox?.imap_host);
   const sync = useCallback(async (silent = false) => {
-    if (readOnly || !mailbox?.imap_host) return;
+    if (!canSync) return;
     if (!silent) setSyncing(true);
     try {
-      const res = await fetch('/api/mail/sync', { method: 'POST' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Sync failed');
+      const json = await apiSend<{ fetched?: number }>('/api/mail/sync', 'POST');
       if (!silent) setNotice(json.fetched ? `${json.fetched} new message(s)` : 'You are up to date');
-      if (json.fetched || !silent) await load(true);
+      if (json.fetched || !silent) await invalidate('/api/mail/messages');
     } catch (e) {
-      if (!silent) setError(e instanceof Error ? e.message : 'Sync failed');
+      if (!silent) setActionError(errorMessage(e, 'Sync failed'));
     } finally {
       if (!silent) setSyncing(false);
     }
-  }, [readOnly, mailbox?.imap_host, load]);
+  }, [canSync, invalidate]);
 
   // Background refresh while the tab is open and visible.
   useEffect(() => {
@@ -139,37 +151,52 @@ function MailContent() {
     return () => clearInterval(timer);
   }, [sync]);
 
-  useEffect(() => {
-    if (leadQuery.trim().length < 2) { setLeadResults([]); return; }
-    const t = setTimeout(async () => {
-      const res = await fetch(`/api/mail/leads?q=${encodeURIComponent(leadQuery)}`);
-      if (res.ok) setLeadResults((await res.json()).data || []);
-    }, 300);
-    return () => clearTimeout(t);
-  }, [leadQuery]);
+  const leadSearch = useApiQuery<{ data?: { id: number; name: string; email: string }[] }>(
+    debouncedLeadQuery.length >= 2 ? withParams('/api/mail/leads', { q: debouncedLeadQuery }) : null,
+  );
+  const leadResults = leadQuery.trim().length >= 2 ? leadSearch.data?.data ?? [] : [];
 
-  const openThread = async (row: Row) => {
-    setOpenId(row.id);
-    const res = await fetch(`/api/mail/messages/${row.id}`);
-    const json = await res.json();
-    if (res.ok) {
-      setThread(json.data);
-      if (!readOnly && !row.is_read) {
-        setRows((prev) => prev.map((r) => (r.id === row.id ? { ...r, is_read: 1 } : r)));
-        setCounts((c) => ({ ...c, inbox_unread: Math.max(0, c.inbox_unread - 1) }));
-      }
-    } else setError(json.error || 'Failed to open message');
+  const threadQuery = useApiQuery<{ data: ThreadMessage[] }>(openId ? `/api/mail/messages/${openId}` : null);
+  const thread = (openId && threadQuery.data?.data) || EMPTY_THREAD;
+
+  // Load failures show in the banner until dismissed (or the next failure).
+  const queryError =
+    messagesQuery.error && messagesQuery.error !== dismissedError ? { e: messagesQuery.error, msg: 'Failed to load mail' }
+    : threadQuery.error && threadQuery.error !== dismissedError ? { e: threadQuery.error, msg: 'Failed to open message' }
+    : null;
+  const error = actionError || (queryError ? errorMessage(queryError.e, queryError.msg) : '');
+  const setError = (message: string) => {
+    setActionError(message);
+    if (!message && queryError) setDismissedError(queryError.e);
   };
+
+  const openThread = (row: Row) => {
+    setOpenId(row.id);
+    if (!readOnly && !row.is_read) {
+      // Opening marks the message read on the server; show it straight away.
+      queryClient.setQueryData<MessagesResponse>(apiQueryKey(messagesUrl), (prev) =>
+        prev && {
+          ...prev,
+          data: (prev.data || []).map((r) => (r.id === row.id ? { ...r, is_read: 1 } : r)),
+          counts: prev.counts && { ...prev.counts, inbox_unread: Math.max(0, prev.counts.inbox_unread - 1) },
+        },
+      );
+    }
+  };
+  const closeThread = () => setOpenId(null);
 
   const act = async (ids: number[], action: string, extra: Record<string, unknown> = {}) => {
     if (!ids.length || readOnly) return;
     if (action === 'purge' && !window.confirm(`Permanently delete ${ids.length} message(s)? This cannot be undone.`)) return;
-    const res = await fetch('/api/mail/messages', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, action, ...extra }) });
-    const json = await res.json();
-    if (!res.ok) { setError(json.error || 'Action failed'); return; }
+    try {
+      await apiSend('/api/mail/messages', 'PATCH', { ids, action, ...extra });
+    } catch (e) {
+      setActionError(errorMessage(e, 'Action failed'));
+      return;
+    }
     setChecked(new Set());
-    if (['archive', 'trash', 'restore', 'purge'].includes(action) && openId && ids.includes(openId)) { setOpenId(null); setThread([]); }
-    await load(true);
+    if (['archive', 'trash', 'restore', 'purge'].includes(action) && openId && ids.includes(openId)) closeThread();
+    await refreshList();
   };
 
   const toggleCheck = (id: number) => setChecked((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -205,29 +232,28 @@ function MailContent() {
     setShowCcBcc(false);
   };
 
-  const send = async () => {
-    if (!compose) return;
-    setSending(true);
-    setError('');
-    try {
+  const sendMutation = useMutation({
+    mutationFn: (draft: Compose) => {
       const form = new FormData();
-      (['to', 'cc', 'bcc', 'subject', 'body'] as const).forEach((k) => form.set(k, compose[k]));
-      if (compose.inReplyTo) form.set('inReplyTo', compose.inReplyTo);
-      if (compose.leadId) form.set('leadId', String(compose.leadId));
-      compose.files.forEach((f) => form.append('files', f));
-      const res = await fetch('/api/mail/send', { method: 'POST', body: form });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to send');
+      (['to', 'cc', 'bcc', 'subject', 'body'] as const).forEach((k) => form.set(k, draft[k]));
+      if (draft.inReplyTo) form.set('inReplyTo', draft.inReplyTo);
+      if (draft.leadId) form.set('leadId', String(draft.leadId));
+      draft.files.forEach((f) => form.append('files', f));
+      return apiSend('/api/mail/send', 'POST', form);
+    },
+    onMutate: () => setActionError(''),
+    onSuccess: () => {
       setCompose(null);
       setShowCcBcc(false);
       setNotice('Email sent');
-      await load(true);
-      if (openId) openThread({ id: openId, is_read: 1 } as Row);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to send');
-    } finally {
-      setSending(false);
-    }
+      // Refreshes the list and the open thread (both live under /api/mail/messages).
+      return refreshList();
+    },
+    onError: (e) => setActionError(errorMessage(e, 'Failed to send')),
+  });
+  const sending = sendMutation.isPending;
+  const send = () => {
+    if (compose) sendMutation.mutate(compose);
   };
 
   const field = 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm';
@@ -253,7 +279,7 @@ function MailContent() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {allMailboxes.length > 0 && (
-            <select value={mailboxId ?? ''} onChange={(e) => { setMailboxId(e.target.value ? Number(e.target.value) : null); setOpenId(null); setThread([]); }} className="rounded-lg border border-gray-300 px-3 py-2 text-sm">
+            <select value={mailboxId ?? ''} onChange={(e) => { setMailboxId(e.target.value ? Number(e.target.value) : null); closeThread(); }} className="rounded-lg border border-gray-300 px-3 py-2 text-sm">
               <option value="">My mailbox</option>
               {allMailboxes.map((m) => <option key={m.id} value={m.id}>{m.employee_name || m.email} ({m.unread} unread)</option>)}
             </select>
@@ -279,7 +305,7 @@ function MailContent() {
           {FOLDERS.map(({ key, label, icon: Icon }) => {
             const badge = key === 'inbox' ? counts.inbox_unread : key === 'starred' ? counts.starred : key === 'archive' ? counts.archive : key === 'trash' ? counts.trash : 0;
             return (
-              <button key={key} onClick={() => { setFolder(key); setOpenId(null); setThread([]); }} className={`flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm ${folder === key ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 shadow hover:bg-gray-50'}`}>
+              <button key={key} onClick={() => { setFolder(key); closeThread(); }} className={`flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm ${folder === key ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 shadow hover:bg-gray-50'}`}>
                 <span className="flex items-center gap-2"><Icon className="h-4 w-4" /> {label}</span>
                 {badge > 0 && <span className={`rounded-full px-1.5 text-xs ${folder === key ? 'bg-white/90 text-blue-700' : 'bg-gray-100 text-gray-600'}`}>{badge}</span>}
               </button>
@@ -319,7 +345,7 @@ function MailContent() {
             </div>
           </div>
           <div className="max-h-[65vh] overflow-y-auto">
-            {loading ? <div className="p-6 text-sm text-gray-500">Loading…</div> : rows.length === 0 ? (
+            {loading ? <ListSkeleton rows={8} label="Loading mail" /> : rows.length === 0 ? (
               <div className="p-8 text-center text-sm text-gray-500">No messages in {title?.toLowerCase()}.</div>
             ) : rows.map((r) => (
               <div key={r.id} className={`flex gap-2 border-b border-gray-100 px-3 py-2.5 hover:bg-gray-50 ${openId === r.id ? 'bg-blue-50' : ''}`}>
@@ -391,7 +417,7 @@ function MailContent() {
                     <>
                       <input value={leadQuery} onChange={(e) => setLeadQuery(e.target.value)} placeholder="Link to a lead (name, email, phone, ID)…" className="w-72 rounded-lg border border-gray-300 px-2.5 py-1.5" />
                       {leadResults.map((l) => (
-                        <button key={l.id} onClick={() => { act(thread.map((t) => t.id), 'link', { leadId: l.id }); setLeadQuery(''); setLeadResults([]); }} className="rounded-full bg-gray-100 px-2.5 py-1 hover:bg-gray-200">#{l.id} {l.name}</button>
+                        <button key={l.id} onClick={() => { act(thread.map((t) => t.id), 'link', { leadId: l.id }); setLeadQuery(''); }} className="rounded-full bg-gray-100 px-2.5 py-1 hover:bg-gray-200">#{l.id} {l.name}</button>
                       ))}
                     </>
                   )}

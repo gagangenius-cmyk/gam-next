@@ -1,6 +1,8 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { apiSend, errorMessage, useInvalidateApi } from '@/lib/apiQuery';
 import { Upload, Download, ShieldAlert } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -32,8 +34,27 @@ interface ImportResult {
 export default function BulkLeadUploadPage() {
   const { token, hasPermission } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
+  const invalidate = useInvalidateApi();
+
+  const importMutation = useMutation({
+    mutationFn: (fileData: string) =>
+      apiSend<ImportResult>('/api/leads/bulk-upload', 'POST', { fileData }, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      }),
+    onMutate: () => setResult(null),
+    onSuccess: (data) => {
+      setResult(data);
+      if (data.message) window.toast.info(data.message);
+      // New leads show up in every lead list and on the dashboards.
+      return invalidate('/api/leads', '/api/dashboard', '/api/admin/dashboard');
+    },
+    onError: (error) => window.toast.error(errorMessage(error, 'Error importing leads')),
+    onSettled: () => {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    },
+  });
+  const uploading = importMutation.isPending;
 
   if (!hasPermission('leads.bulk_upload')) {
     return (
@@ -65,38 +86,13 @@ export default function BulkLeadUploadPage() {
       return;
     }
 
-    setUploading(true);
-    setResult(null);
-    try {
-      const reader = new FileReader();
-      reader.onload = async (e) => {
-        const base64 = (e.target?.result as string).split(',')[1];
-        try {
-          const response = await fetch('/api/leads/bulk-upload', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-            body: JSON.stringify({ fileData: base64 }),
-          });
-          const data = await response.json();
-          if (response.ok) {
-            setResult(data);
-            window.toast.info(data.message);
-          } else {
-            window.toast.error(data?.error || 'Error importing leads');
-          }
-        } finally {
-          setUploading(false);
-          if (fileInputRef.current) fileInputRef.current.value = '';
-        }
-      };
-      reader.readAsDataURL(file);
-    } catch (error) {
-      console.error('Error importing leads:', error);
-      setUploading(false);
-    }
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const base64 = (e.target?.result as string).split(',')[1];
+      importMutation.mutate(base64);
+    };
+    reader.onerror = () => window.toast.error('Could not read the selected file');
+    reader.readAsDataURL(file);
   };
 
   return (

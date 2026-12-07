@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useApiQuery, withParams, errorMessage } from '@/lib/apiQuery';
+import { PanelLoader, TableSkeleton } from '@/components/ui/skeleton';
 import { ArcElement, Chart as ChartJS, Legend, Tooltip } from 'chart.js';
 import { Pie } from 'react-chartjs-2';
 import { ArrowDown, ArrowUp, ChevronsUpDown, Download, Loader2, Search, X } from 'lucide-react';
@@ -241,52 +243,42 @@ export default function MarketingLeadsDashboard() {
   const [edate, setEdate] = useState(todayIso());
   const [branch, setBranch] = useState('');
   const [applied, setApplied] = useState({ sdate: todayIso(), edate: todayIso(), branch: '' });
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [formError, setFormError] = useState('');
   const [tab, setTab] = useState<TabKey>('quality');
-  const [detail, setDetail] = useState<{ source: string; leads: DetailLead[] | null } | null>(null);
+  const [detailSource, setDetailSource] = useState<{ source: string; sourceId: string | number } | null>(null);
 
-  const load = useCallback(async (filters: { sdate: string; edate: string; branch: string }) => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({ sdate: filters.sdate, edate: filters.edate });
-      if (filters.branch) params.set('branch', filters.branch);
-      const res = await fetch(`/api/admin/marketing-leads-dashboard?${params.toString()}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to load the leads dashboard');
-      setData(json);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load the leads dashboard');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const dashboardQuery = useApiQuery<DashboardData>(
+    withParams('/api/admin/marketing-leads-dashboard', { sdate: applied.sdate, edate: applied.edate, branch: applied.branch }),
+    { keepPrevious: true },
+  );
+  const data = dashboardQuery.data ?? null;
+  const loading = dashboardQuery.isFetching;
 
-  useEffect(() => { load(applied); }, [applied, load]);
+  const detailQuery = useApiQuery<{ leads?: DetailLead[] }>(
+    detailSource
+      ? withParams('/api/admin/marketing-leads-dashboard', { sdate: applied.sdate, edate: applied.edate, branch: applied.branch, sourceId: detailSource.sourceId })
+      : null,
+  );
+  const detail = detailSource
+    ? { source: detailSource.source, leads: detailQuery.data ? detailQuery.data.leads ?? [] : detailQuery.isError ? [] : null }
+    : null;
+
+  const error =
+    formError ||
+    (dashboardQuery.error ? errorMessage(dashboardQuery.error, 'Failed to load the leads dashboard') : '') ||
+    (detailSource && detailQuery.error ? errorMessage(detailQuery.error, 'Failed to load leads') : '');
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (edate < sdate) { setError('End date cannot be before the start date'); return; }
+    if (edate < sdate) { setFormError('End date cannot be before the start date'); return; }
+    setFormError('');
     setApplied({ sdate, edate, branch });
   };
 
-  const openSource = async (row: Row) => {
+  const openSource = (row: Row) => {
     const sourceId = row.__sourceId;
     if (!sourceId) return;
-    setDetail({ source: String(row.name), leads: null });
-    try {
-      const params = new URLSearchParams({ sdate: applied.sdate, edate: applied.edate, sourceId: String(sourceId) });
-      if (applied.branch) params.set('branch', applied.branch);
-      const res = await fetch(`/api/admin/marketing-leads-dashboard?${params.toString()}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to load leads');
-      setDetail({ source: String(row.name), leads: json.leads || [] });
-    } catch (err) {
-      setDetail(null);
-      setError(err instanceof Error ? err.message : 'Failed to load leads');
-    }
+    setDetailSource({ source: String(row.name), sourceId });
   };
 
   const withAmounts = Boolean(applied.branch);
@@ -365,7 +357,7 @@ export default function MarketingLeadsDashboard() {
         </div>
         <div className="p-4 sm:p-5">
           {loading && !data ? (
-            <div className="flex items-center justify-center gap-2 py-16 text-[var(--cmg-muted)]"><Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> Loading</div>
+            <TableSkeleton rows={8} columns={7} toolbar={false} label="Loading leads dashboard" />
           ) : active ? (
             <ReportTable
               key={`${tab}-${applied.sdate}-${applied.edate}-${applied.branch}`}
@@ -387,15 +379,15 @@ export default function MarketingLeadsDashboard() {
       )}
 
       {detail && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label={`Leads from ${detail.source}`} onClick={() => setDetail(null)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label={`Leads from ${detail.source}`} onClick={() => setDetailSource(null)}>
           <div className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[var(--cmg-border)] bg-[var(--cmg-surface)] shadow-xl" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-[var(--cmg-border)] px-5 py-4">
               <h2 className="font-semibold text-[var(--cmg-ink)]">{detail.source} · {formatDmy(applied.sdate)} to {formatDmy(applied.edate)}</h2>
-              <button type="button" onClick={() => setDetail(null)} aria-label="Close" className="rounded-md p-1 text-[var(--cmg-muted)] hover:text-[var(--cmg-ink)]"><X className="h-5 w-5" aria-hidden="true" /></button>
+              <button type="button" onClick={() => setDetailSource(null)} aria-label="Close" className="rounded-md p-1 text-[var(--cmg-muted)] hover:text-[var(--cmg-ink)]"><X className="h-5 w-5" aria-hidden="true" /></button>
             </div>
             <div className="overflow-auto p-5">
               {detail.leads === null ? (
-                <div className="flex items-center justify-center gap-2 py-10 text-[var(--cmg-muted)]"><Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> Loading</div>
+                <PanelLoader label="Loading leads" />
               ) : (
                 <table className="w-full min-w-[560px] border-collapse text-sm">
                   <thead>

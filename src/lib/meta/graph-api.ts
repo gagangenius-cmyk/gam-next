@@ -1,5 +1,6 @@
 import type { MetaRawLead, MetaCampaign, MetaLeadForm } from './types';
-import { getMetaPageAccessToken } from './token-store';
+import { getMetaPageAccessToken, getMetaAdsAccessTokenCandidates } from './token-store';
+import { isTokenError } from './reliability';
 
 function apiVersion(): string {
   return process.env.META_GRAPH_API_VERSION || 'v21.0';
@@ -47,25 +48,37 @@ export async function fetchFormName(formId: string): Promise<string | null> {
 /** Fetches campaign info from Meta Marketing API */
 export async function fetchCampaigns(adAccountId: string): Promise<MetaCampaign[]> {
   const fields = 'id,name,status,objective,daily_budget,lifetime_budget,insights{spend,impressions,clicks}';
-  const results: MetaCampaign[] = [];
-  // The Marketing API rejects Page tokens, so prefer a user/system-user token with ads_read.
-  const token = process.env.META_ADS_ACCESS_TOKEN || (await getMetaPageAccessToken());
-  let nextUrl: string | null =
-    `${BASE}/${apiVersion()}/act_${adAccountId}/campaigns?fields=${fields}&limit=100&access_token=${token}`;
+  const candidates = await getMetaAdsAccessTokenCandidates();
+  if (!candidates.length) throw new Error('No Meta access token configured for the Marketing API');
 
-  // Handle pagination
-  while (nextUrl) {
-    const res = await fetch(nextUrl, { signal: AbortSignal.timeout(20_000) });
-    if (!res.ok) {
-      const err = await res.text().catch(() => '');
-      throw new Error(`Meta Marketing API error ${res.status}: ${err}`);
+  // Try each token in turn (renewable user token, META_ADS_ACCESS_TOKEN, Page token):
+  // an expired/revoked one falls through to the next instead of failing the sync.
+  let lastError = '';
+  for (const token of candidates) {
+    const results: MetaCampaign[] = [];
+    let nextUrl: string | null =
+      `${BASE}/${apiVersion()}/act_${adAccountId}/campaigns?fields=${fields}&limit=100&access_token=${encodeURIComponent(token)}`;
+    let tokenRejected = false;
+
+    while (nextUrl) {
+      const res = await fetch(nextUrl, { signal: AbortSignal.timeout(20_000) });
+      if (!res.ok) {
+        const err = await res.text().catch(() => '');
+        // Bad token, or a token without access to this ad account (#10/#100/#200/#294): try the next one.
+        if (isTokenError(res.status, err) || /"code"\s*:\s*(10|100|200|294)\b/.test(err)) {
+          tokenRejected = true;
+          lastError = `Meta Marketing API error ${res.status}: ${err.slice(0, 300)}`;
+          break;
+        }
+        throw new Error(`Meta Marketing API error ${res.status}: ${err}`);
+      }
+      const data = await res.json() as { data: MetaCampaign[]; paging?: { next?: string } };
+      results.push(...(data.data ?? []));
+      nextUrl = data.paging?.next ?? null;
     }
-    const data = await res.json() as { data: MetaCampaign[]; paging?: { next?: string } };
-    results.push(...(data.data ?? []));
-    nextUrl = data.paging?.next ?? null;
+    if (!tokenRejected) return results;
   }
-
-  return results;
+  throw new Error(`Every configured Meta token was rejected. ${lastError}`);
 }
 
 /** Verifies the configured access token is valid */
@@ -89,7 +102,7 @@ export async function testMetaConnection(): Promise<{ ok: boolean; message: stri
 
 const FORM_FIELDS = 'id,name,status,locale,created_time,questions{key,label,type}';
 
-async function graphJson<T>(url: string, init?: RequestInit): Promise<T> {
+export async function graphJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { signal: AbortSignal.timeout(20_000), ...init });
   const text = await res.text().catch(() => '');
   if (!res.ok) throw new Error(`Meta Graph API error ${res.status}: ${text.slice(0, 300)}`);
@@ -232,21 +245,26 @@ export interface MetaAdDetails {
  */
 export async function fetchAdDetails(adId: string): Promise<MetaAdDetails | null> {
   try {
-    const token = process.env.META_ADS_ACCESS_TOKEN || (await getMetaPageAccessToken());
-    const url = `${BASE}/${apiVersion()}/${encodeURIComponent(adId)}?fields=name,adset{name},campaign{id,name}&access_token=${token}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-    if (!res.ok) return null;
-    const data = await res.json() as {
-      name?: string;
-      adset?: { name?: string };
-      campaign?: { id?: string; name?: string };
-    };
-    return {
-      adName: data.name ?? null,
-      adsetName: data.adset?.name ?? null,
-      campaignId: data.campaign?.id ?? null,
-      campaignName: data.campaign?.name ?? null,
-    };
+    for (const token of await getMetaAdsAccessTokenCandidates()) {
+      const url = `${BASE}/${apiVersion()}/${encodeURIComponent(adId)}?fields=name,adset{name},campaign{id,name}&access_token=${encodeURIComponent(token)}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) {
+        if (isTokenError(res.status, await res.text().catch(() => ''))) continue; // try the next token
+        return null;
+      }
+      const data = await res.json() as {
+        name?: string;
+        adset?: { name?: string };
+        campaign?: { id?: string; name?: string };
+      };
+      return {
+        adName: data.name ?? null,
+        adsetName: data.adset?.name ?? null,
+        campaignId: data.campaign?.id ?? null,
+        campaignName: data.campaign?.name ?? null,
+      };
+    }
+    return null;
   } catch {
     return null;
   }

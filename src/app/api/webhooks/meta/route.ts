@@ -1,10 +1,14 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import crypto from 'crypto';
 import { QueryTypes } from 'sequelize';
 import { sequelize, connectDB } from '@/lib/sequelize';
 import { validateWebhookSignature, webhookEventHash, extractLeadgenChanges } from '@/lib/meta/webhook';
 import { processWebhookEvent } from '@/lib/meta/processor';
 import type { MetaWebhookPayload } from '@/lib/meta/types';
+
+// Processing runs in after() and is bounded by this; the 5-minute recovery sweep
+// (src/lib/meta/processor.ts recoverMetaPipeline) finishes anything it cannot.
+export const maxDuration = 60;
 
 let dbReady = false;
 async function ensureDB() {
@@ -40,8 +44,10 @@ export async function GET(request: NextRequest) {
  * POST /api/webhooks/meta
  * Receives lead gen event notifications from Meta.
  * - Validates HMAC-SHA256 signature
- * - Stores raw event immediately so no lead is lost
- * - Returns 200 immediately, then processes asynchronously
+ * - Stores the raw event before answering. If that fails we answer 500 so Meta
+ *   re-sends the notification instead of the lead being lost.
+ * - Returns 200, then processes in after() - unlike a bare fire-and-forget promise,
+ *   after() keeps a serverless function alive until the work finishes.
  */
 export async function POST(request: NextRequest) {
   // Read raw body BEFORE any parsing — needed for HMAC verification
@@ -70,10 +76,16 @@ export async function POST(request: NextRequest) {
     return new NextResponse('OK', { status: 200 });
   }
 
-  await ensureDB();
+  try {
+    await ensureDB();
+  } catch (err) {
+    console.error('[Meta Webhook] Database unavailable, asking Meta to retry:', err);
+    return new NextResponse('Temporarily unavailable', { status: 503 });
+  }
 
   // Persist each leadgen change as a separate webhook event before returning
   const eventIds: number[] = [];
+  let storeFailed = false;
 
   for (const change of changes) {
     const hash = webhookEventHash(change.leadgenId + rawBody);
@@ -101,29 +113,29 @@ export async function POST(request: NextRequest) {
         }
       ) as unknown as [[number, number]];
 
+      // insertId 0 = INSERT IGNORE hit the unique hash: Meta re-sent an event we already have.
       if (insertId > 0) {
         eventIds.push(insertId);
       }
     } catch (err) {
-      // Log but don't fail — Meta expects 200 even on partial failures
-      console.error('[Meta Webhook] Failed to store event:', err);
+      storeFailed = true;
+      console.error(`[Meta Webhook] Failed to store leadgen ${change.leadgenId}:`, err);
     }
   }
 
-  // Return 200 immediately so Meta doesn't retry
-  // Process leads asynchronously (fire-and-forget with error capture)
   if (eventIds.length > 0) {
-    // Use setImmediate to avoid blocking the response
-    const processAll = async () => {
+    after(async () => {
       for (const id of eventIds) {
         await processWebhookEvent(id).catch(err =>
-          console.error(`[Meta Webhook] Async processing failed for event ${id}:`, err)
+          console.error(`[Meta Webhook] Processing failed for event ${id}:`, err)
         );
       }
-    };
-    // Fire-and-forget; Node.js keeps the event loop alive for in-flight promises
-    processAll().catch(err => console.error('[Meta Webhook] Batch processing error:', err));
+    });
   }
+
+  // A lead we could not even store would be lost on a 200. Meta re-sends a failed
+  // notification, and the events already stored dedupe on their hash.
+  if (storeFailed) return new NextResponse('Could not store event', { status: 500 });
 
   return new NextResponse('OK', { status: 200 });
 }

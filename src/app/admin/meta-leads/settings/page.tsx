@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import AutoSyncPanel from './AutoSyncPanel';
+import MetaConnectionCard from './MetaConnectionCard';
 import { Save, CheckCircle, XCircle, Zap, Activity } from 'lucide-react';
 
 interface Settings {
@@ -128,6 +129,8 @@ export default function MetaSettingsPage() {
           {msg}
         </div>
       )}
+
+      <MetaConnectionCard />
 
       {/* Env Status */}
       <div className="rounded-xl border border-gray-200 bg-white p-5 space-y-3">

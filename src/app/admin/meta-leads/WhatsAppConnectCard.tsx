@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageCircle, CheckCircle, AlertTriangle, Loader2 } from 'lucide-react';
+import { loadFacebookSdk } from '@/lib/facebookSdk';
 
 interface SignupConfig {
   configured: boolean;
@@ -26,40 +27,7 @@ interface SignupResponse {
   phones?: SignupPhone[];
 }
 
-type FbLoginResponse = { authResponse?: { code?: string } | null };
-type FbSdk = {
-  init: (options: Record<string, unknown>) => void;
-  login: (callback: (response: FbLoginResponse) => void, options: Record<string, unknown>) => void;
-};
-
-declare global {
-  interface Window {
-    FB?: FbSdk;
-    fbAsyncInit?: () => void;
-  }
-}
-
 const FACEBOOK_ORIGINS = new Set(['https://www.facebook.com', 'https://web.facebook.com']);
-const SDK_URL = 'https://connect.facebook.net/en_US/sdk.js';
-
-function loadFacebookSdk(appId: string, version: string): Promise<FbSdk> {
-  return new Promise((resolve, reject) => {
-    const init = () => {
-      if (!window.FB) return reject(new Error('Facebook SDK did not load'));
-      window.FB.init({ appId, autoLogAppEvents: true, xfbml: false, version });
-      resolve(window.FB);
-    };
-    if (window.FB) return init();
-    window.fbAsyncInit = init;
-    const script = document.createElement('script');
-    script.src = SDK_URL;
-    script.async = true;
-    script.defer = true;
-    script.crossOrigin = 'anonymous';
-    script.onerror = () => reject(new Error('Could not load the Facebook SDK (blocked by an ad blocker?)'));
-    document.body.appendChild(script);
-  });
-}
 
 export default function WhatsAppConnectCard() {
   const [config, setConfig] = useState<SignupConfig | null>(null);

@@ -1,4 +1,4 @@
-import { retryFailedDeliveries } from '@/lib/meta/processor';
+import { retryFailedDeliveries, recoverMetaPipeline } from '@/lib/meta/processor';
 import { retryFailedCtwaLeads } from '@/lib/meta/ctwa-leads';
 import { withCronRunLog } from '@/lib/cronRunLog';
 
@@ -49,6 +49,11 @@ export async function startMetaLeadsRetryCron() {
   const task = cron.schedule(
     SCHEDULE_EXPRESSION,
     async () => {
+      try {
+        await withCronRunLog('meta_pipeline_recovery', () => recoverMetaPipeline());
+      } catch (error) {
+        console.error('Meta pipeline recovery failed:', error);
+      }
       try {
         const result = await withCronRunLog('meta_leads_retry', () => retryFailedDeliveries());
         if (result.processed > 0 || result.errors > 0) {

@@ -84,6 +84,44 @@ export async function setMetaConversionsAccessToken(plainToken: string): Promise
   invalidateCache();
 }
 
+/**
+ * Long-lived *user* token kept only so the Page token can be re-derived and the
+ * ads API keeps working (see token-manager.ts). Read on its own so a database that
+ * has not run the token-lifecycle migration yet simply has "no user token".
+ */
+export async function getMetaUserAccessToken(): Promise<string | null> {
+  try {
+    const [row] = await sequelize.query<{ t: string | null }>(
+      `SELECT user_access_token_encrypted AS t FROM crm_meta_settings WHERE id = 1 LIMIT 1`,
+      { type: QueryTypes.SELECT },
+    );
+    return row?.t ? decryptSecret(row.t) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function setMetaUserAccessToken(plainToken: string): Promise<void> {
+  await sequelize.query(
+    `UPDATE crm_meta_settings SET user_access_token_encrypted = :token, token_updated_at = NOW() WHERE id = 1`,
+    { replacements: { token: encryptSecret(plainToken) }, type: QueryTypes.UPDATE },
+  );
+}
+
+/**
+ * Tokens to try for the Marketing API, best first: the renewable user token, the
+ * META_ADS_ACCESS_TOKEN env var, then the Page token. Callers fall through to the
+ * next one when Meta rejects a token, so one dead token never stops the sync.
+ */
+export async function getMetaAdsAccessTokenCandidates(): Promise<string[]> {
+  const out: string[] = [];
+  const user = await getMetaUserAccessToken();
+  if (user) out.push(user);
+  if (process.env.META_ADS_ACCESS_TOKEN) out.push(process.env.META_ADS_ACCESS_TOKEN);
+  try { out.push(await getMetaPageAccessToken()); } catch { /* no page token configured */ }
+  return [...new Set(out)];
+}
+
 export interface MetaTokenStatus {
   pageTokenSource: 'database' | 'env' | 'missing';
   conversionsTokenSource: 'database' | 'env' | 'missing';

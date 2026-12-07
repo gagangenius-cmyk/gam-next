@@ -1,7 +1,10 @@
 import { cronSecretMatches } from '@/lib/cronAuth';
 import { NextRequest, NextResponse } from 'next/server';
 import { connectDB } from '@/lib/sequelize';
-import { retryFailedDeliveries } from '@/lib/meta/processor';
+import { retryFailedDeliveries, recoverMetaPipeline } from '@/lib/meta/processor';
+
+// The recovery sweep processes queued leads (each a Graph call + CRM insert).
+export const maxDuration = 60;
 import { retryFailedCtwaLeads } from '@/lib/meta/ctwa-leads';
 
 let dbReady = false;
@@ -39,6 +42,15 @@ export async function POST(request: NextRequest) {
 
   await ensureDB();
 
+  // First repair/process stuck or queued webhook events, then retry CRM deliveries.
+  const recovery = await recoverMetaPipeline({ timeBudgetMs: 40_000 }).catch((error) => {
+    console.error('[Cron] meta pipeline recovery failed:', error);
+    return null;
+  });
+  if (recovery && (recovery.processed || recovery.stalledEvents || recovery.stalledDeliveries || recovery.requeuedUndelivered)) {
+    console.log('[Cron] meta-pipeline-recovery:', JSON.stringify(recovery));
+  }
+
   const result = await retryFailedDeliveries();
   console.log(`[Cron] meta-leads-retry: processed=${result.processed} errors=${result.errors}`);
 
@@ -49,7 +61,7 @@ export async function POST(request: NextRequest) {
   });
   console.log(`[Cron] ctwa-leads-retry: processed=${ctwa.processed} errors=${ctwa.errors}`);
 
-  return NextResponse.json({ success: true, ...result, ctwa });
+  return NextResponse.json({ success: true, ...result, recovery, ctwa });
 }
 
 // Also allow GET for simple cron triggers that only support GET

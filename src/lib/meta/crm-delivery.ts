@@ -1,5 +1,16 @@
+import { QueryTypes } from 'sequelize';
 import type { CrmPayload, DeliveryResult } from './types';
 import { ingestWebToLead } from '@/lib/webToLeadsIngest';
+import { sequelize } from '@/lib/sequelize';
+
+/** CRM lead already created for this Meta lead id (indexed column), if any. */
+async function findExistingCrmLead(metaLeadId: string): Promise<number | null> {
+  const [row] = await sequelize.query<{ id: number }>(
+    `SELECT id FROM crm_forum_leads WHERE meta_leadgen_id = :id LIMIT 1`,
+    { replacements: { id: metaLeadId }, type: QueryTypes.SELECT },
+  );
+  return row ? Number(row.id) : null;
+}
 
 /** Exponential backoff delay in seconds for each retry attempt (0-indexed) */
 const RETRY_DELAYS_SECONDS = [
@@ -33,6 +44,21 @@ export function nextRetryAt(retryCount: number): string | null {
  */
 export async function deliverToCrm(payload: CrmPayload): Promise<DeliveryResult> {
   try {
+    // Idempotent: a retry after a delivery that actually succeeded (but whose status
+    // update was lost) must not create a second CRM lead for the same Meta lead.
+    const metaLeadId = String((payload as unknown as Record<string, unknown>).MetaLeadId ?? '').trim();
+    if (metaLeadId) {
+      const existingId = await findExistingCrmLead(metaLeadId);
+      if (existingId) {
+        return {
+          success: true,
+          status: 200,
+          body: JSON.stringify({ success: true, leadId: existingId, alreadyExisted: true }),
+          error: null,
+        };
+      }
+    }
+
     // Forms without a name question (email + phone + screening only) would be rejected
     // with 'Missing required lead fields'. Applied here, not only when the payload is
     // built, so already-stored payloads that are retried get a name too.

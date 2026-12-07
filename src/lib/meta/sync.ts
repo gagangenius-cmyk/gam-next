@@ -29,6 +29,7 @@ import {
 import { suggestMappingsForForm, normalizeFieldKey } from './auto-map';
 import { processWebhookEvent } from './processor';
 import { ensureMetaCampaignNameColumn } from '@/lib/ensureMetaCampaignNameColumn';
+import { computeBackfillHours } from './reliability';
 import type { MetaLeadForm } from './types';
 
 // ── Schema (self-migrating; see migrations/20261020_meta_auto_sync.sql) ──────
@@ -43,6 +44,17 @@ async function addColumnIfMissing(table: string, column: string, ddl: string) {
   ) as unknown as [Array<{ cnt: number }>];
   if (Number(rows?.[0]?.cnt || 0) === 0) {
     await sequelize.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+  }
+}
+
+async function addIndexIfMissing(table: string, index: string, columns: string) {
+  const [rows] = await sequelize.query(
+    `SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :table AND INDEX_NAME = :index`,
+    { replacements: { table, index } },
+  ) as unknown as [Array<{ cnt: number }>];
+  if (Number(rows?.[0]?.cnt || 0) === 0) {
+    await sequelize.query(`ALTER TABLE ${table} ADD INDEX ${index} ${columns}`);
   }
 }
 
@@ -71,6 +83,19 @@ export function ensureMetaSyncSchema(): Promise<void> {
       await addColumnIfMissing('crm_meta_settings', 'last_auto_sync_at', 'DATETIME NULL');
       await addColumnIfMissing('crm_meta_settings', 'last_auto_sync_summary', 'TEXT NULL');
       await addColumnIfMissing('crm_meta_settings', 'webhook_subscribed_at', 'DATETIME NULL');
+      // Reliability: per-event retry state, so a failed lead is retried with backoff
+      // instead of staying 'failed' (or stuck 'processing') forever.
+      await addColumnIfMissing('crm_meta_webhook_events', 'attempts', 'INT UNSIGNED NOT NULL DEFAULT 0');
+      await addColumnIfMissing('crm_meta_webhook_events', 'next_attempt_at', 'DATETIME NULL');
+      await addColumnIfMissing('crm_meta_webhook_events', 'processing_started_at', 'DATETIME NULL');
+      await addIndexIfMissing('crm_meta_webhook_events', 'idx_mwe_status_next', '(processing_status, next_attempt_at)');
+      // Token lifecycle: renewable user token (encrypted), last health check, alert throttles.
+      await addColumnIfMissing('crm_meta_settings', 'user_access_token_encrypted', 'TEXT NULL');
+      await addColumnIfMissing('crm_meta_settings', 'token_health', 'TEXT NULL');
+      await addColumnIfMissing('crm_meta_settings', 'token_checked_at', 'DATETIME NULL');
+      await addColumnIfMissing('crm_meta_settings', 'token_alerted_at', 'DATETIME NULL');
+      await addColumnIfMissing('crm_meta_settings', 'pipeline_alerted_at', 'DATETIME NULL');
+      await addColumnIfMissing('crm_meta_settings', 'last_backfill_ok_at', 'DATETIME NULL');
     })().catch((err) => {
       schemaReady = null;
       throw err;
@@ -330,7 +355,7 @@ export async function ensureFormSynced(
  * Finds leads Meta has but the CRM doesn't (webhook dropped, server down, token
  * expired for a while) and pushes them through the normal processor.
  */
-export async function backfillMissedLeads(hours = 48): Promise<{ checked: number; recovered: number }> {
+export async function backfillMissedLeads(hours = 48): Promise<{ checked: number; recovered: number; hours: number; failedForms: number; capped: boolean }> {
   await ensureMetaSyncSchema();
   const forms = await sequelize.query<{ form_id: string }>(
     `SELECT form_id FROM crm_meta_forms WHERE status IS NULL OR UPPER(status) = 'ACTIVE'`,
@@ -339,6 +364,7 @@ export async function backfillMissedLeads(hours = 48): Promise<{ checked: number
   const since = Math.floor(Date.now() / 1000) - hours * 3600;
   let checked = 0;
   let recovered = 0;
+  let failedForms = 0;
 
   for (const { form_id: formId } of forms) {
     if (recovered >= 100) break;
@@ -347,6 +373,7 @@ export async function backfillMissedLeads(hours = 48): Promise<{ checked: number
       leads = await fetchFormLeads(formId, since);
     } catch (err) {
       console.warn(`[Meta Sync] backfill of form ${formId} failed:`, err instanceof Error ? err.message : err);
+      failedForms++;
       continue;
     }
 
@@ -369,7 +396,9 @@ export async function backfillMissedLeads(hours = 48): Promise<{ checked: number
         // Still in flight and recent - let it finish.
         if (['pending', 'processing'].includes(event.processing_status) && Number(event.age_min) < 10) continue;
         await sequelize.query(
-          `UPDATE crm_meta_webhook_events SET processing_status = 'pending', error_message = NULL WHERE id = :id`,
+          `UPDATE crm_meta_webhook_events
+           SET processing_status = 'pending', error_message = NULL, next_attempt_at = NULL, attempts = 0
+           WHERE id = :id`,
           { replacements: { id: event.id }, type: QueryTypes.UPDATE },
         );
         eventId = event.id;
@@ -397,7 +426,7 @@ export async function backfillMissedLeads(hours = 48): Promise<{ checked: number
       recovered++;
     }
   }
-  return { checked, recovered };
+  return { checked, recovered, hours, failedForms, capped: recovered >= 100 };
 }
 
 // ── Orchestrator ─────────────────────────────────────────────────────────────
@@ -407,7 +436,8 @@ export interface MetaSyncSummary {
   skipped?: string;
   campaigns?: { synced: number; renamedLeads: number };
   forms?: { forms: number; newForms: number; mappingsCreated: number; mappingsRemoved: number };
-  backfill?: { checked: number; recovered: number };
+  backfill?: { checked: number; recovered: number; hours: number; failedForms: number; capped: boolean };
+  tokens?: { ok: boolean; renewed: string[]; problems: string[] };
   pageSubscription?: { subscribed: boolean; changed: boolean };
   webhookRegistered?: boolean;
   errors: string[];
@@ -423,6 +453,17 @@ export async function runMetaAutoSync(opts: { registerWebhookUrl?: string; backf
 
   try {
     await ensureMetaSyncSchema();
+    // Token health first and regardless of the on/off switch: renewing a token that is
+    // about to expire must not wait for someone to enable the integration. Dynamic
+    // import keeps token-manager -> sync -> token-manager out of the static graph.
+    try {
+      const { checkMetaTokens } = await import('./token-manager');
+      const health = await checkMetaTokens();
+      summary.tokens = { ok: health.ok, renewed: health.renewed, problems: health.problems };
+    } catch (err) {
+      summary.errors.push(`token check: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
     const cfg = await getMetaSyncConfig();
     if (!cfg.enabled) return { ...summary, skipped: 'Integration is disabled in Meta settings' };
 
@@ -457,7 +498,19 @@ export async function runMetaAutoSync(opts: { registerWebhookUrl?: string; backf
       });
       summary.forms = await step('forms', () => syncForms(cfg.pageId!));
       // After forms, so brand-new forms are known and mapped before their leads are processed.
-      summary.backfill = await step('backfill', () => backfillMissedLeads(opts.backfillHours ?? 48));
+      // Reach back to the last clean backfill (min 48h, max Meta's 90 days), so an outage or
+      // a dead token for any length of time is fully recovered by the first good run.
+      const [{ last_backfill_ok_at: lastOk } = { last_backfill_ok_at: null }] = await sequelize.query<{ last_backfill_ok_at: string | Date | null }>(
+        `SELECT last_backfill_ok_at FROM crm_meta_settings WHERE id = 1 LIMIT 1`,
+        { type: QueryTypes.SELECT },
+      );
+      const hours = opts.backfillHours ?? computeBackfillHours(lastOk ? new Date(lastOk) : null);
+      summary.backfill = await step('backfill', () => backfillMissedLeads(hours));
+      if (summary.backfill && summary.backfill.failedForms === 0 && !summary.backfill.capped) {
+        await sequelize.query(`UPDATE crm_meta_settings SET last_backfill_ok_at = NOW() WHERE id = 1`, { type: QueryTypes.UPDATE });
+      } else if (summary.backfill?.failedForms) {
+        summary.errors.push(`backfill: ${summary.backfill.failedForms} form(s) could not be read from Meta`);
+      }
     } else {
       summary.errors.push('forms: no Page ID (set it in settings or META_PAGE_ID)');
     }

@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import { errorMessage, useApiQuery, useInvalidateApi, withParams } from '@/lib/apiQuery';
+import { TableRowsSkeleton } from '@/components/ui/skeleton';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import { useDebounce } from '@/hooks/useDebounce';
 import { Plus, RefreshCw, Search, Clock, AlertTriangle, Wrench, CheckCircle2 } from 'lucide-react';
@@ -10,6 +12,8 @@ import TicketDetailPanel from './TicketDetailPanel';
 import { ITSupportDashboardStats, ITSupportTicketRow } from './types';
 import { WORKFLOW_STATUS_BADGE, PRIORITY_BADGE, FILTER_TABS, formatDateTime } from './statusStyles';
 
+const EMPTY_TICKETS: ITSupportTicketRow[] = [];
+
 export default function ITSupportDashboard({ scope }: { scope: 'all' | 'mine' }) {
   const { token, hasPermission } = useAuth();
   const authHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
@@ -18,8 +22,27 @@ export default function ITSupportDashboard({ scope }: { scope: 'all' | 'mine' })
   // scoping in ITSupportService.listTickets.
   const seesAllOnMineTab = scope === 'mine' && hasPermission('it.view');
 
-  const [stats, setStats] = useState<ITSupportDashboardStats | null>(null);
-  const [tickets, setTickets] = useState<ITSupportTicketRow[]>([]);
+  const [activeTab, setActiveTab] = useState('All');
+  const [search, setSearch] = useState('');
+  const [showRaiseModal, setShowRaiseModal] = useState(false);
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+
+  const debouncedSearch = useDebounce(search, 350);
+  const tab = FILTER_TABS.find((item) => item.label === activeTab);
+  const invalidate = useInvalidateApi();
+
+  const statsQuery = useApiQuery<ITSupportDashboardStats>('/api/admin/it-support/dashboard', { headers: authHeaders });
+  const ticketsQuery = useApiQuery<{ tickets?: ITSupportTicketRow[] }>(
+    withParams('/api/admin/it-support/tickets', { tab: tab?.workflowStatus, search: debouncedSearch.trim(), mine: scope === 'mine' ? '1' : undefined }),
+    { keepPrevious: true, headers: authHeaders },
+  );
+  const stats = statsQuery.data ?? null;
+  const tickets = ticketsQuery.data?.tickets ?? EMPTY_TICKETS;
+  const loading = ticketsQuery.isPending && !ticketsQuery.isError;
+  const queryError = statsQuery.error || ticketsQuery.error;
+  const error = queryError ? errorMessage(queryError, 'Failed to load IT Support data') : '';
+  const load = () => invalidate('/api/admin/it-support');
+
   const { sorted: sortedTickets, sortKey: ticketSortKey, sortDirection: ticketSortDirection, toggleSort: toggleTicketSort } = useSortableData(
     tickets,
     {
@@ -31,44 +54,6 @@ export default function ITSupportDashboard({ scope }: { scope: 'all' | 'mine' })
       branch: (t) => t.branch_name || t.branch_id,
     },
   );
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [activeTab, setActiveTab] = useState('All');
-  const [search, setSearch] = useState('');
-  const [showRaiseModal, setShowRaiseModal] = useState(false);
-  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
-
-  const debouncedSearch = useDebounce(search, 350);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const tab = FILTER_TABS.find((item) => item.label === activeTab);
-      const params = new URLSearchParams();
-      if (tab?.workflowStatus) params.set('tab', tab.workflowStatus);
-      if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim());
-      if (scope === 'mine') params.set('mine', '1');
-
-      const [statsRes, ticketsRes] = await Promise.all([
-        fetch('/api/admin/it-support/dashboard', { headers: authHeaders }),
-        fetch(`/api/admin/it-support/tickets?${params.toString()}`, { headers: authHeaders }),
-      ]);
-      const statsData = await statsRes.json();
-      const ticketsData = await ticketsRes.json();
-      if (!statsRes.ok) throw new Error(statsData.error || 'Failed to load dashboard');
-      if (!ticketsRes.ok) throw new Error(ticketsData.error || 'Failed to load tickets');
-      setStats(statsData);
-      setTickets(ticketsData.tickets || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load IT Support data');
-    } finally {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, debouncedSearch, scope, token]);
-
-  useEffect(() => { load(); }, [load]);
 
   const statCards = [
     { label: 'Open tickets', value: stats?.openTickets ?? 0, icon: <Wrench className="h-5 w-5 text-blue-600" />, bg: 'bg-blue-50' },
@@ -88,7 +73,7 @@ export default function ITSupportDashboard({ scope }: { scope: 'all' | 'mine' })
         </div>
         <div className="flex items-center gap-2">
           <button onClick={load} className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
-            <RefreshCw className="h-4 w-4" /> Refresh
+            <RefreshCw className={`h-4 w-4 ${ticketsQuery.isFetching ? 'animate-spin' : ''}`} /> Refresh
           </button>
           <button onClick={() => setShowRaiseModal(true)} className="flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800">
             <Plus className="h-4 w-4" /> Raise a ticket
@@ -151,7 +136,7 @@ export default function ITSupportDashboard({ scope }: { scope: 'all' | 'mine' })
             </thead>
             <tbody className="divide-y divide-slate-100">
               {loading && (
-                <tr><td colSpan={6} className="px-4 py-6 text-center text-sm text-slate-400">Loading…</td></tr>
+                <TableRowsSkeleton rows={6} columns={6} />
               )}
               {!loading && sortedTickets.length === 0 && (
                 <tr><td colSpan={6} className="px-4 py-6 text-center text-sm text-slate-400">No tickets found.</td></tr>

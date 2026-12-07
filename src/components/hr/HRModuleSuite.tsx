@@ -916,7 +916,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
 
   const resetEmployeePassword = async (employee: Employee) => {
     if (!confirm(`Reset the login password for ${employee.name}? A new password will be generated and emailed to their company email.`)) return;
-    const response = await fetch('/api/admin/employees/reset-password', {
+    const response = await mutateRequest('/api/admin/employees/reset-password', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: employee.id }),
@@ -960,7 +960,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
         reader.readAsDataURL(file);
       });
 
-      const response = await fetch('/api/admin/employees/import', {
+      const response = await mutateRequest('/api/admin/employees/import', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fileData: base64 }),

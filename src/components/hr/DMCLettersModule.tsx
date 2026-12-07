@@ -6,6 +6,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useRef, useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/apiClient';
+import { apiSend } from '@/lib/apiQuery';
 import DOMPurify from 'dompurify';
 import { Search, Download, Printer, Eye, Edit2, X, User, RefreshCw, Mail } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -596,17 +597,12 @@ export default function DMCLettersModule() {
       const filename = `GN_${form.templateId}_${(form.empName || 'Letter').replace(/\s+/g,'_')}_${form.date}.pdf`;
       const pdfBase64 = pdf.output('datauristring').split(',')[1];
 
-      const res = await fetch('/api/admin/hr/letters/send-email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to,
-          subject: `${currentTemplate?.name || 'Letter'} - ${form.empName || ''}`.trim(),
-          fileName: filename,
-          pdfBase64,
-        }),
+      await apiSend('/api/admin/hr/letters/send-email', 'POST', {
+        to,
+        subject: `${currentTemplate?.name || 'Letter'} - ${form.empName || ''}`.trim(),
+        fileName: filename,
+        pdfBase64,
       });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({})))?.error || 'Send failed');
       window.toast.success(`Emailed to ${to}`);
       addToHistory();
     } catch (e) {

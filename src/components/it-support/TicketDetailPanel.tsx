@@ -1,6 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { apiQueryKey, apiSend, errorMessage, useApiQuery } from '@/lib/apiQuery';
+import { PanelLoader } from '@/components/ui/skeleton';
 import { X, Send } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { ITSupportTicketComment, ITSupportTicketRow } from './types';
@@ -18,84 +21,58 @@ interface TicketDetail extends ITSupportTicketRow {
   requires_director_approval: number | boolean;
 }
 
+const EMPTY_COMMENTS: ITSupportTicketComment[] = [];
+
 export default function TicketDetailPanel({ ticketId, onClose, onChanged }: { ticketId: string; onClose: () => void; onChanged: () => void }) {
   const { user, token, hasPermission } = useAuth();
-  const [ticket, setTicket] = useState<TicketDetail | null>(null);
-  const [comments, setComments] = useState<ITSupportTicketComment[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [actionLoading, setActionLoading] = useState(false);
+  const [actionError, setError] = useState('');
   const [comment, setComment] = useState('');
   const [assigneeId, setAssigneeId] = useState('');
   const [resolutionNotes, setResolutionNotes] = useState('');
+  const queryClient = useQueryClient();
 
   const authHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
+  const ticketUrl = `/api/admin/it-support/tickets/${ticketId}`;
+  type TicketResponse = { ticket?: TicketDetail | null; comments?: ITSupportTicketComment[] };
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const res = await fetch(`/api/admin/it-support/tickets/${ticketId}`, { headers: authHeaders });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load ticket');
-      setTicket(data.ticket);
-      setComments(data.comments || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load ticket');
-    } finally {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ticketId, token]);
+  const ticketQuery = useApiQuery<TicketResponse>(ticketUrl, { headers: authHeaders });
+  const ticket = ticketQuery.data?.ticket ?? null;
+  const comments = ticketQuery.data?.comments ?? EMPTY_COMMENTS;
+  const loading = ticketQuery.isPending && !ticketQuery.isError;
+  const error = actionError || (ticketQuery.error ? errorMessage(ticketQuery.error, 'Failed to load ticket') : '');
 
-  useEffect(() => { load(); }, [load]);
-
-  const runAction = async (action: string, payload: Record<string, unknown> = {}) => {
-    setActionLoading(true);
-    setError('');
-    try {
-      const res = await fetch(`/api/admin/it-support/tickets/${ticketId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify({ action, ...payload }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Action failed');
-      setTicket(data.ticket);
-      setComments(data.comments || []);
+  const actionMutation = useMutation({
+    mutationFn: ({ action, payload }: { action: string; payload: Record<string, unknown> }) =>
+      apiSend<TicketResponse>(ticketUrl, 'PUT', { action, ...payload }, { headers: authHeaders }),
+    onMutate: () => setError(''),
+    onSuccess: (data) => {
+      // The PUT answers with the updated ticket and comments.
+      queryClient.setQueryData<TicketResponse>(apiQueryKey(ticketUrl), { ticket: data.ticket, comments: data.comments || [] });
       onChanged();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Action failed');
-    } finally {
-      setActionLoading(false);
-    }
-  };
+    },
+    onError: (err) => setError(errorMessage(err, 'Action failed')),
+  });
+  const runAction = (action: string, payload: Record<string, unknown> = {}) => actionMutation.mutate({ action, payload });
 
-  const postComment = async () => {
-    if (!comment.trim()) return;
-    setActionLoading(true);
-    setError('');
-    try {
-      const res = await fetch(`/api/admin/it-support/tickets/${ticketId}/comments`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify({ body: comment.trim() }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to add comment');
+  const commentMutation = useMutation({
+    mutationFn: (body: string) => apiSend(`${ticketUrl}/comments`, 'POST', { body }, { headers: authHeaders }),
+    onMutate: () => setError(''),
+    onSuccess: () => {
       setComment('');
-      await load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add comment');
-    } finally {
-      setActionLoading(false);
-    }
+      return queryClient.invalidateQueries({ queryKey: apiQueryKey(ticketUrl) });
+    },
+    onError: (err) => setError(errorMessage(err, 'Failed to add comment')),
+  });
+  const postComment = () => {
+    if (!comment.trim()) return;
+    commentMutation.mutate(comment.trim());
   };
+  const actionLoading = actionMutation.isPending || commentMutation.isPending;
 
   if (loading) {
     return (
       <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-        <div className="rounded-lg bg-white px-6 py-4 text-sm text-slate-500">Loading ticket…</div>
+        <div className="rounded-lg bg-white px-6 py-2"><PanelLoader label="Loading ticket" className="py-4" /></div>
       </div>
     );
   }

@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { apiSend, errorMessage, useApiQuery } from '@/lib/apiQuery';
 import { X } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { ITSupportCategoryOptions, ITSupportPriorityOptions } from './statusStyles';
@@ -12,56 +14,41 @@ interface Branch {
 
 export default function RaiseTicketModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const { token } = useAuth();
-  const [branches, setBranches] = useState<Branch[]>([]);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<typeof ITSupportCategoryOptions[number]>('Laptop / Desktop Hardware');
   const [priority, setPriority] = useState<typeof ITSupportPriorityOptions[number]>('Medium');
   const [branchId, setBranchId] = useState('');
   const [estimatedCost, setEstimatedCost] = useState('');
-  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    fetch('/api/admin/lookup', { headers: token ? { Authorization: `Bearer ${token}` } : undefined })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => { if (data?.branches) setBranches(data.branches); })
-      .catch(() => {});
-  }, [token]);
+  const authHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
+  const lookupQuery = useApiQuery<{ branches?: Branch[] }>('/api/admin/lookup', { headers: authHeaders });
+  const branches = lookupQuery.data?.branches ?? [];
+
+  const createMutation = useMutation({
+    mutationFn: (body: Record<string, unknown>) => apiSend('/api/admin/it-support/tickets', 'POST', body, { headers: authHeaders }),
+    onSuccess: () => onCreated(),
+    onError: (err) => setError(errorMessage(err, 'Failed to raise ticket')),
+  });
+  const submitting = createMutation.isPending;
 
   const isProcurement = category === 'New Procurement';
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     setError('');
     if (!title.trim()) { setError('Title is required'); return; }
     if (isProcurement && !estimatedCost) { setError('Estimated cost is required for New Procurement tickets'); return; }
 
-    setSubmitting(true);
-    try {
-      const res = await fetch('/api/admin/it-support/tickets', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          title: title.trim(),
-          description: description.trim() || null,
-          category,
-          priority,
-          branch_id: branchId ? Number(branchId) : null,
-          estimated_cost_aed: isProcurement ? Number(estimatedCost) : null,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to raise ticket');
-      onCreated();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to raise ticket');
-    } finally {
-      setSubmitting(false);
-    }
+    createMutation.mutate({
+      title: title.trim(),
+      description: description.trim() || null,
+      category,
+      priority,
+      branch_id: branchId ? Number(branchId) : null,
+      estimated_cost_aed: isProcurement ? Number(estimatedCost) : null,
+    });
   };
 
   return (

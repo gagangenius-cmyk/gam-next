@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
+import { apiClient } from '@/lib/apiClient';
+import { errorMessage, useApiQuery, withParams } from '@/lib/apiQuery';
 import { FileText, Loader2, Printer, AlertCircle, Globe2 } from 'lucide-react';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useAuth } from '@/contexts/AuthContext';
@@ -64,80 +66,42 @@ function withSampleWatermark(html: string): string {
     .replace('<body>', '<body>\n  <div class="sample-watermark">SAMPLE</div>');
 }
 
+const EMPTY_ITEMS: LookupItem[] = [];
+
 export default function SampleAgreement() {
   const { token, isLoading: authLoading } = useAuth();
 
-  const [countries, setCountries] = useState<LookupItem[]>([]);
-  // Unfiltered program catalogue, shown as-is only while "Any country" is
-  // selected. Once a country is picked, `programs` below is replaced with
-  // that country's scoped list (see the countryId effect) so the dropdown
-  // never shows programs that don't belong to the selected country.
-  const [allPrograms, setAllPrograms] = useState<LookupItem[]>([]);
-  const [programs, setPrograms] = useState<LookupItem[]>([]);
   const [countryId, setCountryId] = useState('');
   const [programId, setProgramId] = useState('');
-  const [branchCurrencyCode, setBranchCurrencyCode] = useState<string | null>(null);
-
-  const [loadingOptions, setLoadingOptions] = useState(true);
-  const [loadingPrograms, setLoadingPrograms] = useState(false);
+  const [generatedCurrencyCode, setBranchCurrencyCode] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState('');
+  const [actionError, setError] = useState('');
   const [html, setHtml] = useState('');
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const authHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
 
-  useEffect(() => {
-    if (authLoading) return;
-    (async () => {
-      setLoadingOptions(true);
-      try {
-        const res = await fetch('/api/sample-agreement', {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || 'Failed to load countries/programs');
-        setCountries(json.countries || []);
-        setAllPrograms(json.programs || []);
-        setPrograms(json.programs || []);
-        setBranchCurrencyCode(json.branchCurrencyCode || null);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load countries/programs');
-      } finally {
-        setLoadingOptions(false);
-      }
-    })();
-  }, [authLoading, token]);
+  const optionsQuery = useApiQuery<{ countries?: LookupItem[]; programs?: LookupItem[]; branchCurrencyCode?: string | null }>(
+    '/api/sample-agreement',
+    { enabled: !authLoading, headers: authHeaders },
+  );
+  const countries = optionsQuery.data?.countries ?? EMPTY_ITEMS;
+  // Unfiltered program catalogue, shown as-is only while "Any country" is
+  // selected. Once a country is picked the dropdown shows that country's
+  // scoped list instead, so it never offers programs from another country.
+  const allPrograms = optionsQuery.data?.programs ?? EMPTY_ITEMS;
+  const loadingOptions = authLoading || (optionsQuery.isPending && !optionsQuery.isError);
+  const branchCurrencyCode = generatedCurrencyCode ?? optionsQuery.data?.branchCurrencyCode ?? null;
 
-  // Re-scope the Program dropdown to whichever country is selected, the same
-  // way the (working) opportunity wizard does via /api/country-programs.
-  // Clearing programId here prevents a stale out-of-country selection from
-  // lingering once the list changes underneath it.
-  useEffect(() => {
-    if (authLoading || loadingOptions) return;
-    setProgramId('');
-    if (!countryId) {
-      setPrograms(allPrograms);
-      return;
-    }
-
-    let cancelled = false;
-    (async () => {
-      setLoadingPrograms(true);
-      try {
-        const res = await fetch(`/api/country-programs?countryId=${countryId}`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        });
-        const json = await res.json();
-        if (!cancelled) setPrograms(res.ok ? json : []);
-      } catch {
-        if (!cancelled) setPrograms([]);
-      } finally {
-        if (!cancelled) setLoadingPrograms(false);
-      }
-    })();
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [countryId, authLoading, loadingOptions]);
+  // Re-scope the Program dropdown to the selected country, the same way the
+  // opportunity wizard does via /api/country-programs.
+  const countryProgramsQuery = useApiQuery<LookupItem[]>(
+    countryId ? withParams('/api/country-programs', { countryId }) : null,
+    { enabled: !authLoading, headers: authHeaders },
+  );
+  const programs = countryId ? (Array.isArray(countryProgramsQuery.data) ? countryProgramsQuery.data : EMPTY_ITEMS) : allPrograms;
+  const loadingPrograms = Boolean(countryId) && countryProgramsQuery.isFetching;
+  const error = actionError || (optionsQuery.error ? errorMessage(optionsQuery.error, 'Failed to load countries/programs') : '');
 
   const handleGenerate = async () => {
     if (!programId) { setError('Please select a program'); return; }
@@ -149,11 +113,8 @@ export default function SampleAgreement() {
       const params = new URLSearchParams({ programId });
       if (countryId) params.set('countryId', countryId);
 
-      const res = await fetch(`/api/sample-agreement?${params}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to generate sample agreement');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const json = await apiClient<any>(`/api/sample-agreement?${params}`, { headers: authHeaders });
 
       const fee: FeeRow | null = json.fee;
       const branch: BranchInfo | null = json.branch;
@@ -222,7 +183,7 @@ export default function SampleAgreement() {
           <label className="block text-xs font-medium text-gray-600 mb-1">Country</label>
           <SearchableSelect
             value={countryId}
-            onChange={(e) => setCountryId(e.target.value)}
+            onChange={(e) => { setCountryId(e.target.value); setProgramId(''); }}
             disabled={loadingOptions}
             className="w-full text-sm border border-neutral-300 rounded px-3 py-2 focus:outline-none focus:ring-2 focus:ring-neutral-500"
           >

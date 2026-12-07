@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { apiSend, errorMessage, useApiQuery, useInvalidateApi } from '@/lib/apiQuery';
 import { Upload, Trash2, FileText, RefreshCw } from 'lucide-react';
 
 interface EmployeeDocument {
@@ -13,45 +15,41 @@ interface EmployeeDocument {
 }
 
 export default function EmployeeDocumentsPanel({ employeeId }: { employeeId: number | string }) {
-  const [documents, setDocuments] = useState<EmployeeDocument[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [documentType, setDocumentType] = useState('');
-  const [isUploading, setIsUploading] = useState(false);
+  const invalidate = useInvalidateApi();
+  const documentsUrl = `/api/admin/hr/employees/${employeeId}/documents`;
 
-  const load = async () => {
-    setIsLoading(true);
-    try {
-      const res = await fetch(`/api/admin/hr/employees/${employeeId}/documents`);
-      const json = await res.json();
-      if (res.ok) setDocuments(json.documents || []);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const documentsQuery = useApiQuery<{ documents?: EmployeeDocument[] }>(documentsUrl);
+  const documents = documentsQuery.data?.documents ?? [];
+  const isLoading = documentsQuery.isPending && !documentsQuery.isError;
+  const refresh = () => invalidate(documentsUrl);
 
-  useEffect(() => { load(); }, [employeeId]);
-
-  const handleUpload = async (file: File) => {
-    if (!documentType.trim()) return;
-    setIsUploading(true);
-    try {
+  const uploadMutation = useMutation({
+    mutationFn: ({ file, type }: { file: File; type: string }) => {
       const formData = new FormData();
       formData.append('file', file);
-      formData.append('document_type', documentType.trim());
-      const res = await fetch(`/api/admin/hr/employees/${employeeId}/documents`, { method: 'POST', body: formData });
-      if (res.ok) {
-        setDocumentType('');
-        await load();
-      }
-    } finally {
-      setIsUploading(false);
-    }
+      formData.append('document_type', type);
+      return apiSend(documentsUrl, 'POST', formData);
+    },
+    onSuccess: () => {
+      setDocumentType('');
+      return refresh();
+    },
+    onError: (error) => window.toast.error(errorMessage(error, 'Upload failed')),
+  });
+  const isUploading = uploadMutation.isPending;
+
+  const handleUpload = (file: File) => {
+    if (!documentType.trim()) return;
+    uploadMutation.mutate({ file, type: documentType.trim() });
   };
 
-  const handleDelete = async (documentId: string) => {
-    await fetch(`/api/admin/hr/employees/${employeeId}/documents/${documentId}`, { method: 'DELETE' });
-    await load();
-  };
+  const deleteMutation = useMutation({
+    mutationFn: (documentId: string) => apiSend(`${documentsUrl}/${documentId}`, 'DELETE'),
+    onSettled: refresh,
+    onError: (error) => window.toast.error(errorMessage(error, 'Failed to delete document')),
+  });
+  const handleDelete = (documentId: string) => deleteMutation.mutate(documentId);
 
   return (
     <div className="mt-4">

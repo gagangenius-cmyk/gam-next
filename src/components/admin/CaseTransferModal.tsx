@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { apiSend, errorMessage, useApiQuery, useInvalidateApi, withParams } from '@/lib/apiQuery';
 import { ArrowLeftRight, X } from 'lucide-react';
 import EmployeePicker, { type EmployeeResult } from '@/components/admin/EmployeePicker';
 
@@ -26,21 +28,15 @@ interface CaseTransferModalProps {
 }
 
 export default function CaseTransferModal({ leadId, leadLabel, onClose, onTransferred }: CaseTransferModalProps) {
-  const [currentOfficer, setCurrentOfficer] = useState('…');
   const [selectedDesignations, setSelectedDesignations] = useState<string[]>([]);
   const [target, setTarget] = useState<EmployeeResult | null>(null);
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
+  const invalidate = useInvalidateApi();
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch(`/api/admin/operations/case-transfer?leadId=${leadId}`)
-      .then((r) => r.json())
-      .then((d) => { if (!cancelled) setCurrentOfficer(d.case?.caseOfficerName || 'Unassigned'); })
-      .catch(() => { if (!cancelled) setCurrentOfficer('Unassigned'); });
-    return () => { cancelled = true; };
-  }, [leadId]);
+  const caseUrl = withParams('/api/admin/operations/case-transfer', { leadId });
+  const caseQuery = useApiQuery<{ case?: { caseOfficerName?: string | null } }>(caseUrl);
+  const currentOfficer = caseQuery.isPending && !caseQuery.isError ? '…' : caseQuery.data?.case?.caseOfficerName || 'Unassigned';
 
   const toggleDesignation = (designation: string) => {
     setSelectedDesignations((prev) =>
@@ -49,26 +45,21 @@ export default function CaseTransferModal({ leadId, leadLabel, onClose, onTransf
     setTarget(null);
   };
 
-  const handleTransfer = async () => {
+  const transferMutation = useMutation({
+    mutationFn: (to: EmployeeResult) => apiSend('/api/admin/operations/case-transfer', 'POST', { leadId, toEmployeeId: to.id, reason }),
+    onMutate: () => setMessage(null),
+    onSuccess: (_r, to) => {
+      setMessage({ type: 'success', text: `Case transferred to ${to.name}.` });
+      onTransferred(to.name, to.id);
+      return invalidate('/api/admin/operations');
+    },
+    onError: (err) => setMessage({ type: 'error', text: errorMessage(err, 'Transfer failed') }),
+  });
+  const isSaving = transferMutation.isPending;
+
+  const handleTransfer = () => {
     if (!target) return;
-    setIsSaving(true);
-    setMessage(null);
-    try {
-      const res = await fetch('/api/admin/operations/case-transfer', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ leadId, toEmployeeId: target.id, reason }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Transfer failed');
-      setMessage({ type: 'success', text: `Case transferred to ${target.name}.` });
-      setCurrentOfficer(target.name);
-      onTransferred(target.name, target.id);
-    } catch (err) {
-      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Transfer failed' });
-    } finally {
-      setIsSaving(false);
-    }
+    transferMutation.mutate(target);
   };
 
   return (

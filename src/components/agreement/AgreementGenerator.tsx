@@ -1,6 +1,9 @@
 'use client';
 
 import { useState, useRef, useEffect, useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { apiClient, ApiRequestError } from '@/lib/apiClient';
+import { apiQueryKey, withParams } from '@/lib/apiQuery';
 import { FileText, Printer, Edit2, Eye, Search, CheckCircle, Loader2, AlertCircle, X } from 'lucide-react';
 import { getBranchAgreementProfile } from '@/lib/branchAgreementProfiles';
 import { renderAgreementForBranch } from '@/lib/renderAgreementForBranch';
@@ -53,6 +56,7 @@ export default function AgreementGenerator() {
   const [html, setHtml]                     = useState('');
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queryClient = useQueryClient();
 
   const fetchAgreement = useCallback(async (num: string) => {
     const trimmed = num.trim();
@@ -61,11 +65,19 @@ export default function AgreementGenerator() {
     setLookupState('loading');
     setLookupMsg('');
     try {
-      const res = await fetch(`/api/admin/agreements/lookup?agreementNumber=${encodeURIComponent(trimmed)}`);
-      const json = await res.json();
-      if (!res.ok || !json.found) {
+      // Cached, so typing back to a number already looked up is instant.
+      const url = withParams('/api/admin/agreements/lookup', { agreementNumber: trimmed });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let json: any;
+      try {
+        json = await queryClient.fetchQuery({ queryKey: apiQueryKey(url), queryFn: () => apiClient(url) });
+      } catch (err) {
+        if (!(err instanceof ApiRequestError) || err.status >= 500) throw err;
+        json = { found: false, error: err.message };
+      }
+      if (!json?.found) {
         setLookupState('notfound');
-        setLookupMsg(json.error || 'Agreement not found. Check the number and try again.');
+        setLookupMsg(json?.error || 'Agreement not found. Check the number and try again.');
         return;
       }
       setData({
@@ -97,7 +109,7 @@ export default function AgreementGenerator() {
       setLookupState('error');
       setLookupMsg('Network error. Please try again.');
     }
-  }, []);
+  }, [queryClient]);
 
   // Debounce auto-lookup as counsellor types
   useEffect(() => {

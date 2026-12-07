@@ -1,11 +1,14 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, ensureSuccess, withParams, errorMessage } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   Users, CheckSquare, UserCog, Phone, Download, RefreshCw, Printer,
-  PlusCircle, PhoneCall, Loader2,
+  PlusCircle, PhoneCall,
 } from 'lucide-react';
 
 const VISA_TYPES = ['Visit visa', 'Student visa', 'Canada', 'Australia', 'RMS', 'Work Permit'] as const;
@@ -88,56 +91,34 @@ const statCard = (label: string, value: string | number, icon: React.ReactNode, 
   </div>
 );
 
+const EMPTY_CALL_REQUESTS: CallRequestRecord[] = [];
+
 export default function OpsDashboardPage() {
   const { user } = useAuth();
-  const [data, setData] = useState<SummaryResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [actionError, setError] = useState('');
   const [branchFilter, setBranchFilter] = useState('');
-  const [refreshing, setRefreshing] = useState(false);
 
-  const [callRequests, setCallRequests] = useState<CallRequestRecord[]>([]);
   const [callForm, setCallForm] = useState({ branchId: '', leadId: '', isHighEscalation: false, notes: '' });
-  const [callSubmitting, setCallSubmitting] = useState(false);
-
   const [taskForm, setTaskForm] = useState({ opportunityKey: '', task: '', asignTo: '', dob: '' });
-  const [taskSubmitting, setTaskSubmitting] = useState(false);
+  const invalidate = useInvalidateApi();
 
-  const fetchSummary = useCallback(async (branch: string) => {
-    const params = branch ? `?branch=${branch}` : '';
-    const res = await fetch(`/api/admin/ops-dashboard/summary${params}`);
-    const result = await res.json();
-    if (!res.ok || !result.success) throw new Error(result.error || 'Failed to load dashboard');
-    setData(result);
-  }, []);
-
-  const fetchCallRequests = useCallback(async (branch: string) => {
-    const params = new URLSearchParams({ limit: '10' });
-    if (branch) params.set('branch', branch);
-    const res = await fetch(`/api/admin/ops-dashboard/call-requests?${params}`);
-    const result = await res.json();
-    if (res.ok && result.success) setCallRequests(result.data);
-  }, []);
-
-  const loadAll = useCallback(async (branch: string) => {
+  const summaryQuery = useApiQuery<SummaryResponse>(
+    withParams('/api/admin/ops-dashboard/summary', { branch: branchFilter }),
+    { keepPrevious: true, checkSuccess: true },
+  );
+  const callRequestsQuery = useApiQuery<{ success?: boolean; data?: CallRequestRecord[] }>(
+    withParams('/api/admin/ops-dashboard/call-requests', { limit: 10, branch: branchFilter }),
+    { keepPrevious: true },
+  );
+  const data = summaryQuery.data ?? null;
+  const callRequests = (callRequestsQuery.data?.success && callRequestsQuery.data.data) || EMPTY_CALL_REQUESTS;
+  const loading = summaryQuery.isPending && !summaryQuery.isError;
+  const refreshing = summaryQuery.isFetching || callRequestsQuery.isFetching;
+  const error = actionError || (summaryQuery.error ? errorMessage(summaryQuery.error, 'Failed to load operations dashboard') : '');
+  const reload = () => invalidate('/api/admin/ops-dashboard');
+  const refresh = () => {
     setError('');
-    try {
-      await Promise.all([fetchSummary(branch), fetchCallRequests(branch)]);
-    } catch (e: any) {
-      setError(e.message || 'Failed to load operations dashboard');
-    }
-  }, [fetchSummary, fetchCallRequests]);
-
-  useEffect(() => {
-    setLoading(true);
-    loadAll(branchFilter).finally(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [branchFilter]);
-
-  const refresh = async () => {
-    setRefreshing(true);
-    await loadAll(branchFilter);
-    setRefreshing(false);
+    return reload();
   };
 
   const wonClientOptions = useMemo(
@@ -163,84 +144,66 @@ export default function OpsDashboardPage() {
     'operations-clients.xlsx'
   );
 
-  const submitCallRequest = async (e: React.FormEvent) => {
+  const callMutation = useMutation({
+    mutationFn: (body: Record<string, unknown>) =>
+      apiSend('/api/admin/ops-dashboard/call-requests', 'POST', body).then((r) => ensureSuccess(r, 'Failed to log call')),
+    onSuccess: () => {
+      setCallForm({ branchId: '', leadId: '', isHighEscalation: false, notes: '' });
+      return reload();
+    },
+    onError: (e) => setError(errorMessage(e, 'Failed to log call')),
+  });
+  const callSubmitting = callMutation.isPending;
+
+  const submitCallRequest = (e: React.FormEvent) => {
     e.preventDefault();
     if (!callForm.branchId) return;
-    setCallSubmitting(true);
-    try {
-      const selected = wonClientOptions.find((o) => o.key === callForm.leadId);
-      const res = await fetch('/api/admin/ops-dashboard/call-requests', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          branchId: Number(callForm.branchId),
-          leadId: selected?.leadId,
-          opportunityId: selected?.opportunityId,
-          isHighEscalation: callForm.isHighEscalation,
-          notes: callForm.notes,
-        }),
-      });
-      const result = await res.json();
-      if (!res.ok || !result.success) throw new Error(result.error || 'Failed to log call');
-      setCallForm({ branchId: '', leadId: '', isHighEscalation: false, notes: '' });
-      await loadAll(branchFilter);
-    } catch (e: any) {
-      setError(e.message || 'Failed to log call');
-    } finally {
-      setCallSubmitting(false);
-    }
+    const selected = wonClientOptions.find((o) => o.key === callForm.leadId);
+    callMutation.mutate({
+      branchId: Number(callForm.branchId),
+      leadId: selected?.leadId,
+      opportunityId: selected?.opportunityId,
+      isHighEscalation: callForm.isHighEscalation,
+      notes: callForm.notes,
+    });
   };
 
-  const markCallCompleted = async (id: number) => {
-    try {
-      const res = await fetch(`/api/admin/ops-dashboard/call-requests/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'completed' }),
-      });
-      const result = await res.json();
-      if (!res.ok || !result.success) throw new Error(result.error || 'Failed to update call');
-      await loadAll(branchFilter);
-    } catch (e: any) {
-      setError(e.message || 'Failed to update call');
-    }
-  };
+  const completeCallMutation = useMutation({
+    mutationFn: (id: number) =>
+      apiSend(`/api/admin/ops-dashboard/call-requests/${id}`, 'PATCH', { status: 'completed' }).then((r) => ensureSuccess(r, 'Failed to update call')),
+    onSuccess: reload,
+    onError: (e) => setError(errorMessage(e, 'Failed to update call')),
+  });
+  const markCallCompleted = (id: number) => completeCallMutation.mutate(id);
 
-  const submitTask = async (e: React.FormEvent) => {
+  const taskMutation = useMutation({
+    mutationFn: (body: Record<string, unknown>) => apiSend('/api/admin/tasks', 'POST', body),
+    onSuccess: () => {
+      setTaskForm({ opportunityKey: '', task: '', asignTo: '', dob: '' });
+      return invalidate('/api/admin/ops-dashboard', '/api/admin/tasks');
+    },
+    onError: (e) => setError(errorMessage(e, 'Failed to assign task')),
+  });
+  const taskSubmitting = taskMutation.isPending;
+
+  const submitTask = (e: React.FormEvent) => {
     e.preventDefault();
     if (!taskForm.opportunityKey || !taskForm.task || !taskForm.asignTo) return;
-    setTaskSubmitting(true);
-    try {
-      const selected = wonClientOptions.find((o) => o.key === taskForm.opportunityKey);
-      const res = await fetch('/api/admin/tasks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          task: taskForm.task,
-          asignTo: Number(taskForm.asignTo),
-          asignBy: user?.id || 0,
-          dob: taskForm.dob || null,
-          status: '0',
-          opportunityId: selected?.opportunityId,
-          visaType: selected?.visaType,
-        }),
-      });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || 'Failed to assign task');
-      setTaskForm({ opportunityKey: '', task: '', asignTo: '', dob: '' });
-      await loadAll(branchFilter);
-    } catch (e: any) {
-      setError(e.message || 'Failed to assign task');
-    } finally {
-      setTaskSubmitting(false);
-    }
+    const selected = wonClientOptions.find((o) => o.key === taskForm.opportunityKey);
+    taskMutation.mutate({
+      task: taskForm.task,
+      asignTo: Number(taskForm.asignTo),
+      asignBy: user?.id || 0,
+      dob: taskForm.dob || null,
+      status: '0',
+      opportunityId: selected?.opportunityId,
+      visaType: selected?.visaType,
+    });
   };
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
+      <PageSkeleton variant="dashboard" label="Loading operations dashboard" />
     );
   }
 

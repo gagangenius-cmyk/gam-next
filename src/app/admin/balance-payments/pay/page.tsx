@@ -2,7 +2,10 @@
 
 import { localToday } from '@/lib/dubaiDate';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useEffect, useState, Suspense } from 'react';
+import { useMemo, useState, Suspense } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { uploadFileToBlob } from '@/lib/uploadToBlob';
 import { BANK_PAYMENT_OPTIONS, CARD_PAYMENT_OPTIONS } from '@/lib/paymentOptions';
@@ -28,14 +31,10 @@ function AddPaymentContent() {
   const leadId = searchParams.get('leadId');
   const opportunityId = searchParams.get('opportunityId');
 
-  const [lead, setLead] = useState<LeadInfo | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
+  const [validationError, setError] = useState('');
   const [receipt, setReceipt] = useState<any>(null);
-  const [history, setHistory] = useState<any[]>([]);
   const [balanceAfter, setBalanceAfter] = useState<number | null>(null);
-  const [currencyCode, setCurrencyCode] = useState('AED');
+  const invalidate = useInvalidateApi();
 
   const [form, setForm] = useState({
     paymentStructure: 'full' as 'full' | 'installment',
@@ -48,47 +47,76 @@ function AddPaymentContent() {
     proofOfPayment: null as File | null,
   });
 
-  useEffect(() => {
-    if (!leadId) return;
-    (async () => {
-      setLoading(true);
-      try {
-        const res = await fetch(`/api/leads/${leadId}`);
-        if (!res.ok) throw new Error('Failed to load lead');
-        const data = await res.json();
-        setLead(data);
-        setForm((prev) => ({ ...prev, paidAmount: Number(data.payBalance || 0) }));
-        const branchId = data.branch || data.dmBranch?.id;
-        if (branchId) {
-          const curRes = await fetch(`/api/branch-currency?branchId=${branchId}`);
-          if (curRes.ok) {
-            const curJson = await curRes.json();
-            if (curJson.currencyCode) setCurrencyCode(curJson.currencyCode);
-          }
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load lead');
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [leadId]);
+  const leadQuery = useApiQuery<LeadInfo>(leadId ? `/api/leads/${leadId}` : null);
+  const lead = leadQuery.data ?? null;
+  // Pre-fill the amount with the outstanding balance once the lead loads.
+  const [seededFrom, setSeededFrom] = useState<LeadInfo | null>(null);
+  if (lead && lead !== seededFrom) {
+    setSeededFrom(lead);
+    setForm((prev) => ({ ...prev, paidAmount: Number(lead.payBalance || 0) }));
+  }
+  const branchId = lead?.branch || lead?.dmBranch?.id;
+  const currencyQuery = useApiQuery<{ currencyCode?: string }>(branchId ? withParams('/api/branch-currency', { branchId }) : null);
+  const currencyCode = currencyQuery.data?.currencyCode || 'AED';
 
-  useEffect(() => {
-    if (!opportunityId) return;
-    (async () => {
-      try {
-        const res = await fetch(`/api/opportunity-payments?opportunityId=${opportunityId}`);
-        if (!res.ok) return;
-        const rows = await res.json();
-        if (Array.isArray(rows)) {
-          setHistory(rows.filter((r) => r.accountantStatus !== 'rejected').sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()));
-        }
-      } catch {
-        // history is informational only - the form works without it
+  // History is informational only - the form works without it.
+  const historyQuery = useApiQuery<any[]>(opportunityId ? withParams('/api/opportunity-payments', { opportunityId }) : null);
+  const history = useMemo(
+    () => (Array.isArray(historyQuery.data) ? historyQuery.data : [])
+      .filter((r) => r.accountantStatus !== 'rejected')
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()),
+    [historyQuery.data],
+  );
+
+  const loading = Boolean(leadId) && leadQuery.isPending && !leadQuery.isError;
+
+  const paymentMutation = useMutation({
+    mutationFn: async ({ lead, values }: { lead: LeadInfo; values: typeof form }) => {
+      let proofOfPaymentUrl: string | null = null;
+      if (values.proofOfPayment instanceof File) {
+        const safeName = values.proofOfPayment.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const blob = await uploadFileToBlob(values.proofOfPayment, `opportunity-payments/${opportunityId}/proof/${Date.now()}_${safeName}`);
+        proofOfPaymentUrl = blob.url;
       }
-    })();
-  }, [opportunityId]);
+      return apiSend<any>('/api/receipts', 'POST', {
+        leadId: Number(leadId),
+        opportunityId: Number(opportunityId),
+        // Distinct from the wizard's initial 'P1' deposit tag — a balance
+        // payment is always a new installment, not a re-edit of the first
+        // receipt, so it must never collide with the P1 edit-lock check.
+        paymentTag: `BAL${Date.now()}`,
+        paymentData: {
+          paymentStructure: values.paymentStructure,
+          paymentMethod: values.paymentMethod,
+          transactionId: values.transactionId,
+          paymentDate: values.paymentDate,
+          paidAmount: values.paidAmount,
+          totalAmount: lead.payTotal,
+          amount: values.paidAmount,
+          dueDate: values.dueDate || undefined,
+          remark: values.remark || undefined,
+          proofOfPaymentUrl,
+        },
+        receiptData: {
+          description: `Balance payment for ${lead.fname} ${lead.lname}`,
+          receiptType: 'payment',
+          taxAmount: 0,
+          discountAmount: 0,
+          notes: '',
+        },
+      });
+    },
+    onMutate: () => setError(''),
+    onSuccess: (json, { lead, values }) => {
+      setBalanceAfter(Number(json.data?.lead?.payBalance ?? Math.max(Number(lead.payBalance || 0) - values.paidAmount, 0)));
+      setReceipt(json.data?.receipt || json.data || json);
+      // Balances, receipts and payment lists all change.
+      return invalidate('/api/leads', '/api/opportunity-payments', '/api/admin/balance-payments', '/api/receipts', '/api/admin/clients');
+    },
+  });
+  const saving = paymentMutation.isPending;
+  const error = validationError || (paymentMutation.error ? errorMessage(paymentMutation.error, 'Failed to record payment') : '')
+    || (leadQuery.error ? errorMessage(leadQuery.error, 'Failed to load lead') : '');
 
   if (!leadId || !opportunityId) {
     return (
@@ -116,63 +144,12 @@ function AddPaymentContent() {
       setError('Upload proof of payment before recording the payment.');
       return;
     }
-    setSaving(true);
-    setError('');
-    try {
-      let proofOfPaymentUrl: string | null = null;
-      if (form.proofOfPayment instanceof File) {
-        const safeName = form.proofOfPayment.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-        const blob = await uploadFileToBlob(form.proofOfPayment, `opportunity-payments/${opportunityId}/proof/${Date.now()}_${safeName}`);
-        proofOfPaymentUrl = blob.url;
-      }
-
-      const res = await fetch('/api/receipts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          leadId: Number(leadId),
-          opportunityId: Number(opportunityId),
-          // Distinct from the wizard's initial 'P1' deposit tag — a balance
-          // payment is always a new installment, not a re-edit of the first
-          // receipt, so it must never collide with the P1 edit-lock check.
-          paymentTag: `BAL${Date.now()}`,
-          paymentData: {
-            paymentStructure: form.paymentStructure,
-            paymentMethod: form.paymentMethod,
-            transactionId: form.transactionId,
-            paymentDate: form.paymentDate,
-            paidAmount: form.paidAmount,
-            totalAmount: lead.payTotal,
-            amount: form.paidAmount,
-            dueDate: form.dueDate || undefined,
-            remark: form.remark || undefined,
-            proofOfPaymentUrl,
-          },
-          receiptData: {
-            description: `Balance payment for ${lead.fname} ${lead.lname}`,
-            receiptType: 'payment',
-            taxAmount: 0,
-            discountAmount: 0,
-            notes: '',
-          },
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to record payment');
-      setBalanceAfter(Number(json.data?.lead?.payBalance ?? Math.max(Number(lead.payBalance || 0) - form.paidAmount, 0)));
-      setReceipt(json.data?.receipt || json.data || json);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to record payment');
-    } finally {
-      setSaving(false);
-    }
+    paymentMutation.mutate({ lead, values: form });
   };
 
   if (loading) {
     return (
-      <div className="flex h-64 items-center justify-center text-slate-500">
-        <RefreshCw className="mr-2 h-5 w-5 animate-spin" /> Loading…
-      </div>
+      <PageSkeleton variant="form" label="Loading payment details" />
     );
   }
 
@@ -408,7 +385,7 @@ function AddPaymentContent() {
 
 export default function AddPaymentPage() {
   return (
-    <Suspense fallback={<div className="p-6 text-gray-500">Loading…</div>}>
+    <Suspense fallback={<PageSkeleton variant="form" label="Loading payment details" />}>
       <AddPaymentContent />
     </Suspense>
   );

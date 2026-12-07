@@ -1,8 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { apiSend, errorMessage, useApiQuery, useInvalidateApi } from '@/lib/apiQuery';
+import { ListSkeleton } from '@/components/ui/skeleton';
 import { useParams } from 'next/navigation';
-import { RefreshCw, Upload } from 'lucide-react';
+import { Upload } from 'lucide-react';
 
 interface DocumentRow {
   document_id: string;
@@ -39,53 +42,37 @@ const inputAccept = (accepted: string | null) => {
 
 export default function DocumentUploadPage() {
   const params = useParams<{ opportunityId: string }>();
-  const [documents, setDocuments] = useState<DocumentRow[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [uploadingKey, setUploadingKey] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const invalidate = useInvalidateApi();
 
-  const load = async () => {
-    setIsLoading(true);
-    try {
-      const res = await fetch('/api/clientportal/checklist');
-      const json = await res.json();
-      if (res.ok) {
-        const all: DocumentRow[] = json.documents || [];
-        setDocuments(all.filter((doc) => String(doc.opportunity_id) === params.opportunityId));
-      }
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const checklistQuery = useApiQuery<{ documents?: DocumentRow[] }>('/api/clientportal/checklist');
+  const documents = useMemo(
+    () => (checklistQuery.data?.documents || []).filter((doc) => String(doc.opportunity_id) === params.opportunityId),
+    [checklistQuery.data, params.opportunityId],
+  );
+  const isLoading = checklistQuery.isPending && !checklistQuery.isError;
 
-  useEffect(() => { load(); }, [params.opportunityId]);
-
-  const handleUpload = async (doc: DocumentRow, file: File) => {
-    setUploadingKey(doc.checklist_key);
-    setMessage(null);
-    try {
+  const uploadMutation = useMutation({
+    mutationFn: ({ doc, file }: { doc: DocumentRow; file: File }) => {
       const formData = new FormData();
       formData.append('file', file);
       formData.append('opportunityId', String(doc.opportunity_id));
       formData.append('checklistKey', doc.checklist_key);
-
-      const res = await fetch('/api/clientportal/upload', { method: 'POST', body: formData });
-      const json = await res.json();
-      if (res.ok) {
-        setMessage({ type: 'success', text: `${doc.document_label} uploaded.` });
-        await load();
-      } else {
-        setMessage({ type: 'error', text: json.error || 'Upload failed' });
-      }
-    } catch {
-      setMessage({ type: 'error', text: 'Upload failed' });
-    } finally {
-      setUploadingKey(null);
-    }
-  };
+      return apiSend('/api/clientportal/upload', 'POST', formData);
+    },
+    onMutate: () => setMessage(null),
+    onSuccess: (_r, { doc }) => {
+      setMessage({ type: 'success', text: `${doc.document_label} uploaded.` });
+      // The overview's "documents uploaded" count changes too.
+      return invalidate('/api/clientportal');
+    },
+    onError: (error) => setMessage({ type: 'error', text: errorMessage(error, 'Upload failed') }),
+  });
+  const uploadingKey = uploadMutation.isPending ? uploadMutation.variables?.doc.checklist_key ?? null : null;
+  const handleUpload = (doc: DocumentRow, file: File) => uploadMutation.mutate({ doc, file });
 
   if (isLoading) {
-    return <div className="flex h-64 items-center justify-center text-slate-500"><RefreshCw className="mr-2 h-5 w-5 animate-spin" /> Loading checklist…</div>;
+    return <div className="mx-auto max-w-4xl rounded-lg border border-slate-200 bg-white"><ListSkeleton rows={6} label="Loading checklist" /></div>;
   }
 
   return (

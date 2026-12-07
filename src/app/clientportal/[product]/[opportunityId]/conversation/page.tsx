@@ -1,8 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { apiQueryKey, apiSend, useApiQuery } from '@/lib/apiQuery';
+import { ListSkeleton } from '@/components/ui/skeleton';
 import { useParams } from 'next/navigation';
-import { Loader2, Send } from 'lucide-react';
+import { Send } from 'lucide-react';
 import { getPusherClient, chatChannelName, type ChatPushMessage } from '@/lib/pusherClient';
 
 interface Message {
@@ -16,29 +19,20 @@ interface Message {
 // Poll interval mirrors the staff-side ClientChatPanel — kept as a fallback/
 // reconciliation path underneath the Pusher push subscribed to below.
 const POLL_INTERVAL_MS = 6000;
+const EMPTY_MESSAGES: Message[] = [];
 
 export default function ConversationPage() {
   const params = useParams<{ opportunityId: string }>();
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [draft, setDraft] = useState('');
-  const [isSending, setIsSending] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const queryClient = useQueryClient();
+  const conversationUrl = `/api/clientportal/${params.opportunityId}/conversation`;
 
-  const load = async () => {
-    const res = await fetch(`/api/clientportal/${params.opportunityId}/conversation`);
-    const json = await res.json();
-    if (res.ok) setMessages(json.messages || []);
-  };
-
-  useEffect(() => {
-    setIsLoading(true);
-    load().finally(() => setIsLoading(false));
-
-    const interval = window.setInterval(load, POLL_INTERVAL_MS);
-    return () => window.clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params.opportunityId]);
+  // Polling is the fallback/reconciliation path underneath the Pusher push
+  // subscribed to below.
+  const conversationQuery = useApiQuery<{ messages?: Message[] }>(conversationUrl, { refetchInterval: POLL_INTERVAL_MS });
+  const messages = conversationQuery.data?.messages ?? EMPTY_MESSAGES;
+  const isLoading = conversationQuery.isPending && !conversationQuery.isError;
 
   useEffect(() => {
     const pusher = getPusherClient();
@@ -47,7 +41,10 @@ export default function ConversationPage() {
     const opportunityId = Number(params.opportunityId);
     const channel = pusher.subscribe(chatChannelName(opportunityId));
     const handleNewMessage = (message: ChatPushMessage) => {
-      setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
+      queryClient.setQueryData<{ messages?: Message[] }>(apiQueryKey(conversationUrl), (prev) => {
+        const list = prev?.messages ?? [];
+        return list.some((m) => m.id === message.id) ? prev : { ...prev, messages: [...list, message] };
+      });
     };
     channel.bind('new-message', handleNewMessage);
 
@@ -55,32 +52,28 @@ export default function ConversationPage() {
       channel.unbind('new-message', handleNewMessage);
       pusher.unsubscribe(chatChannelName(opportunityId));
     };
-  }, [params.opportunityId]);
+  }, [params.opportunityId, conversationUrl, queryClient]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const send = async () => {
+  const sendMutation = useMutation({
+    mutationFn: (text: string) => apiSend(conversationUrl, 'POST', { text }),
+    onSuccess: () => {
+      setDraft('');
+      return queryClient.invalidateQueries({ queryKey: apiQueryKey(conversationUrl) });
+    },
+  });
+  const isSending = sendMutation.isPending;
+
+  const send = () => {
     if (!draft.trim() || isSending) return;
-    setIsSending(true);
-    try {
-      const res = await fetch(`/api/clientportal/${params.opportunityId}/conversation`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: draft.trim() }),
-      });
-      if (res.ok) {
-        setDraft('');
-        await load();
-      }
-    } finally {
-      setIsSending(false);
-    }
+    sendMutation.mutate(draft.trim());
   };
 
   if (isLoading) {
-    return <div className="flex h-64 items-center justify-center text-slate-500"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading…</div>;
+    return <div className="mx-auto max-w-4xl rounded-lg border border-slate-200 bg-white"><ListSkeleton rows={6} label="Loading conversation" /></div>;
   }
 
   return (

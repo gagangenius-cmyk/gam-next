@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useApiQuery } from '@/lib/apiQuery';
+import { ListSkeleton } from '@/components/ui/skeleton';
 import { useParams } from 'next/navigation';
-import { CheckCircle2, Circle, Loader2, Clock } from 'lucide-react';
+import { CheckCircle2, Circle, Clock } from 'lucide-react';
 
 interface Stage {
   stageKey: string;
@@ -21,19 +22,12 @@ const statusBadge = (status: Stage['status']) => {
 
 export default function ProcessChecklistPage() {
   const params = useParams<{ opportunityId: string }>();
-  const [stages, setStages] = useState<Stage[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    setIsLoading(true);
-    fetch(`/api/clientportal/${params.opportunityId}/process-checklist`)
-      .then((res) => res.json())
-      .then((json) => setStages(json.stages || []))
-      .finally(() => setIsLoading(false));
-  }, [params.opportunityId]);
+  const stagesQuery = useApiQuery<{ stages?: Stage[] }>(`/api/clientportal/${params.opportunityId}/process-checklist`);
+  const stages = stagesQuery.data?.stages ?? [];
+  const isLoading = stagesQuery.isPending && !stagesQuery.isError;
 
   if (isLoading) {
-    return <div className="flex h-64 items-center justify-center text-slate-500"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading…</div>;
+    return <div className="mx-auto max-w-4xl rounded-lg border border-slate-200 bg-white"><ListSkeleton rows={6} label="Loading checklist" /></div>;
   }
 
   const completed = stages.filter((s) => s.status === 'completed').length;

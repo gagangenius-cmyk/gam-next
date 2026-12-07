@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useApiQuery } from '@/lib/apiQuery';
+import { CardGridSkeleton } from '@/components/ui/skeleton';
 import { useParams } from 'next/navigation';
-import { Loader2 } from 'lucide-react';
 
 type StageData = Record<string, unknown> | null;
 interface Scores {
@@ -44,17 +44,11 @@ const ScoreTile = ({ label, value, sub }: { label: string; value: string; sub?: 
 
 export default function EligibilityScoresPage() {
   const params = useParams<{ opportunityId: string }>();
-  const [scores, setScores] = useState<Scores | null | undefined>(undefined);
-
-  useEffect(() => {
-    fetch(`/api/clientportal/${params.opportunityId}/eligibility-scores`)
-      .then((res) => res.json())
-      .then((json) => setScores(json.scores ?? null))
-      .catch(() => setScores(null));
-  }, [params.opportunityId]);
+  const scoresQuery = useApiQuery<{ scores?: Scores | null }>(`/api/clientportal/${params.opportunityId}/eligibility-scores`);
+  const scores: Scores | null | undefined = scoresQuery.data ? scoresQuery.data.scores ?? null : scoresQuery.isError ? null : undefined;
 
   if (scores === undefined) {
-    return <div className="flex h-64 items-center justify-center text-slate-500"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading…</div>;
+    return <div className="mx-auto max-w-4xl"><CardGridSkeleton count={4} label="Loading eligibility and scores" /></div>;
   }
   if (!scores) {
     return <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">Eligibility & scores aren&apos;t available yet — your case manager updates this once your Express Entry profile work begins.</div>;

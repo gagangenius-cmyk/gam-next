@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useApiQuery } from '@/lib/apiQuery';
+import { PanelLoader } from '@/components/ui/skeleton';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { Loader2, MessageCircle } from 'lucide-react';
+import { MessageCircle } from 'lucide-react';
 
 interface ContactCpo {
   cpoAssigned: boolean;
@@ -17,19 +18,12 @@ interface ContactCpo {
 
 export default function ContactCpoPage() {
   const params = useParams<{ product: string; opportunityId: string }>();
-  const [contact, setContact] = useState<ContactCpo | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    setIsLoading(true);
-    fetch(`/api/clientportal/${params.opportunityId}/contact-cpo`)
-      .then((res) => res.json())
-      .then((json) => setContact(json))
-      .finally(() => setIsLoading(false));
-  }, [params.opportunityId]);
+  const contactQuery = useApiQuery<ContactCpo>(`/api/clientportal/${params.opportunityId}/contact-cpo`);
+  const contact = contactQuery.data ?? null;
+  const isLoading = contactQuery.isPending && !contactQuery.isError;
 
   if (isLoading) {
-    return <div className="flex h-64 items-center justify-center text-slate-500"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading…</div>;
+    return <PanelLoader label="Loading contact details" className="h-64" />;
   }
   if (!contact) {
     return <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">Could not be loaded.</div>;

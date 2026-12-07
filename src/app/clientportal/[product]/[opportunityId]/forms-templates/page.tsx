@@ -1,8 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { apiClient } from '@/lib/apiClient';
+import { apiSend, useApiQuery, useInvalidateApi } from '@/lib/apiQuery';
+import { ListSkeleton } from '@/components/ui/skeleton';
 import { useParams } from 'next/navigation';
-import { Download, Loader2 } from 'lucide-react';
+import { Download } from 'lucide-react';
 
 interface FormFieldDefinition { name: string; label: string; }
 interface FormTemplateDefinition { key: string; title: string; description: string; icon: string; fields: FormFieldDefinition[]; }
@@ -40,32 +44,29 @@ const FORMS: FormTemplateDefinition[] = [
   },
 ];
 
+const EMPTY_SUBMISSIONS: Submission[] = [];
+
 export default function FormsTemplatesPage() {
   const params = useParams<{ opportunityId: string }>();
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [nameChanged, setNameChanged] = useState(false);
   const [openForm, setOpenForm] = useState<FormTemplateDefinition | null>(null);
   const [formValues, setFormValues] = useState<Record<string, string>>({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const invalidate = useInvalidateApi();
 
-  const load = () => {
-    setIsLoading(true);
-    fetch('/api/clientportal/forms')
-      .then((res) => res.json())
-      .then((json) => setSubmissions(json.submissions || []))
-      .finally(() => setIsLoading(false));
-  };
-
-  useEffect(load, []);
+  const formsQuery = useApiQuery<{ submissions?: Submission[] }>('/api/clientportal/forms');
+  const submissions = formsQuery.data?.submissions ?? EMPTY_SUBMISSIONS;
+  const isLoading = formsQuery.isPending && !formsQuery.isError;
 
   const submittedKeys = new Set(submissions.map((s) => s.form_key));
   const visibleForms = nameChanged ? FORMS : FORMS.filter((f) => f.key !== 'name-change-affidavit');
 
   const downloadTemplate = async (formKey: string) => {
-    const res = await fetch(`/api/clientportal/forms/${formKey}/template`);
-    const json = await res.json();
-    if (res.ok && json.url) window.open(json.url, '_blank');
+    try {
+      const json = await apiClient<{ url?: string }>(`/api/clientportal/forms/${formKey}/template`);
+      if (json.url) window.open(json.url, '_blank');
+    } catch {
+      // No template available for this form.
+    }
   };
 
   const openFillOnline = (form: FormTemplateDefinition) => {
@@ -73,26 +74,23 @@ export default function FormsTemplatesPage() {
     setFormValues({});
   };
 
-  const submitOnline = async () => {
+  const submitMutation = useMutation({
+    mutationFn: (body: { formKey: string; opportunityId: number; data: Record<string, string> }) =>
+      apiSend('/api/clientportal/forms', 'POST', body),
+    onSuccess: () => {
+      setOpenForm(null);
+      return invalidate('/api/clientportal/forms');
+    },
+  });
+  const isSubmitting = submitMutation.isPending;
+
+  const submitOnline = () => {
     if (!openForm) return;
-    setIsSubmitting(true);
-    try {
-      const res = await fetch('/api/clientportal/forms', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ formKey: openForm.key, opportunityId: Number(params.opportunityId), data: formValues }),
-      });
-      if (res.ok) {
-        setOpenForm(null);
-        load();
-      }
-    } finally {
-      setIsSubmitting(false);
-    }
+    submitMutation.mutate({ formKey: openForm.key, opportunityId: Number(params.opportunityId), data: formValues });
   };
 
   if (isLoading) {
-    return <div className="flex h-64 items-center justify-center text-slate-500"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading…</div>;
+    return <div className="mx-auto max-w-4xl rounded-lg border border-slate-200 bg-white"><ListSkeleton rows={4} label="Loading forms" /></div>;
   }
 
   return (

@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useApiQuery } from '@/lib/apiQuery';
+import { DetailSkeleton } from '@/components/ui/skeleton';
 import { useParams } from 'next/navigation';
-import { Eye, Download, Loader2 } from 'lucide-react';
+import { Eye, Download } from 'lucide-react';
 
 interface Agreement {
   agreementTitle: string | null;
@@ -20,17 +21,13 @@ const formatDate = (value: string | null) => (value ? new Date(value).toLocaleDa
 
 export default function AgreementCopyPage() {
   const params = useParams<{ opportunityId: string }>();
-  const [agreement, setAgreement] = useState<Agreement | null | undefined>(undefined);
-
-  useEffect(() => {
-    fetch(`/api/clientportal/${params.opportunityId}/agreement`)
-      .then((res) => res.json())
-      .then((json) => setAgreement(json.agreement ?? null))
-      .catch(() => setAgreement(null));
-  }, [params.opportunityId]);
+  const agreementQuery = useApiQuery<{ agreement?: Agreement | null }>(`/api/clientportal/${params.opportunityId}/agreement`);
+  const agreement: Agreement | null | undefined = agreementQuery.data
+    ? agreementQuery.data.agreement ?? null
+    : agreementQuery.isError ? null : undefined;
 
   if (agreement === undefined) {
-    return <div className="flex h-64 items-center justify-center text-slate-500"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading…</div>;
+    return <div className="mx-auto max-w-4xl"><DetailSkeleton label="Loading agreement" /></div>;
   }
 
   if (!agreement) {

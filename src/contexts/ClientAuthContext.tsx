@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 interface ClientUser {
   leadId: number;
@@ -25,6 +26,11 @@ const ClientAuthContext = createContext<ClientAuthContextType | undefined>(undef
 export function ClientAuthProvider({ children }: { children: ReactNode }) {
   const [client, setClient] = useState<ClientUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const queryClient = useQueryClient();
+  // Cached portal data belongs to whoever was signed in; drop it whenever the
+  // signed-in client changes so the next client never sees it.
+  const clearPortalCache = () =>
+    queryClient.removeQueries({ predicate: (q) => q.queryKey[0] === 'api' && String(q.queryKey[1]).startsWith('/api/clientportal') });
 
   useEffect(() => {
     const stored = localStorage.getItem('client_portal_user');
@@ -39,6 +45,7 @@ export function ClientAuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = (clientUser: ClientUser) => {
+    clearPortalCache();
     setClient(clientUser);
     localStorage.setItem('client_portal_user', JSON.stringify(clientUser));
   };
@@ -49,6 +56,7 @@ export function ClientAuthProvider({ children }: { children: ReactNode }) {
     } finally {
       setClient(null);
       localStorage.removeItem('client_portal_user');
+      clearPortalCache();
     }
   };
 

@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo } from 'react';
+import { useApiQuery } from '@/lib/apiQuery';
+import { PanelLoader } from '@/components/ui/skeleton';
 import { useRouter } from 'next/navigation';
 
 interface ProductRow {
@@ -14,14 +16,11 @@ interface ProductRow {
 
 export default function ClientPortalRootPage() {
   const router = useRouter();
-  const [products, setProducts] = useState<ProductRow[] | null>(null);
-
-  useEffect(() => {
-    fetch('/api/clientportal/products')
-      .then((res) => res.json())
-      .then((json) => setProducts(json.products || []))
-      .catch(() => setProducts([]));
-  }, []);
+  const productsQuery = useApiQuery<{ products?: ProductRow[] }>('/api/clientportal/products');
+  const products = useMemo(
+    () => (productsQuery.data ? productsQuery.data.products || [] : productsQuery.isError ? [] : null),
+    [productsQuery.data, productsQuery.isError],
+  );
 
   useEffect(() => {
     if (!products) return;
@@ -32,7 +31,7 @@ export default function ClientPortalRootPage() {
   }, [products, router]);
 
   if (products === null) {
-    return <div className="flex min-h-screen items-center justify-center text-slate-500">Loading…</div>;
+    return <PanelLoader label="Loading your cases" className="min-h-screen" />;
   }
 
   const active = products.filter((p) => p.status === 'active' && p.opportunityId);
@@ -51,7 +50,7 @@ export default function ClientPortalRootPage() {
   }
 
   if (active.length === 1) {
-    return <div className="flex min-h-screen items-center justify-center text-slate-500">Loading…</div>;
+    return <PanelLoader label="Opening your case" className="min-h-screen" />;
   }
 
   return (

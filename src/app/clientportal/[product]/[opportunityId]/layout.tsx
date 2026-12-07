@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
+import { useApiQuery } from '@/lib/apiQuery';
+import { PanelLoader } from '@/components/ui/skeleton';
 import { useParams, useRouter } from 'next/navigation';
 import ProductPortalShell from '@/components/clientportal/ProductPortalShell';
 
@@ -17,30 +19,25 @@ interface ProductRow {
 export default function ProductLayout({ children }: { children: React.ReactNode }) {
   const params = useParams<{ product: string; opportunityId: string }>();
   const router = useRouter();
-  const [state, setState] = useState<'checking' | 'ok' | 'invalid'>('checking');
+  // Same query as the portal home page, so moving between them is instant.
+  const productsQuery = useApiQuery<{ products?: ProductRow[] }>('/api/clientportal/products');
+  const match = productsQuery.data
+    ? (productsQuery.data.products || []).find((p) => p.status === 'active' && String(p.opportunityId) === params.opportunityId)
+    : undefined;
+  const state: 'checking' | 'redirect' | 'ok' | 'invalid' =
+    productsQuery.isError ? 'invalid'
+    : !productsQuery.data ? 'checking'
+    : !match ? 'invalid'
+    : match.key !== params.product ? 'redirect'
+    : 'ok';
+  const redirectTo = state === 'redirect' && match ? `/clientportal/${match.key}/${params.opportunityId}` : null;
 
   useEffect(() => {
-    let cancelled = false;
-    fetch('/api/clientportal/products')
-      .then((res) => res.json())
-      .then((json) => {
-        if (cancelled) return;
-        const products: ProductRow[] = json.products || [];
-        const match = products.find((p) => p.status === 'active' && String(p.opportunityId) === params.opportunityId);
-        if (!match) {
-          setState('invalid');
-        } else if (match.key !== params.product) {
-          router.replace(`/clientportal/${match.key}/${params.opportunityId}`);
-        } else {
-          setState('ok');
-        }
-      })
-      .catch(() => !cancelled && setState('invalid'));
-    return () => { cancelled = true; };
-  }, [params.product, params.opportunityId, router]);
+    if (redirectTo) router.replace(redirectTo);
+  }, [redirectTo, router]);
 
-  if (state === 'checking') {
-    return <div className="flex min-h-screen items-center justify-center text-slate-500">Loading…</div>;
+  if (state === 'checking' || state === 'redirect') {
+    return <PanelLoader label="Loading your case" className="min-h-screen" />;
   }
 
   if (state === 'invalid') {

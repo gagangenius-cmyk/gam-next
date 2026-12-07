@@ -1,7 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { Lock, Loader2 } from 'lucide-react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { apiSend, errorMessage, useApiQuery, useInvalidateApi } from '@/lib/apiQuery';
+import { FormSkeleton } from '@/components/ui/skeleton';
+import { Lock } from 'lucide-react';
 
 interface Profile {
   fname: string;
@@ -36,26 +39,18 @@ const ReadOnlyField = ({ label, value }: { label: string; value: string }) => (
   </div>
 );
 
+const EMPTY_REQUESTS: ChangeRequest[] = [];
+
 export default function PersonalInformationPage() {
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [changeRequests, setChangeRequests] = useState<ChangeRequest[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
   const [editingField, setEditingField] = useState<'email' | 'phone' | null>(null);
   const [draftValue, setDraftValue] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const invalidate = useInvalidateApi();
 
-  const load = () => {
-    setIsLoading(true);
-    fetch('/api/clientportal/personal-info')
-      .then((res) => res.json())
-      .then((json) => {
-        setProfile(json.profile || null);
-        setChangeRequests(json.changeRequests || []);
-      })
-      .finally(() => setIsLoading(false));
-  };
-
-  useEffect(load, []);
+  const infoQuery = useApiQuery<{ profile?: Profile | null; changeRequests?: ChangeRequest[] }>('/api/clientportal/personal-info');
+  const profile = infoQuery.data?.profile || null;
+  const changeRequests = infoQuery.data?.changeRequests ?? EMPTY_REQUESTS;
+  const isLoading = infoQuery.isPending && !infoQuery.isError;
 
   const startEdit = (field: 'email' | 'phone', current: string) => {
     setEditingField(field);
@@ -63,25 +58,23 @@ export default function PersonalInformationPage() {
     setMessage(null);
   };
 
-  const submitChange = async () => {
-    if (!editingField || !draftValue.trim()) return;
-    const res = await fetch('/api/clientportal/personal-info', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ field: editingField, value: draftValue.trim() }),
-    });
-    if (res.ok) {
+  const changeMutation = useMutation({
+    mutationFn: (body: { field: 'email' | 'phone'; value: string }) => apiSend('/api/clientportal/personal-info', 'PATCH', body),
+    onSuccess: () => {
       setMessage('Change submitted — your case manager will confirm it shortly.');
       setEditingField(null);
-      load();
-    } else {
-      const json = await res.json();
-      setMessage(json.error || 'Failed to submit change');
-    }
+      return invalidate('/api/clientportal/personal-info');
+    },
+    onError: (error) => setMessage(errorMessage(error, 'Failed to submit change')),
+  });
+
+  const submitChange = () => {
+    if (!editingField || !draftValue.trim()) return;
+    changeMutation.mutate({ field: editingField, value: draftValue.trim() });
   };
 
   if (isLoading) {
-    return <div className="flex h-64 items-center justify-center text-slate-500"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading…</div>;
+    return <div className="mx-auto max-w-4xl"><FormSkeleton fields={8} label="Loading your details" /></div>;
   }
   if (!profile) {
     return <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">Profile could not be loaded.</div>;
@@ -110,7 +103,7 @@ export default function PersonalInformationPage() {
               <div className="mt-1 flex gap-2">
                 <input value={draftValue} onChange={(e) => setDraftValue(e.target.value)} type="email"
                   className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-blue-500" />
-                <button onClick={submitChange} className="rounded-md bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700">Submit</button>
+                <button onClick={submitChange} disabled={changeMutation.isPending} className="rounded-md bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60">Submit</button>
                 <button onClick={() => setEditingField(null)} className="rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-600">Cancel</button>
               </div>
             ) : (
@@ -127,7 +120,7 @@ export default function PersonalInformationPage() {
               <div className="mt-1 flex gap-2">
                 <input value={draftValue} onChange={(e) => setDraftValue(e.target.value)}
                   className="flex-1 rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-blue-500" />
-                <button onClick={submitChange} className="rounded-md bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700">Submit</button>
+                <button onClick={submitChange} disabled={changeMutation.isPending} className="rounded-md bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60">Submit</button>
                 <button onClick={() => setEditingField(null)} className="rounded-md border border-slate-300 px-3 py-2 text-xs text-slate-600">Cancel</button>
               </div>
             ) : (

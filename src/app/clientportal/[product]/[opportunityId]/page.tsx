@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useApiQuery } from '@/lib/apiQuery';
+import { DetailSkeleton } from '@/components/ui/skeleton';
 import { useParams } from 'next/navigation';
-import { CheckCircle2, Circle, Loader2 } from 'lucide-react';
+import { CheckCircle2, Circle } from 'lucide-react';
 import { useClientAuth } from '@/contexts/ClientAuthContext';
 
 interface ChecklistStage {
@@ -29,19 +30,12 @@ const formatDate = (value: string | null) => (value ? new Date(value).toLocaleDa
 export default function ProductOverviewPage() {
   const { client } = useClientAuth();
   const params = useParams<{ opportunityId: string }>();
-  const [overview, setOverview] = useState<Overview | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    setIsLoading(true);
-    fetch(`/api/clientportal/${params.opportunityId}/overview`)
-      .then((res) => res.json())
-      .then((json) => setOverview(json.overview || null))
-      .finally(() => setIsLoading(false));
-  }, [params.opportunityId]);
+  const overviewQuery = useApiQuery<{ overview?: Overview | null }>(`/api/clientportal/${params.opportunityId}/overview`);
+  const overview = overviewQuery.data?.overview || null;
+  const isLoading = overviewQuery.isPending && !overviewQuery.isError;
 
   if (isLoading) {
-    return <div className="flex h-64 items-center justify-center text-slate-500"><Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading…</div>;
+    return <div className="mx-auto max-w-4xl"><DetailSkeleton label="Loading your case" /></div>;
   }
   if (!overview) {
     return <div className="rounded-lg border border-slate-200 bg-white p-6 text-sm text-slate-500">This case could not be loaded.</div>;

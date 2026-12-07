@@ -2,7 +2,9 @@
 
 import { parseUtcTimestamp } from '@/lib/dubaiDate';
 import { resolveNotificationLink } from '@/lib/notificationLink';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { apiQueryKey, apiSend, useApiQuery } from '@/lib/apiQuery';
 import { useRouter } from 'next/navigation';
 import { Bell, X, Check, Clock, Calendar, Users, AlertCircle, TrendingUp, Phone, Mail, MapPin, Target } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -59,14 +61,20 @@ interface MeetingSchedule {
   };
 }
 
+const EMPTY_NOTIFICATIONS: Notification[] = [];
+const toLeadRef = (row: { leadId: number; fname?: string; lname?: string; email?: string; phone?: string }) => ({
+  id: row.leadId,
+  fname: row.fname || '',
+  lname: row.lname || '',
+  email: row.email || '',
+  phone: row.phone || '',
+});
+
+
 export default function NotificationCenter() {
   const { user } = useAuth();
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [upcomingFollowUps, setUpcomingFollowUps] = useState<FollowUpReminder[]>([]);
-  const [upcomingMeetings, setUpcomingMeetings] = useState<MeetingSchedule[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
   const [activeTab, setActiveTab] = useState<'notifications' | 'followups' | 'meetings'>('notifications');
   const [userId, setUserId] = useState<number | null>(null);
 
@@ -87,19 +95,28 @@ export default function NotificationCenter() {
     }
   }, [user?.id]);
 
-  useEffect(() => {
-    if (!userId) return;
+  // Polled every 30s; a failed poll keeps the list and badge already shown.
+  const queryClient = useQueryClient();
+  type NotificationsResponse = { notifications?: Notification[]; unreadCount?: number };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type RemindersResponse = { upcomingFollowUps?: any[]; upcomingMeetings?: any[] };
+  const NOTIFICATIONS_URL = '/api/notifications?limit=20';
+  const REMINDERS_URL = '/api/notifications';
+  const notificationsQuery = useApiQuery<NotificationsResponse>(userId ? NOTIFICATIONS_URL : null, { refetchInterval: 30000 });
+  const remindersQuery = useApiQuery<RemindersResponse>(userId ? REMINDERS_URL : null, { refetchInterval: 30000 });
+  const notifications = notificationsQuery.data?.notifications ?? EMPTY_NOTIFICATIONS;
+  const unreadCount = notificationsQuery.data?.unreadCount || 0;
+  const patchNotifications = (update: (prev: NotificationsResponse) => NotificationsResponse) =>
+    queryClient.setQueryData<NotificationsResponse>(apiQueryKey(NOTIFICATIONS_URL), (prev) => update(prev ?? {}));
 
-    fetchNotifications();
-    fetchUpcomingReminders();
-
-    const interval = window.setInterval(() => {
-      fetchNotifications();
-      fetchUpcomingReminders();
-    }, 30000);
-
-    return () => window.clearInterval(interval);
-  }, [userId]);
+  const upcomingFollowUps = useMemo<FollowUpReminder[]>(
+    () => (remindersQuery.data?.upcomingFollowUps || []).map((followUp) => ({ ...followUp, dmcForumLead: toLeadRef(followUp) })),
+    [remindersQuery.data],
+  );
+  const upcomingMeetings = useMemo<MeetingSchedule[]>(
+    () => (remindersQuery.data?.upcomingMeetings || []).map((appointment) => ({ ...appointment, dmcForumLead: toLeadRef(appointment) })),
+    [remindersQuery.data],
+  );
 
   // Live push on top of the poll above — when Pusher is configured, a new
   // notification arrives here the instant it's created (see the afterCreate
@@ -113,22 +130,29 @@ export default function NotificationCenter() {
 
     const channel = pusher.subscribe(notificationChannelName(userId));
     const handleNewNotification = (payload: NotificationPushPayload) => {
-      setNotifications((prev) => (prev.some((n) => n.id === payload.id) ? prev : [
-        {
-          id: payload.id,
-          type: payload.type as Notification['type'],
-          title: payload.title,
-          message: payload.message,
-          priority: payload.priority as Notification['priority'],
-          isRead: payload.isRead,
-          createdAt: payload.createdAt,
-          relatedId: payload.relatedId ?? undefined,
-          relatedType: payload.relatedType as Notification['relatedType'],
-          link: payload.link,
-        },
-        ...prev,
-      ]));
-      if (!payload.isRead) setUnreadCount((prev) => prev + 1);
+      queryClient.setQueryData<NotificationsResponse>(apiQueryKey(NOTIFICATIONS_URL), (prev) => {
+        const list = prev?.notifications ?? [];
+        if (list.some((n) => n.id === payload.id)) return prev;
+        return {
+          ...prev,
+          notifications: [
+            {
+              id: payload.id,
+              type: payload.type as Notification['type'],
+              title: payload.title,
+              message: payload.message,
+              priority: payload.priority as Notification['priority'],
+              isRead: payload.isRead,
+              createdAt: payload.createdAt,
+              relatedId: payload.relatedId ?? undefined,
+              relatedType: payload.relatedType as Notification['relatedType'],
+              link: payload.link,
+            },
+            ...list,
+          ],
+          unreadCount: (prev?.unreadCount || 0) + (payload.isRead ? 0 : 1),
+        };
+      });
     };
     channel.bind('new-notification', handleNewNotification);
 
@@ -136,70 +160,18 @@ export default function NotificationCenter() {
       channel.unbind('new-notification', handleNewNotification);
       pusher.unsubscribe(notificationChannelName(userId));
     };
-  }, [userId]);
-
-  const fetchNotifications = async () => {
-    try {
-      const response = await fetch(`/api/notifications?limit=20`);
-      // A failed poll (401/500) must not wipe the list and badge the user already has.
-      if (!response.ok) return;
-      const data = await response.json();
-      setNotifications(data.notifications || []);
-      setUnreadCount(data.unreadCount || 0);
-    } catch (error) {
-      console.error('Error fetching notifications:', error);
-    }
-  };
-
-  const fetchUpcomingReminders = async () => {
-    try {
-      const response = await fetch(`/api/notifications`);
-      if (!response.ok) return;
-      const data = await response.json();
-      setUpcomingFollowUps((data.upcomingFollowUps || []).map((followUp: any) => ({
-        ...followUp,
-        dmcForumLead: {
-          id: followUp.leadId,
-          fname: followUp.fname || '',
-          lname: followUp.lname || '',
-          email: followUp.email || '',
-          phone: followUp.phone || ''
-        }
-      })));
-      setUpcomingMeetings((data.upcomingMeetings || []).map((appointment: any) => ({
-        ...appointment,
-        dmcForumLead: {
-          id: appointment.leadId,
-          fname: appointment.fname || '',
-          lname: appointment.lname || '',
-          email: appointment.email || '',
-          phone: appointment.phone || ''
-        }
-      })));
-    } catch (error) {
-      console.error('Error fetching upcoming reminders:', error);
-    }
-  };
+  }, [userId, queryClient]);
 
   const markAsRead = async (notificationIds: number[]) => {
     try {
-      await fetch('/api/notifications', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          notificationIds,
-          action: 'mark_read'
-        })
-      });
-
-      setNotifications(prev => 
-        prev.map(notif => 
-          notificationIds.includes(notif.id) 
-            ? { ...notif, isRead: true }
-            : notif
-        )
-      );
-      setUnreadCount(prev => Math.max(0, prev - notificationIds.length));
+      await apiSend('/api/notifications', 'PUT', { notificationIds, action: 'mark_read' });
+      patchNotifications((prev) => ({
+        ...prev,
+        notifications: (prev.notifications || []).map((notif) =>
+          notificationIds.includes(notif.id) ? { ...notif, isRead: true } : notif
+        ),
+        unreadCount: Math.max(0, (prev.unreadCount || 0) - notificationIds.length),
+      }));
     } catch (error) {
       console.error('Error marking notifications as read:', error);
     }
@@ -222,18 +194,11 @@ export default function NotificationCenter() {
 
   const deleteNotifications = async (notificationIds: number[]) => {
     try {
-      await fetch('/api/notifications', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          notificationIds,
-          action: 'delete'
-        })
-      });
-
-      setNotifications(prev => 
-        prev.filter(notif => !notificationIds.includes(notif.id))
-      );
+      await apiSend('/api/notifications', 'PUT', { notificationIds, action: 'delete' });
+      patchNotifications((prev) => ({
+        ...prev,
+        notifications: (prev.notifications || []).filter((notif) => !notificationIds.includes(notif.id)),
+      }));
     } catch (error) {
       console.error('Error deleting notifications:', error);
     }
@@ -241,19 +206,12 @@ export default function NotificationCenter() {
 
   const completeMeeting = async (meetingId: number) => {
     try {
-      await fetch(`/api/appointments/${meetingId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          done: 1,
-          not_done: 0,
-          booked: 1
-        })
-      });
-
-      setUpcomingMeetings(prev => 
-        prev.filter(meeting => meeting.id !== meetingId)
+      await apiSend(`/api/appointments/${meetingId}`, 'PUT', { done: 1, not_done: 0, booked: 1 });
+      queryClient.setQueryData<RemindersResponse>(apiQueryKey(REMINDERS_URL), (prev) =>
+        prev && { ...prev, upcomingMeetings: (prev.upcomingMeetings || []).filter((meeting) => meeting.id !== meetingId) }
       );
+      // The appointment lists elsewhere show it as done now.
+      void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'api' && String(q.queryKey[1]).startsWith('/api/appointments') });
     } catch (error) {
       console.error('Error completing meeting:', error);
     }

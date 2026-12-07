@@ -1,9 +1,13 @@
 'use client';
 
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
-import { useState, useEffect, useCallback } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { ApiRequestError } from '@/lib/apiClient';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from '@/lib/apiQuery';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -59,82 +63,64 @@ const STATUS_COLORS: Record<string, string> = {
 
 export default function FollowUpsPage() {
   const router = useRouter();
-  const [followUps, setFollowUps] = useState<FollowUp[]>([]);
-  const [summary, setSummary] = useState<Summary>({ total: 0, overdue: 0, upcoming: 0, completed: 0, pending: 0 });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [actionLoading, setActionLoading] = useState<number | null>(null);
   const [rescheduleId, setRescheduleId] = useState<number | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState('');
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [remarksById, setRemarksById] = useState<Record<number, string>>({});
   const [viewId, setViewId] = useState<number | null>(null);
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, pages: 0 });
+  const [pager, setPagination] = useState({ page: 1, limit: 20 });
   const debouncedSearchTerm = useDebounce(searchTerm, 350);
+  const invalidate = useInvalidateApi();
 
-  const fetchFollowUps = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError('');
-      const params = new URLSearchParams({
-        page: String(pagination.page),
-        limit: String(pagination.limit),
-      });
-      if (debouncedSearchTerm) params.set('search', debouncedSearchTerm);
-      if (statusFilter) params.set('status', statusFilter);
-      if (priorityFilter) params.set('priority', priorityFilter);
-      if (dateFrom) params.set('startDate', dateFrom);
-      if (dateTo) params.set('endDate', `${dateTo} 23:59:59`);
-      const res = await fetch(`/api/follow-up-reminders?${params}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load follow-ups');
-      setFollowUps(data.reminders || []);
-      setSummary(data.summary || { total: 0, overdue: 0, upcoming: 0, completed: 0, pending: 0 });
-      setPagination((prev) => ({ ...prev, total: data.pagination?.total ?? 0, pages: data.pagination?.pages ?? 0 }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load follow-ups');
-    } finally {
-      setLoading(false);
-    }
-  }, [pagination.page, pagination.limit, debouncedSearchTerm, statusFilter, priorityFilter, dateFrom, dateTo]);
+  const followUpsQuery = useApiQuery<{ reminders?: FollowUp[]; summary?: Summary; pagination?: { total?: number; pages?: number } }>(
+    withParams('/api/follow-up-reminders', {
+      page: pager.page,
+      limit: pager.limit,
+      search: debouncedSearchTerm,
+      status: statusFilter,
+      priority: priorityFilter,
+      startDate: dateFrom,
+      endDate: dateTo ? `${dateTo} 23:59:59` : undefined,
+    }),
+    { keepPrevious: true },
+  );
+  const followUps = useMemo(() => followUpsQuery.data?.reminders ?? [], [followUpsQuery.data]);
+  const summary = followUpsQuery.data?.summary ?? { total: 0, overdue: 0, upcoming: 0, completed: 0, pending: 0 };
+  const pagination = { ...pager, total: followUpsQuery.data?.pagination?.total ?? 0, pages: followUpsQuery.data?.pagination?.pages ?? 0 };
+  const loading = followUpsQuery.isPending && !followUpsQuery.isError;
+  const error = followUpsQuery.error ? errorMessage(followUpsQuery.error, 'Failed to load follow-ups') : '';
+  const fetchFollowUps = () => invalidate('/api/follow-up-reminders');
 
-  useEffect(() => { fetchFollowUps(); }, [fetchFollowUps]);
+  const actionMutation = useMutation({
+    mutationFn: (body: { reminderId: number; action: string; notes: string; rescheduledAt?: string }) =>
+      apiSend('/api/follow-up-reminders', 'PUT', body),
+    onSuccess: (_r, { reminderId }) => {
+      setRescheduleId(null);
+      setRescheduleDate('');
+      setRemarksById((prev) => { const next = { ...prev }; delete next[reminderId]; return next; });
+      // Follow-ups also show on the dashboard and on each lead.
+      return invalidate('/api/follow-up-reminders', '/api/dashboard', '/api/leads');
+    },
+    onError: (error) => window.toast.error(error instanceof ApiRequestError && error.message !== 'Request failed' ? error.message : 'Failed to update follow-up. Please try again.'),
+  });
+  const actionLoading = actionMutation.isPending ? actionMutation.variables?.reminderId ?? null : null;
 
-  const handleAction = async (reminderId: number, action: 'complete' | 'cancel', rescheduledAt?: string) => {
+  const handleAction = (reminderId: number, action: 'complete' | 'cancel', rescheduledAt?: string) => {
     const remark = remarksById[reminderId]?.trim() || '';
     if (!remark) {
       window.toast.error('Please add a remark before updating this follow-up.');
       return;
     }
-    try {
-      setActionLoading(reminderId);
-      const body: any = { reminderId, action, notes: remark };
-      if (action === 'cancel') body.action = 'cancel';
-      if (rescheduledAt) { body.action = 'reschedule'; body.rescheduledAt = rescheduledAt; }
-
-      const res = await fetch('/api/follow-up-reminders', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Action failed');
-      }
-      setRescheduleId(null);
-      setRescheduleDate('');
-      setRemarksById((prev) => { const next = { ...prev }; delete next[reminderId]; return next; });
-      await fetchFollowUps();
-    } catch (error) {
-      window.toast.error(error instanceof Error && error.message ? error.message : 'Failed to update follow-up. Please try again.');
-    } finally {
-      setActionLoading(null);
-    }
+    actionMutation.mutate(
+      rescheduledAt
+        ? { reminderId, action: 'reschedule', notes: remark, rescheduledAt }
+        : { reminderId, action, notes: remark },
+    );
   };
 
   // A rescheduled follow-up still has a real future due date that needs
@@ -163,11 +149,7 @@ export default function FollowUpsPage() {
   );
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600" />
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading follow-ups" />;
   }
 
   return (
@@ -472,7 +454,7 @@ export default function FollowUpsPage() {
               <ChevronLeft className="w-3.5 h-3.5" /> Previous
             </button>
             <button
-              onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(prev.pages || prev.page, prev.page + 1) }))}
+              onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(pagination.pages || prev.page, prev.page + 1) }))}
               disabled={pagination.page >= pagination.pages}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs border border-gray-300 rounded-md hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
             >

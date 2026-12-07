@@ -1,6 +1,9 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -58,7 +61,24 @@ export default function PaymentVerificationPage() {
   const router = useRouter();
   const urlSearchParams = useSearchParams();
   const leadIdFilter = urlSearchParams.get('leadId') || '';
-  const [payments, setPayments]   = useState<Payment[]>([]);
+  const [search, setSearch]       = useState('');
+  const debouncedSearch = useDebounce(search, 350);
+  // Deep-linked from the opportunity flow (?leadId=) should show that lead's
+  // payment regardless of review status, not just the default "pending" tab.
+  const [statusFilter, setStatus] = useState(leadIdFilter ? '' : 'pending');
+  const [dateFrom, setDateFrom]   = useState('');
+  const [dateTo, setDateTo]       = useState('');
+  const [page, setPage] = usePageReset([debouncedSearch, statusFilter, dateFrom, dateTo, leadIdFilter]);
+  const paymentsQuery = useApiQuery<{ data?: Payment[]; pagination?: Pagination }>(
+    withParams('/api/admin/payment-verification', { page, limit: 25, search: debouncedSearch, status: statusFilter, dateFrom, dateTo, leadId: leadIdFilter }),
+    { keepPrevious: true },
+  );
+  const payments = useMemo(() => paymentsQuery.data?.data ?? [], [paymentsQuery.data]);
+  const pagination = paymentsQuery.data?.pagination ?? { page: 1, limit: 25, total: 0, pages: 0 };
+  const loading = paymentsQuery.isFetching;
+  const fetchError = paymentsQuery.error ? errorMessage(paymentsQuery.error, 'Failed to load payments') : '';
+  const invalidate = useInvalidateApi();
+  const load = (p: number) => (p === page ? paymentsQuery.refetch() : setPage(p));
   const { sorted: sortedPayments, sortKey: paymentSortKey, sortDirection: paymentSortDirection, toggleSort: togglePaymentSort } = useSortableData(
     payments,
     {
@@ -71,68 +91,38 @@ export default function PaymentVerificationPage() {
       status: (p) => p.accountantStatus,
     },
   );
-  const [pagination, setPag]      = useState<Pagination>({ page: 1, limit: 25, total: 0, pages: 0 });
-  const [loading, setLoading]     = useState(true);
-  const [fetchError, setFetchError] = useState('');
-  const [search, setSearch]       = useState('');
-  // Deep-linked from the opportunity flow (?leadId=) should show that lead's
-  // payment regardless of review status, not just the default "pending" tab.
-  const [statusFilter, setStatus] = useState(leadIdFilter ? '' : 'pending');
-  const [dateFrom, setDateFrom]   = useState('');
-  const [dateTo, setDateTo]       = useState('');
   const [selected, setSelected]   = useState<Payment | null>(null);
   const [remarks, setRemarks]     = useState('');
-  const [saving, setSaving]       = useState(false);
   const [msg, setMsg]             = useState('');
 
-  const load = useCallback(async (page = 1) => {
-    setLoading(true);
-    const params = new URLSearchParams({ page: String(page), limit: '25' });
-    if (search)      params.set('search', search);
-    if (statusFilter) params.set('status', statusFilter);
-    if (dateFrom)    params.set('dateFrom', dateFrom);
-    if (dateTo)      params.set('dateTo', dateTo);
-    if (leadIdFilter) params.set('leadId', leadIdFilter);
-    try {
-      setFetchError('');
-      const res = await fetch(`/api/admin/payment-verification?${params}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load payments');
-      setPayments(data.data ?? []);
-      setPag(data.pagination ?? { page: 1, limit: 25, total: 0, pages: 0 });
-    } catch (err: any) {
-      setFetchError(err.message || 'Failed to load payments');
-    } finally { setLoading(false); }
-  }, [search, statusFilter, dateFrom, dateTo, leadIdFilter]);
-
-  useEffect(() => { load(1); }, [load]);
-
-  const verify = async (status: 'verified' | 'rejected') => {
-    if (!selected) return;
-    if (status === 'rejected' && !remarks.trim()) {
-      setMsg('Please enter remarks explaining why the payment is rejected.'); return;
-    }
-    setSaving(true); setMsg('');
-    try {
-      const res = await fetch('/api/admin/opportunity-payments/verify', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentId: selected.id, status, remarks }),
-      });
-      const data = await res.json();
-      if (!res.ok) { setMsg(data.error || 'Failed to update payment'); return; }
+  const verifyMutation = useMutation({
+    mutationFn: ({ payment, status }: { payment: Payment; status: 'verified' | 'rejected' }) =>
+      apiSend<{ agreementNumber?: string }>('/api/admin/opportunity-payments/verify', 'PUT', { paymentId: payment.id, status, remarks }),
+    onMutate: () => setMsg(''),
+    onSuccess: (data, { payment, status }) => {
       if (status === 'verified') {
         const agr = data.agreementNumber
           ? ` Agreement number generated: ${data.agreementNumber} — share this with the counsellor to generate the client agreement PDF.`
           : '';
-        setMsg(`Payment ${selected.paymentNumber} verified successfully.${agr} The counsellor can now proceed to compliance approval.`);
+        setMsg(`Payment ${payment.paymentNumber} verified successfully.${agr} The counsellor can now proceed to compliance approval.`);
       } else {
-        setMsg(`Payment ${selected.paymentNumber} rejected.`);
+        setMsg(`Payment ${payment.paymentNumber} rejected.`);
       }
       setSelected(null);
       setRemarks('');
-      load(pagination.page);
-    } finally { setSaving(false); }
+      // Verification changes payment, opportunity and lead balances shown elsewhere.
+      return invalidate('/api/admin/payment-verification', '/api/admin/opportunity-payments', '/api/leads');
+    },
+    onError: (error) => setMsg(errorMessage(error, 'Failed to update payment')),
+  });
+  const saving = verifyMutation.isPending;
+
+  const verify = (status: 'verified' | 'rejected') => {
+    if (!selected) return;
+    if (status === 'rejected' && !remarks.trim()) {
+      setMsg('Please enter remarks explaining why the payment is rejected.'); return;
+    }
+    verifyMutation.mutate({ payment: selected, status });
   };
 
   const openDetail = (p: Payment) => { setSelected(p); setRemarks(p.accountantRemarks || ''); setMsg(''); };

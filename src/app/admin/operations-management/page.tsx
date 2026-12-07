@@ -1,9 +1,12 @@
 'use client';
 
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { apiQueryKey, useApiQuery } from '@/lib/apiQuery';
 import { useRouter } from 'next/navigation';
 import { Search, Filter, FileText, User, Building2, Globe, Calendar, DollarSign, ExternalLink, Eye, Receipt, FileCheck, Activity, ChevronDown, X, Briefcase, ArrowLeftRight } from 'lucide-react';
 import ConversationHistoryModal from '@/components/shared/ConversationHistoryModal';
@@ -303,23 +306,59 @@ interface FilterOptions {
   search: string;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const toContract = (row: any): DmcForumLeadsContract => ({
+    id: row.agreementId || row.opportunityId,
+    opportunityId: row.opportunityId,
+    lead_id: row.leadId,
+    contract: row.agreementNumber || row.opportunityNumber,
+    agreement_date: row.generatedDate || row.retentionDate || '',
+    amount: Number(row.totalAmount || row.actualValue || row.estimatedValue || 0),
+    currency: row.currency || 'AED',
+    status: row.leadStatus || row.opportunityStatus || 'retained',
+    created_at: row.generatedDate || row.retentionDate || '',
+    updated_at: row.retentionDate || row.generatedDate || '',
+    dmc_forum_lead: {
+      id: row.leadId,
+      fname: row.fname || '',
+      lname: row.lname || '',
+      email: row.email || '',
+      mobile: row.mobile || row.phone || '',
+      nationality: row.nationality || '',
+      program_type: row.serviceType || row.serviceRequired || row.service_interest || '',
+      status: row.leadStatus || '',
+      fee_agree_date: row.generatedDate || '',
+      no_of_applicants: 1,
+      country_interest: row.country_interest || '',
+      service_interest: row.service_interest || row.serviceType || '',
+      lead_type: row.leadType || '',
+      region: 0,
+      branch: row.branch || 0,
+      Counsilor: row.Counsilor || 0,
+      case_officer: row.case_officer || 0,
+      escalation: null,
+      agreeDate: row.generatedDate ? new Date(row.generatedDate) : null,
+      renDate: row.retentionDate ? new Date(row.retentionDate) : null,
+      created: row.generatedDate ? new Date(row.generatedDate) : new Date()
+    },
+    dm_pay_histories: row.latestPaymentId ? [{
+      id: row.latestPaymentId,
+      client_id: row.leadId,
+      amount: Number(row.paidAmount || row.totalAmount || 0),
+      payment_date: row.retentionDate || '',
+      payment_method: row.paymentNumber || row.receiptNumber || '',
+      status: row.paymentStatus || '',
+      description: 'Latest opportunity payment'
+    }] : [],
+    dm_3party_payments: []
+});
+
+const OPERATIONS_URL = '/api/admin/operations/search?limit=1000';
+
 export default function OperationsManagement() {
   const router = useRouter();
   const { currencyCode, hasPermission } = useAuth();
   const [transferContract, setTransferContract] = useState<DmcForumLeadsContract | null>(null);
-  const [contracts, setContracts] = useState<DmcForumLeadsContract[]>([]);
-  const [filteredContracts, setFilteredContracts] = useState<DmcForumLeadsContract[]>([]);
-  const { sorted: sortedContracts, sortKey: contractSortKey, sortDirection: contractSortDirection, toggleSort: toggleContractSort } = useSortableData(
-    filteredContracts,
-    {
-      agreement: (c) => c.contract,
-      client: (c) => `${c.dmc_forum_lead?.fname || ''} ${c.dmc_forum_lead?.lname || ''}`,
-      program: (c) => c.dmc_forum_lead?.lead_type || c.dmc_forum_lead?.program_type,
-      amount: (c) => c.amount,
-      status: (c) => c.status,
-    },
-  );
-  const [loading, setLoading] = useState(false);
   const [selectedContract, setSelectedContract] = useState<DmcForumLeadsContract | null>(null);
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [conversationHistoryLeadId, setConversationHistoryLeadId] = useState<number | null>(null);
@@ -349,87 +388,14 @@ export default function OperationsManagement() {
     search: ''
   });
 
-  useEffect(() => {
-    let mounted = true;
-    const loadOperationsClients = async () => {
-      setLoading(true);
-      try {
-        const response = await fetch('/api/admin/operations/search?limit=1000');
-        const result = await response.json();
-        if (!response.ok || !result.success) {
-          throw new Error(result.error || 'Failed to load operations clients');
-        }
-
-        const liveContracts: DmcForumLeadsContract[] = result.data.map((row: any) => ({
-          id: row.agreementId || row.opportunityId,
-          opportunityId: row.opportunityId,
-          lead_id: row.leadId,
-          contract: row.agreementNumber || row.opportunityNumber,
-          agreement_date: row.generatedDate || row.retentionDate || '',
-          amount: Number(row.totalAmount || row.actualValue || row.estimatedValue || 0),
-          currency: row.currency || 'AED',
-          status: row.leadStatus || row.opportunityStatus || 'retained',
-          created_at: row.generatedDate || row.retentionDate || '',
-          updated_at: row.retentionDate || row.generatedDate || '',
-          dmc_forum_lead: {
-            id: row.leadId,
-            fname: row.fname || '',
-            lname: row.lname || '',
-            email: row.email || '',
-            mobile: row.mobile || row.phone || '',
-            nationality: row.nationality || '',
-            program_type: row.serviceType || row.serviceRequired || row.service_interest || '',
-            status: row.leadStatus || '',
-            fee_agree_date: row.generatedDate || '',
-            no_of_applicants: 1,
-            country_interest: row.country_interest || '',
-            service_interest: row.service_interest || row.serviceType || '',
-            lead_type: row.leadType || '',
-            region: 0,
-            branch: row.branch || 0,
-            Counsilor: row.Counsilor || 0,
-            case_officer: row.case_officer || 0,
-            escalation: null,
-            agreeDate: row.generatedDate ? new Date(row.generatedDate) : null,
-            renDate: row.retentionDate ? new Date(row.retentionDate) : null,
-            created: row.generatedDate ? new Date(row.generatedDate) : new Date()
-          },
-          dm_pay_histories: row.latestPaymentId ? [{
-            id: row.latestPaymentId,
-            client_id: row.leadId,
-            amount: Number(row.paidAmount || row.totalAmount || 0),
-            payment_date: row.retentionDate || '',
-            payment_method: row.paymentNumber || row.receiptNumber || '',
-            status: row.paymentStatus || '',
-            description: 'Latest opportunity payment'
-          }] : [],
-          dm_3party_payments: []
-        }));
-
-        if (mounted) {
-          setContracts(liveContracts);
-          setFilteredContracts(liveContracts);
-        }
-      } catch (error) {
-        console.error('Error loading live operations clients:', error);
-      } finally {
-        if (mounted) setLoading(false);
-      }
-    };
-
-    loadOperationsClients();
-    const databaseContracts: DmcForumLeadsContract[] = []
-    if (contracts.length === 0) {
-      setContracts([]);
-      setFilteredContracts([]);
-    }
-    return () => {
-      mounted = false;
-    };
-  }, []);
+  const queryClient = useQueryClient();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const operationsQuery = useApiQuery<{ success?: boolean; data?: any[] }>(OPERATIONS_URL, { checkSuccess: true });
+  const contracts = useMemo(() => (operationsQuery.data?.data || []).map(toContract), [operationsQuery.data]);
+  const loading = operationsQuery.isPending && !operationsQuery.isError;
 
   // Apply filters
-  useEffect(() => {
+  const filteredContracts = useMemo(() => {
     let filtered = contracts;
 
     // Agreement Number filter
@@ -540,8 +506,18 @@ export default function OperationsManagement() {
       );
     }
 
-    setFilteredContracts(filtered);
-  }, [filters, contracts]);
+    return filtered;
+  }, [filters, contracts, selectedContract]);
+  const { sorted: sortedContracts, sortKey: contractSortKey, sortDirection: contractSortDirection, toggleSort: toggleContractSort } = useSortableData(
+    filteredContracts,
+    {
+      agreement: (c) => c.contract,
+      client: (c) => `${c.dmc_forum_lead?.fname || ''} ${c.dmc_forum_lead?.lname || ''}`,
+      program: (c) => c.dmc_forum_lead?.lead_type || c.dmc_forum_lead?.program_type,
+      amount: (c) => c.amount,
+      status: (c) => c.status,
+    },
+  );
 
   const handleFilterChange = (filterName: keyof FilterOptions, value: string) => {
     setFilters(prev => ({
@@ -737,11 +713,7 @@ export default function OperationsManagement() {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading operations clients" />;
   }
 
   return (
@@ -1391,14 +1363,15 @@ export default function OperationsManagement() {
           }
           onClose={() => setTransferContract(null)}
           onTransferred={(_newOfficerName, toEmployeeId) => {
-            const updateCaseOfficer = (list: DmcForumLeadsContract[]) =>
-              list.map((c) =>
-                c.id === transferContract.id && c.dmc_forum_lead
-                  ? { ...c, dmc_forum_lead: { ...c.dmc_forum_lead, case_officer: toEmployeeId } }
-                  : c
-              );
-            setContracts(updateCaseOfficer);
-            setFilteredContracts(updateCaseOfficer);
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            queryClient.setQueryData<{ data?: any[] }>(apiQueryKey(OPERATIONS_URL), (prev) =>
+              prev && {
+                ...prev,
+                data: (prev.data || []).map((row) =>
+                  (row.agreementId || row.opportunityId) === transferContract.id ? { ...row, case_officer: toEmployeeId } : row
+                ),
+              }
+            );
           }}
         />
       )}

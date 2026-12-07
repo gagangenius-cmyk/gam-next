@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useApiQuery, withParams } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter, usePathname } from 'next/navigation';
@@ -83,6 +85,9 @@ interface GlobalSearchResult {
   href: string;
 }
 
+const EMPTY_WORKLOAD: CounselorWorkload[] = [];
+const EMPTY_SEARCH_RESULTS: GlobalSearchResult[] = [];
+
 export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const { user, logout, hasPermission, isLoading } = useAuth();
   const router = useRouter();
@@ -95,15 +100,11 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
-  const [globalSearchResults, setGlobalSearchResults] = useState<GlobalSearchResult[]>([]);
-  const [globalSearchLoading, setGlobalSearchLoading] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
-  const [pendingAssignmentsCount, setPendingAssignmentsCount] = useState(0);
   const [foeSidebarOpen, setFoeSidebarOpen] = useState(false);
   // Sidebar groups behave as an accordion: one group open at a time, null = all collapsed.
   const [openNavGroup, setOpenNavGroup] = useState<string | null>(null);
   const [foeWorkloadPeriod, setFoeWorkloadPeriod] = useState<WorkloadPeriod>('all');
-  const [counselorWorkload, setCounselorWorkload] = useState<{ counselors: CounselorWorkload[]; unassignedLeads: number }>({ counselors: [], unassignedLeads: 0 });
 
   useEffect(() => {
     if (isLoading || !user || canAccessAdminPath(user, pathname)) return;
@@ -114,50 +115,25 @@ const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   // to this user that are still pending. Polled on an interval rather than
   // just on mount, since assignments can arrive at any point in the session.
   const canSeeOpsAssignments = hasPermission('operations.view') || hasPermission('operations.manage') || hasPermission('operations.assign_activities');
-  useEffect(() => {
-    if (!canSeeOpsAssignments) return;
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const res = await fetch('/api/admin/ops-assignments?scope=mine&status=pending&limit=500');
-        if (!res.ok) return;
-        const result = await res.json();
-        if (!cancelled) setPendingAssignmentsCount(Number(result.count) || 0);
-      } catch {
-        // Silent — a badge count is a nice-to-have, not worth surfacing an error for.
-      }
-    };
-    load();
-    const interval = setInterval(load, 120_000);
-    return () => { cancelled = true; clearInterval(interval); };
-  }, [canSeeOpsAssignments]);
+  const assignmentsQuery = useApiQuery<{ count?: number }>(
+    canSeeOpsAssignments ? '/api/admin/ops-assignments?scope=mine&status=pending&limit=500' : null,
+    // A badge count is a nice-to-have: failures stay silent.
+    { refetchInterval: 120_000 },
+  );
+  const pendingAssignmentsCount = Number(assignmentsQuery.data?.count) || 0;
 
   // FOE/CEO "Counselor Workload" sidebar — real-time assigned-lead counts per
   // counselor. Polled like the assignments badge above, since counts change
   // as leads get assigned/transferred throughout the day.
   const canSeeFoeWorkload = isFoeOrCeo(user);
-  useEffect(() => {
-    if (!canSeeFoeWorkload) return;
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const res = await fetch(`/api/admin/counselor-workload?period=${foeWorkloadPeriod}`);
-        if (!res.ok) return;
-        const result = await res.json();
-        if (!cancelled) {
-          setCounselorWorkload({
-            counselors: Array.isArray(result.counselors) ? result.counselors : [],
-            unassignedLeads: Number(result.unassignedLeads) || 0,
-          });
-        }
-      } catch {
-        // Silent — same reasoning as the assignments badge above.
-      }
-    };
-    load();
-    const interval = setInterval(load, 120_000);
-    return () => { cancelled = true; clearInterval(interval); };
-  }, [canSeeFoeWorkload, foeWorkloadPeriod]);
+  const workloadQuery = useApiQuery<{ counselors?: CounselorWorkload[]; unassignedLeads?: number }>(
+    canSeeFoeWorkload ? withParams('/api/admin/counselor-workload', { period: foeWorkloadPeriod }) : null,
+    { refetchInterval: 120_000, keepPrevious: true },
+  );
+  const counselorWorkload = {
+    counselors: Array.isArray(workloadQuery.data?.counselors) ? workloadQuery.data.counselors : EMPTY_WORKLOAD,
+    unassignedLeads: Number(workloadQuery.data?.unassignedLeads) || 0,
+  };
 
 
   const navigationGroups: Array<{ title: string; items: NavItem[] }> = [
@@ -393,44 +369,18 @@ const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
     router.push('/login');
   };
 
-  useEffect(() => {
-    const query = globalSearchQuery.trim();
-    if (query.length < 2) {
-      setGlobalSearchResults([]);
-      setGlobalSearchLoading(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      try {
-        setGlobalSearchLoading(true);
-        const response = await fetch(`/api/global-search?q=${encodeURIComponent(query)}`, {
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error('Search failed');
-        const data = await response.json();
-        setGlobalSearchResults(data.results || []);
-      } catch (error) {
-        if ((error as Error).name !== 'AbortError') {
-          console.error('Global search error:', error);
-          setGlobalSearchResults([]);
-        }
-      } finally {
-        setGlobalSearchLoading(false);
-      }
-    }, 250);
-
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [globalSearchQuery]);
+  const debouncedGlobalSearch = useDebounce(globalSearchQuery.trim(), 250);
+  const globalSearch = useApiQuery<{ results?: GlobalSearchResult[] }>(
+    debouncedGlobalSearch.length >= 2 ? withParams('/api/global-search', { q: debouncedGlobalSearch }) : null,
+    { keepPrevious: true },
+  );
+  const globalSearchActive = globalSearchQuery.trim().length >= 2;
+  const globalSearchResults = globalSearchActive ? globalSearch.data?.results ?? EMPTY_SEARCH_RESULTS : EMPTY_SEARCH_RESULTS;
+  const globalSearchLoading = globalSearchActive && (globalSearch.isFetching || debouncedGlobalSearch !== globalSearchQuery.trim());
 
   const openSearchResult = (href: string) => {
     setGlobalSearchOpen(false);
     setGlobalSearchQuery('');
-    setGlobalSearchResults([]);
     router.push(href);
   };
 

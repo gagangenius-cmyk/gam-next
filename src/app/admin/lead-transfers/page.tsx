@@ -1,7 +1,13 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useState, useEffect } from 'react';
-import LeadTransferManager from '@/components/transfer/LeadTransferManager';
+
+// Loaded on demand so the route shell and skeleton paint before this large chunk arrives.
+const LeadTransferManager = dynamic(() => import('@/components/transfer/LeadTransferManager'), {
+  loading: () => <PageSkeleton variant="table" label="Loading lead transfers" />,
+});
 
 export default function LeadTransfersPage() {
   return (

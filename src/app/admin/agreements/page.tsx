@@ -1,7 +1,13 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useState, useEffect } from 'react';
-import AgreementGenerator from '@/components/agreement/AgreementGenerator';
+
+// Loaded on demand so the route shell and skeleton paint before this large chunk arrives.
+const AgreementGenerator = dynamic(() => import('@/components/agreement/AgreementGenerator'), {
+  loading: () => <PageSkeleton variant="form" label="Loading agreement generator" />,
+});
 
 export default function AgreementsPage() {
   return (

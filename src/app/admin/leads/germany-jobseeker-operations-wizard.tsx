@@ -1,5 +1,7 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { PanelLoader } from '@/components/ui/skeleton';
 import { useEffect, useState } from 'react';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -7,8 +9,16 @@ import {
   Globe, GraduationCap, Languages, Scale, DollarSign, Shield, Calendar,
   Building2, ChevronLeft, CheckCircle, Clock,
 } from 'lucide-react';
-import ClientDocumentsPanel from '@/components/operations/ClientDocumentsPanel';
-import ClientChatPanel from '@/components/operations/ClientChatPanel';
+
+// Only fetched when it is first opened.
+const ClientDocumentsPanel = dynamic(() => import('@/components/operations/ClientDocumentsPanel'), {
+  loading: () => <PanelLoader label="Loading documents" />,
+});
+
+// Only fetched when it is first opened.
+const ClientChatPanel = dynamic(() => import('@/components/operations/ClientChatPanel'), {
+  loading: () => <PanelLoader label="Loading chat" />,
+});
 
 interface GermanyJobSeekerOperationsWizardProps {
   opportunityId: number;

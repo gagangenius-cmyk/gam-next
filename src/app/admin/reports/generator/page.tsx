@@ -1,7 +1,13 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useState, useEffect } from 'react';
-import PerformanceReportGenerator from '@/components/reports/PerformanceReportGenerator';
+
+// Loaded on demand so the route shell and skeleton paint before this large chunk arrives.
+const PerformanceReportGenerator = dynamic(() => import('@/components/reports/PerformanceReportGenerator'), {
+  loading: () => <PageSkeleton variant="form" label="Loading report generator" />,
+});
 
 export default function ReportGeneratorPage() {
   return (

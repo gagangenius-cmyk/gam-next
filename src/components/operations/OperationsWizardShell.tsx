@@ -1,13 +1,23 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { PanelLoader } from '@/components/ui/skeleton';
 import { useEffect, useState } from 'react';
 import { useApiQuery, withParams } from '@/lib/apiQuery';
 import { uploadOperationFiles } from '@/lib/operationsData';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronRight, ChevronLeft, Save, CheckCircle, FolderCheck, MessageCircle, type LucideIcon } from 'lucide-react';
-import ClientDocumentsPanel from './ClientDocumentsPanel';
-import ClientChatPanel from './ClientChatPanel';
+
+// Only fetched when it is first opened.
+const ClientDocumentsPanel = dynamic(() => import('./ClientDocumentsPanel'), {
+  loading: () => <PanelLoader label="Loading documents" />,
+});
+
+// Only fetched when it is first opened.
+const ClientChatPanel = dynamic(() => import('./ClientChatPanel'), {
+  loading: () => <PanelLoader label="Loading chat" />,
+});
 
 // Every wizard built on this shell gets a "Client Documents" stage for free -
 // it reviews the same crm_client_documents rows the client's portal

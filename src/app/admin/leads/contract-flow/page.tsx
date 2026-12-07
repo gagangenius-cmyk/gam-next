@@ -1,8 +1,14 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
-import ContractWizard from '../contract';
+
+// Loaded on demand so the route shell and skeleton paint before this large chunk arrives.
+const ContractWizard = dynamic(() => import('../contract'), {
+  loading: () => <PageSkeleton variant="form" label="Loading case workflow" />,
+});
 
 function ContractFlowContent() {
   const searchParams = useSearchParams();

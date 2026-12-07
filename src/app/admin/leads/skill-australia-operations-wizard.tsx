@@ -1,5 +1,7 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { PanelLoader } from '@/components/ui/skeleton';
 import { useEffect, useState } from 'react';
 import { uploadOperationFiles } from '@/lib/operationsData';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
@@ -9,9 +11,17 @@ import {
   User, FileText, Award, Globe as GlobeIcon, MapPin, FolderOpen, Files, Send, ScrollText, FlagOff,
   ChevronRight, ChevronLeft,  CheckCircle, FolderCheck, MessageSquare
 } from 'lucide-react';
-import ClientDocumentsPanel from '@/components/operations/ClientDocumentsPanel';
-import ClientChatPanel from '@/components/operations/ClientChatPanel';
 import { GenericStage, type StageField } from './operations-generic-stage';
+
+// Only fetched when it is first opened.
+const ClientDocumentsPanel = dynamic(() => import('@/components/operations/ClientDocumentsPanel'), {
+  loading: () => <PanelLoader label="Loading documents" />,
+});
+
+// Only fetched when it is first opened.
+const ClientChatPanel = dynamic(() => import('@/components/operations/ClientChatPanel'), {
+  loading: () => <PanelLoader label="Loading chat" />,
+});
 
 const CLIENT_DOCUMENTS_STAGE_ID = 'client-documents';
 

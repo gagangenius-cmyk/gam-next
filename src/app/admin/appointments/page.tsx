@@ -1,6 +1,12 @@
 'use client';
 
-import AppointmentScheduler from '@/components/appointments/AppointmentScheduler';
+import dynamic from 'next/dynamic';
+import { PageSkeleton } from '@/components/ui/skeleton';
+
+// Loaded on demand so the route shell and skeleton paint before this large chunk arrives.
+const AppointmentScheduler = dynamic(() => import('@/components/appointments/AppointmentScheduler'), {
+  loading: () => <PageSkeleton variant="table" label="Loading appointments" />,
+});
 
 export default function AppointmentsManagement() {
   const handleAppointmentSelect = (appointment: any) => {

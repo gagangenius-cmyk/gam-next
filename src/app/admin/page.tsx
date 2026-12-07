@@ -1,7 +1,13 @@
 'use client';
 
-import LeadAppointmentDashboard from '@/components/dashboard/LeadAppointmentDashboard';
+import dynamic from 'next/dynamic';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import UsageHistoryCard from '@/components/dashboard/UsageHistoryCard';
+
+// Loaded on demand so the route shell and skeleton paint before this large chunk arrives.
+const LeadAppointmentDashboard = dynamic(() => import('@/components/dashboard/LeadAppointmentDashboard'), {
+  loading: () => <PageSkeleton variant="dashboard" label="Loading dashboard" />,
+});
 
 
 

@@ -1,5 +1,7 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { PanelLoader } from '@/components/ui/skeleton';
 import { useEffect, useState } from 'react';
 import { uploadOperationFiles } from '@/lib/operationsData';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
@@ -10,10 +12,18 @@ import {
   FileEdit, MessageCircle, MessageSquare, Files, BarChart, ChevronRight, ChevronLeft,  MapPin,
   FolderOpen, Inbox, ScrollText, FlagOff, FolderCheck
 } from 'lucide-react';
-import ClientDocumentsPanel from '@/components/operations/ClientDocumentsPanel';
-import ClientChatPanel from '@/components/operations/ClientChatPanel';
 import { GenericStage, type StageField } from './operations-generic-stage';
 import { useAuth } from '@/contexts/AuthContext';
+
+// Only fetched when it is first opened.
+const ClientDocumentsPanel = dynamic(() => import('@/components/operations/ClientDocumentsPanel'), {
+  loading: () => <PanelLoader label="Loading documents" />,
+});
+
+// Only fetched when it is first opened.
+const ClientChatPanel = dynamic(() => import('@/components/operations/ClientChatPanel'), {
+  loading: () => <PanelLoader label="Loading chat" />,
+});
 
 // Every stage below saves to crm_operation_stage_data (the office's own
 // case-processing data), but the client's OWN uploads to their portal

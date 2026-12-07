@@ -1,8 +1,14 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
-import OpportunityFlowWizard from '../opportunity-flow-wizard';
+
+// Loaded on demand so the route shell and skeleton paint before this large chunk arrives.
+const OpportunityFlowWizard = dynamic(() => import('../opportunity-flow-wizard'), {
+  loading: () => <PageSkeleton variant="form" label="Loading case workflow" />,
+});
 
 function OpportunityFlowContent() {
   const searchParams = useSearchParams();

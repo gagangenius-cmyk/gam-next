@@ -1,5 +1,7 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { PanelLoader } from '@/components/ui/skeleton';
 import { useEffect, useState } from 'react';
 import { uploadOperationFiles } from '@/lib/operationsData';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
@@ -10,8 +12,6 @@ import {
   CheckCircle, TrendingUp, FileEdit, MessageCircle, MessageSquare, BarChart,
   ChevronRight, ChevronLeft, Save, FolderCheck
 } from 'lucide-react';
-import ClientDocumentsPanel from '@/components/operations/ClientDocumentsPanel';
-import ClientChatPanel from '@/components/operations/ClientChatPanel';
 import { useAuth } from '@/contexts/AuthContext';
 
 const CLIENT_DOCUMENTS_STAGE_ID = 'client-documents';
@@ -27,6 +27,16 @@ import {
   conversationTypes,
   missingRequiredFields,
 } from './operations-stage-form';
+
+// Only fetched when it is first opened.
+const ClientDocumentsPanel = dynamic(() => import('@/components/operations/ClientDocumentsPanel'), {
+  loading: () => <PanelLoader label="Loading documents" />,
+});
+
+// Only fetched when it is first opened.
+const ClientChatPanel = dynamic(() => import('@/components/operations/ClientChatPanel'), {
+  loading: () => <PanelLoader label="Loading chat" />,
+});
 
 interface EIPCanadaOperationsWizardProps {
   opportunityId: number;

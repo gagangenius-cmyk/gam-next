@@ -1,7 +1,13 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useState, useEffect } from 'react';
-import LeadReassignmentManager from '@/components/reassignment/LeadReassignmentManager';
+
+// Loaded on demand so the route shell and skeleton paint before this large chunk arrives.
+const LeadReassignmentManager = dynamic(() => import('@/components/reassignment/LeadReassignmentManager'), {
+  loading: () => <PageSkeleton variant="table" label="Loading reassignment" />,
+});
 
 export default function ReassignmentPage() {
   return (

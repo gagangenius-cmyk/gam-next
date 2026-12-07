@@ -1,5 +1,7 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { PanelLoader } from '@/components/ui/skeleton';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useEffect, useState } from 'react';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
@@ -9,8 +11,16 @@ import {
   User, FileText, ClipboardCheck, FileEdit, Key,
   ChevronRight, ChevronLeft, Save, CheckCircle, BookOpen, FolderCheck, MessageSquare
 } from 'lucide-react';
-import ClientDocumentsPanel from '@/components/operations/ClientDocumentsPanel';
-import ClientChatPanel from '@/components/operations/ClientChatPanel';
+
+// Only fetched when it is first opened.
+const ClientDocumentsPanel = dynamic(() => import('@/components/operations/ClientDocumentsPanel'), {
+  loading: () => <PanelLoader label="Loading documents" />,
+});
+
+// Only fetched when it is first opened.
+const ClientChatPanel = dynamic(() => import('@/components/operations/ClientChatPanel'), {
+  loading: () => <PanelLoader label="Loading chat" />,
+});
 
 const CLIENT_DOCUMENTS_STAGE_ID = 'client-documents';
 

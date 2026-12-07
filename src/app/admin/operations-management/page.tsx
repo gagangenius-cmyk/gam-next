@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { PageSkeleton } from '@/components/ui/skeleton';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData } from '@/components/ui/sortable-th';
@@ -10,9 +11,13 @@ import { apiQueryKey, useApiQuery } from '@/lib/apiQuery';
 import { useRouter } from 'next/navigation';
 import { Search, Filter, FileText, User, Building2, Globe, Calendar, DollarSign, ExternalLink, Eye, Receipt, FileCheck, Activity, ChevronDown, X, Briefcase, ArrowLeftRight } from 'lucide-react';
 import ConversationHistoryModal from '@/components/shared/ConversationHistoryModal';
-import CaseTransferModal from '@/components/admin/CaseTransferModal';
 import { useAuth } from '@/contexts/AuthContext';
 import { deriveProductTypeFromLabel } from '@/lib/clientPortalProducts';
+
+// Only fetched when it is first opened.
+const CaseTransferModal = dynamic(() => import('@/components/admin/CaseTransferModal'), {
+  loading: () => null,
+});
 
 interface DmcForumLeadsContract {
   id: number;

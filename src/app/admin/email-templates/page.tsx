@@ -1,8 +1,14 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useState, useEffect } from 'react';
-import EmailTemplateManager from '@/components/email/EmailTemplateManager';
 import EmailDeliveryLogPanel from '@/components/email/EmailDeliveryLogPanel';
+
+// Loaded on demand so the route shell and skeleton paint before this large chunk arrives.
+const EmailTemplateManager = dynamic(() => import('@/components/email/EmailTemplateManager'), {
+  loading: () => <PageSkeleton variant="cards" label="Loading email templates" />,
+});
 
 export default function EmailTemplatesPage() {
   return (

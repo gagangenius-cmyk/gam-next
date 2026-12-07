@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useState } from 'react';
 import { errorMessage, useApiQuery, useInvalidateApi, withParams } from '@/lib/apiQuery';
 import { TableRowsSkeleton } from '@/components/ui/skeleton';
@@ -7,10 +8,18 @@ import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import { useDebounce } from '@/hooks/useDebounce';
 import { Plus, RefreshCw, Search, Clock, AlertTriangle, Wrench, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
-import RaiseTicketModal from './RaiseTicketModal';
-import TicketDetailPanel from './TicketDetailPanel';
 import { ITSupportDashboardStats, ITSupportTicketRow } from './types';
 import { WORKFLOW_STATUS_BADGE, PRIORITY_BADGE, FILTER_TABS, formatDateTime } from './statusStyles';
+
+// Only fetched when it is first opened.
+const TicketDetailPanel = dynamic(() => import('./TicketDetailPanel'), {
+  loading: () => null,
+});
+
+// Only fetched when it is first opened.
+const RaiseTicketModal = dynamic(() => import('./RaiseTicketModal'), {
+  loading: () => null,
+});
 
 const EMPTY_TICKETS: ITSupportTicketRow[] = [];
 

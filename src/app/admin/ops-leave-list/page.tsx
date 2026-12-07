@@ -1,6 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import { PageSkeleton } from '@/components/ui/skeleton';
+import React, { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from '@/lib/apiQuery';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -48,52 +51,30 @@ interface LeaveRequest {
 const LEAVE_TYPES = ['Annual Leave', 'Sick Leave', 'Emergency Leave', 'Maternity Leave', 'Paternity Leave', 'Hajj Leave', 'Bereavement Leave', 'Unpaid Leave', 'Compensatory Leave'];
 
 const OpsLeaveList: React.FC = () => {
-  const [requests, setRequests] = useState<LeaveRequest[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('all');
   const [selectedLeaveType, setSelectedLeaveType] = useState('all');
-  const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const requestsQuery = useApiQuery<{ requests?: LeaveRequest[] }>(
+    withParams('/api/admin/hr/leave', { limit: 200, status: selectedStatus !== 'all' ? selectedStatus : undefined }),
+    { keepPrevious: true },
+  );
+  const requests = useMemo(() => requestsQuery.data?.requests ?? [], [requestsQuery.data]);
+  const loading = requestsQuery.isPending && !requestsQuery.isError;
+  const error = requestsQuery.error ? errorMessage(requestsQuery.error, 'Failed to load leave requests') : '';
+  const invalidate = useInvalidateApi();
+  const fetchRequests = () => invalidate('/api/admin/hr/leave');
 
-  const fetchRequests = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({ limit: '200' });
-      if (selectedStatus !== 'all') params.set('status', selectedStatus);
-      const res = await fetch(`/api/admin/hr/leave?${params.toString()}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to load leave requests');
-      setRequests(json.requests || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load leave requests');
-      setRequests([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedStatus]);
-
-  useEffect(() => { fetchRequests(); }, [fetchRequests]);
-
-  const handleReview = async (leaveId: string, status: 'Approved' | 'Rejected') => {
-    setActionBusy(leaveId);
-    try {
-      const res = await fetch('/api/admin/hr/leave', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ leave_id: leaveId, status }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to update leave request');
+  const reviewMutation = useMutation({
+    mutationFn: ({ leaveId, status }: { leaveId: string; status: 'Approved' | 'Rejected' }) =>
+      apiSend('/api/admin/hr/leave', 'PUT', { leave_id: leaveId, status }),
+    onSuccess: (_data, { status }) => {
       window.toast?.success(`Leave request ${status.toLowerCase()}.`);
-      fetchRequests();
-    } catch (err) {
-      window.toast?.error(err instanceof Error ? err.message : 'Failed to update leave request');
-    } finally {
-      setActionBusy(null);
-    }
-  };
+      return invalidate('/api/admin/hr', '/api/hr');
+    },
+    onError: (error) => window.toast?.error(errorMessage(error, 'Failed to update leave request')),
+  });
+  const actionBusy = reviewMutation.isPending ? reviewMutation.variables?.leaveId ?? null : null;
+  const handleReview = (leaveId: string, status: 'Approved' | 'Rejected') => reviewMutation.mutate({ leaveId, status });
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -124,11 +105,7 @@ const OpsLeaveList: React.FC = () => {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading leave requests" />;
   }
 
   return (

@@ -1,6 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { apiQueryKey, apiSend, ensureSuccess, errorMessage, useApiQuery, withParams } from '@/lib/apiQuery'
+import { ListSkeleton } from '@/components/ui/skeleton'
 import Link from 'next/link'
 import { useAuth } from '@/contexts/AuthContext'
 import { Card, CardContent } from '@/components/ui/card'
@@ -59,66 +62,44 @@ export default function OpsMyAssignmentsPage() {
   const [scope, setScope] = useState<'mine' | 'assignedByMe' | 'all'>('mine')
   const [typeFilter, setTypeFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
-  const [assignments, setAssignments] = useState<AssignmentRecord[]>([])
-  const [loading, setLoading] = useState(true)
-  const [busyId, setBusyId] = useState<number | null>(null)
   const [remarkModal, setRemarkModal] = useState<AssignmentRecord | null>(null)
   const [remarkText, setRemarkText] = useState('')
   const [remarkStatus, setRemarkStatus] = useState<AssignmentStatus>('pending')
-  const [savingRemark, setSavingRemark] = useState(false)
 
-  const fetchAssignments = useCallback(async () => {
-    setLoading(true)
-    try {
-      const params = new URLSearchParams({ scope, limit: '200' })
-      if (typeFilter) params.set('type', typeFilter)
-      if (statusFilter) params.set('status', statusFilter)
-      const response = await fetch(`/api/admin/ops-assignments?${params.toString()}`)
-      const result = await response.json()
-      setAssignments(result.data || [])
-    } catch (error) {
-      console.error('Failed to load assignments:', error)
-      setAssignments([])
-    } finally {
-      setLoading(false)
-    }
-  }, [scope, typeFilter, statusFilter])
-
-  useEffect(() => {
-    fetchAssignments()
-  }, [fetchAssignments])
-
-  const updateStatus = async (id: number, status: AssignmentStatus) => {
-    setBusyId(id)
-    try {
-      const response = await fetch(`/api/admin/ops-assignments/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status }),
-      })
-      const result = await response.json()
-      if (!response.ok || !result.success) throw new Error(result.error || 'Failed to update')
-      setAssignments((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a)))
-    } catch (error) {
-      window.toast?.error(error instanceof Error ? error.message : 'Failed to update assignment')
-    } finally {
-      setBusyId(null)
-    }
+  const queryClient = useQueryClient()
+  const listUrl = withParams('/api/admin/ops-assignments', { scope, limit: 200, type: typeFilter, status: statusFilter })
+  const assignmentsQuery = useApiQuery<{ data?: AssignmentRecord[] }>(listUrl, { keepPrevious: true })
+  const assignments = useMemo(() => assignmentsQuery.data?.data ?? [], [assignmentsQuery.data])
+  const loading = assignmentsQuery.isPending && !assignmentsQuery.isError
+  // Patch the visible list straight away; other scopes refetch when opened.
+  const setAssignments = (update: (prev: AssignmentRecord[]) => AssignmentRecord[]) => {
+    queryClient.setQueryData<{ data?: AssignmentRecord[] }>(apiQueryKey(listUrl), (prev) => (prev ? { ...prev, data: update(prev.data ?? []) } : prev))
+    queryClient.invalidateQueries({ predicate: (q) => q.queryKey[1] === '/api/admin/ops-assignments' && q.queryKey[2] !== apiQueryKey(listUrl)[2] })
   }
 
-  const handleDelete = async (id: number) => {
+  const statusMutation = useMutation({
+    mutationFn: ({ id, status }: { id: number; status: AssignmentStatus }) =>
+      apiSend(`/api/admin/ops-assignments/${id}`, 'PUT', { status }).then((r) => ensureSuccess(r, 'Failed to update')),
+    onSuccess: (_r, { id, status }) => setAssignments((prev) => prev.map((a) => (a.id === id ? { ...a, status } : a))),
+    onError: (error) => window.toast?.error(errorMessage(error, 'Failed to update assignment')),
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) =>
+      apiSend(`/api/admin/ops-assignments/${id}`, 'DELETE').then((r) => ensureSuccess(r, 'Failed to delete')),
+    onSuccess: (_r, id) => setAssignments((prev) => prev.filter((a) => a.id !== id)),
+    onError: (error) => window.toast?.error(errorMessage(error, 'Failed to delete assignment')),
+  })
+
+  const busyId = statusMutation.isPending
+    ? statusMutation.variables?.id ?? null
+    : deleteMutation.isPending ? deleteMutation.variables ?? null : null
+
+  const updateStatus = (id: number, status: AssignmentStatus) => statusMutation.mutate({ id, status })
+
+  const handleDelete = (id: number) => {
     if (!confirm('Delete this assignment?')) return
-    setBusyId(id)
-    try {
-      const response = await fetch(`/api/admin/ops-assignments/${id}`, { method: 'DELETE' })
-      const result = await response.json()
-      if (!response.ok || !result.success) throw new Error(result.error || 'Failed to delete')
-      setAssignments((prev) => prev.filter((a) => a.id !== id))
-    } catch (error) {
-      window.toast?.error(error instanceof Error ? error.message : 'Failed to delete assignment')
-    } finally {
-      setBusyId(null)
-    }
+    deleteMutation.mutate(id)
   }
 
   const openRemarkModal = (assignment: AssignmentRecord) => {
@@ -127,29 +108,26 @@ export default function OpsMyAssignmentsPage() {
     setRemarkText('')
   }
 
-  const submitRemark = async () => {
+  const remarkMutation = useMutation({
+    mutationFn: ({ id, status, remark }: { id: number; status: AssignmentStatus; remark: string }) =>
+      apiSend<{ success?: boolean; error?: string; data?: Partial<AssignmentRecord> }>(`/api/admin/ops-assignments/${id}`, 'PUT', { status, remark })
+        .then((r) => ensureSuccess(r, 'Failed to save remark')),
+    onSuccess: (result, { id }) => {
+      setAssignments((prev) => prev.map((a) => (a.id === id ? { ...a, ...result.data } : a)))
+      setRemarkModal(null)
+      window.toast?.success('Remark saved')
+    },
+    onError: (error) => window.toast?.error(errorMessage(error, 'Failed to save remark')),
+  })
+  const savingRemark = remarkMutation.isPending
+
+  const submitRemark = () => {
     if (!remarkModal) return
     if (!remarkText.trim()) {
       window.toast?.error('Enter a remark before saving')
       return
     }
-    setSavingRemark(true)
-    try {
-      const response = await fetch(`/api/admin/ops-assignments/${remarkModal.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: remarkStatus, remark: remarkText.trim() }),
-      })
-      const result = await response.json()
-      if (!response.ok || !result.success) throw new Error(result.error || 'Failed to save remark')
-      setAssignments((prev) => prev.map((a) => (a.id === remarkModal.id ? { ...a, ...result.data } : a)))
-      setRemarkModal(null)
-      window.toast?.success('Remark saved')
-    } catch (error) {
-      window.toast?.error(error instanceof Error ? error.message : 'Failed to save remark')
-    } finally {
-      setSavingRemark(false)
-    }
+    remarkMutation.mutate({ id: remarkModal.id, status: remarkStatus, remark: remarkText.trim() })
   }
 
   return (
@@ -215,10 +193,7 @@ export default function OpsMyAssignmentsPage() {
       <Card>
         <CardContent className="p-4">
           {loading ? (
-            <div className="flex items-center justify-center gap-2 py-10 text-sm text-gray-500">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Loading assignments…
-            </div>
+            <ListSkeleton rows={6} label="Loading assignments" />
           ) : (
             <RecordList isEmpty={assignments.length === 0} emptyIcon={ListChecks} emptyTitle="No assignments found">
               {assignments.map((assignment) => {

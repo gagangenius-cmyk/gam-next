@@ -1,6 +1,10 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import { PageSkeleton, PanelLoader } from '@/components/ui/skeleton';
+import React, { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, ensureSuccess, withParams, errorMessage } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -74,95 +78,72 @@ const URGENCY_COLORS: Record<string, string> = {
 const emptyNewEntry = { leadId: '', entry_type: 'Direct Inquiry', source: '', service: '', budget: '', timeline: '', urgency: 'medium', expectations: '' };
 
 const CRMEntryOps: React.FC = () => {
-  const [rows, setRows] = useState<CrmEntryRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearch = useDebounce(searchTerm, 350);
   const [selectedStatus, setSelectedStatus] = useState('all');
   const [expandedId, setExpandedId] = useState<number | null>(null);
-  const [detail, setDetail] = useState<CrmEntryDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newEntry, setNewEntry] = useState(emptyNewEntry);
-  const [creating, setCreating] = useState(false);
+  const invalidate = useInvalidateApi();
 
-  const fetchRows = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({ limit: '200' });
-      if (searchTerm) params.set('search', searchTerm);
-      if (selectedStatus !== 'all') params.set('status', selectedStatus);
-      const res = await fetch(`/api/admin/crm-entries?${params.toString()}`);
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to load CRM entries');
-      setRows(json.data || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load CRM entries');
-      setRows([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [searchTerm, selectedStatus]);
+  const rowsQuery = useApiQuery<{ success?: boolean; data?: CrmEntryRow[] }>(
+    withParams('/api/admin/crm-entries', { limit: 200, search: debouncedSearch, status: selectedStatus !== 'all' ? selectedStatus : undefined }),
+    { keepPrevious: true, checkSuccess: true },
+  );
+  const rows = useMemo(() => rowsQuery.data?.data ?? [], [rowsQuery.data]);
+  const loading = rowsQuery.isPending && !rowsQuery.isError;
+  const error = rowsQuery.error ? errorMessage(rowsQuery.error, 'Failed to load CRM entries') : '';
+  const fetchRows = () => invalidate('/api/admin/crm-entries');
 
-  useEffect(() => { fetchRows(); }, [fetchRows]);
-
-  const loadDetail = async (id: number) => {
-    setDetailLoading(true);
-    try {
-      const res = await fetch(`/api/admin/crm-entries/${id}`);
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error);
-      setDetail(json.data);
-    } catch {
-      window.toast?.error('Failed to load entry detail');
-      setDetail(null);
-    } finally {
-      setDetailLoading(false);
-    }
-  };
+  const detailQuery = useApiQuery<{ success?: boolean; data?: CrmEntryDetail }>(
+    expandedId ? `/api/admin/crm-entries/${expandedId}` : null,
+    { checkSuccess: true },
+  );
+  const detail = detailQuery.data?.data ?? null;
+  const detailLoading = expandedId !== null && detailQuery.isPending && !detailQuery.isError;
+  const [reportedDetailError, setReportedDetailError] = useState<unknown>(null);
+  if (detailQuery.error && detailQuery.error !== reportedDetailError) {
+    setReportedDetailError(detailQuery.error);
+    window.toast?.error('Failed to load entry detail');
+  }
 
   const toggleExpand = (id: number) => {
-    if (expandedId === id) { setExpandedId(null); setDetail(null); return; }
-    setExpandedId(id);
-    loadDetail(id);
+    setExpandedId(expandedId === id ? null : id);
   };
 
-  const handleAddNote = async (entryId: number) => {
-    if (!noteDraft.trim()) return;
-    try {
-      const res = await fetch(`/api/admin/crm-entries/${entryId}/notes`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ note: noteDraft.trim() }),
-      });
-      if (!res.ok) throw new Error();
+  const noteMutation = useMutation({
+    mutationFn: ({ entryId, note }: { entryId: number; note: string }) =>
+      apiSend(`/api/admin/crm-entries/${entryId}/notes`, 'POST', { note }),
+    onSuccess: () => {
       setNoteDraft('');
-      loadDetail(entryId);
-    } catch {
-      window.toast?.error('Failed to add note');
-    }
+      return invalidate('/api/admin/crm-entries');
+    },
+    onError: () => window.toast?.error('Failed to add note'),
+  });
+
+  const handleAddNote = (entryId: number) => {
+    if (!noteDraft.trim()) return;
+    noteMutation.mutate({ entryId, note: noteDraft.trim() });
   };
 
-  const handleCreate = async () => {
-    if (!newEntry.leadId) { window.toast?.warning('Lead ID is required'); return; }
-    setCreating(true);
-    try {
-      const res = await fetch('/api/admin/crm-entries', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...newEntry, leadId: Number(newEntry.leadId) }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to create entry');
+  const createMutation = useMutation({
+    mutationFn: () =>
+      apiSend('/api/admin/crm-entries', 'POST', { ...newEntry, leadId: Number(newEntry.leadId) })
+        .then((r) => ensureSuccess(r, 'Failed to create entry')),
+    onSuccess: () => {
       window.toast?.success('CRM entry created');
       setShowCreateModal(false);
       setNewEntry(emptyNewEntry);
-      fetchRows();
-    } catch (err) {
-      window.toast?.error(err instanceof Error ? err.message : 'Failed to create entry');
-    } finally {
-      setCreating(false);
-    }
+      return fetchRows();
+    },
+    onError: (err) => window.toast?.error(errorMessage(err, 'Failed to create entry')),
+  });
+  const creating = createMutation.isPending;
+
+  const handleCreate = () => {
+    if (!newEntry.leadId) { window.toast?.warning('Lead ID is required'); return; }
+    createMutation.mutate();
   };
 
   const stats = {
@@ -173,11 +154,7 @@ const CRMEntryOps: React.FC = () => {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading CRM entries" />;
   }
 
   return (
@@ -285,7 +262,7 @@ const CRMEntryOps: React.FC = () => {
                 ]}
                 extra={expanded ? (
                   detailLoading ? (
-                    <div className="mt-3 text-sm text-gray-500">Loading...</div>
+                    <PanelLoader className="mt-3 py-4" label="Loading entry" />
                   ) : detail && detail.id === row.id ? (
                     <div className="mt-3 grid grid-cols-1 gap-4 rounded-lg bg-blue-50/40 p-4 md:grid-cols-2 lg:grid-cols-4">
                       <div>

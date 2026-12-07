@@ -1,7 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { RefreshCw, CheckCircle2 } from 'lucide-react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, errorMessage } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
+import { CheckCircle2 } from 'lucide-react';
 
 const noticePeriods = [15, 30, 60, 90];
 const reasonOptions = [
@@ -29,91 +32,57 @@ interface ExitRequest {
 }
 
 export default function MyResignationPage() {
-  const [profileBranch, setProfileBranch] = useState('');
-  const [existing, setExisting] = useState<ExitRequest | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const profileQuery = useApiQuery<{ profile?: { branchName?: string } }>('/api/profile');
+  const statusQuery = useApiQuery<{ request?: ExitRequest | null }>('/api/hr/exit/my-status');
+  const profileBranch = profileQuery.data?.profile?.branchName || '';
+  const existing = statusQuery.data?.request ?? null;
+  const isLoading = (profileQuery.isPending && !profileQuery.isError) || (statusQuery.isPending && !statusQuery.isError);
+  const [actionMessage, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const message = actionMessage ?? (profileQuery.isError || statusQuery.isError ? { type: 'error' as const, text: 'Failed to load resignation status' } : null);
   const [form, setForm] = useState({
     requested_lwd: '',
     notice_period_days: 30,
     reason_category: reasonOptions[0],
     additional_comments: '',
   });
+  const invalidate = useInvalidateApi();
 
-  const load = async () => {
-    setIsLoading(true);
-    try {
-      const [profileRes, statusRes] = await Promise.all([
-        fetch('/api/profile'),
-        fetch('/api/hr/exit/my-status'),
-      ]);
-      const profileJson = await profileRes.json();
-      const statusJson = await statusRes.json();
-      if (profileRes.ok) setProfileBranch(profileJson.profile?.branchName || '');
-      if (statusRes.ok) setExisting(statusJson.request || null);
-    } catch {
-      setMessage({ type: 'error', text: 'Failed to load resignation status' });
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const resignMutation = useMutation({
+    mutationFn: () => apiSend('/api/hr/exit/resign', 'POST', { ...form, branch_snapshot: profileBranch }),
+    onMutate: () => setMessage(null),
+    onSuccess: () => {
+      setMessage({ type: 'success', text: 'Resignation submitted to HR.' });
+      return invalidate('/api/hr/exit');
+    },
+    onError: (error) => setMessage({ type: 'error', text: errorMessage(error, 'Failed to submit resignation') }),
+  });
 
-  useEffect(() => { load(); }, []);
+  const withdrawMutation = useMutation({
+    mutationFn: (exitRequestId: ExitRequest['exit_request_id']) => apiSend(`/api/hr/exit/${exitRequestId}/withdraw`, 'PUT'),
+    onMutate: () => setMessage(null),
+    onSuccess: () => {
+      setMessage({ type: 'success', text: 'Resignation withdrawn.' });
+      return invalidate('/api/hr/exit');
+    },
+    onError: (error) => setMessage({ type: 'error', text: errorMessage(error, 'Failed to withdraw resignation') }),
+  });
+  const isSubmitting = resignMutation.isPending || withdrawMutation.isPending;
 
-  const handleSubmit = async () => {
+  const handleSubmit = () => {
     if (!form.requested_lwd) {
       setMessage({ type: 'error', text: 'Proposed last working day is required' });
       return;
     }
-    setIsSubmitting(true);
-    setMessage(null);
-    try {
-      const res = await fetch('/api/hr/exit/resign', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, branch_snapshot: profileBranch }),
-      });
-      const json = await res.json();
-      if (res.ok) {
-        setMessage({ type: 'success', text: 'Resignation submitted to HR.' });
-        await load();
-      } else {
-        setMessage({ type: 'error', text: json.error || 'Failed to submit resignation' });
-      }
-    } catch {
-      setMessage({ type: 'error', text: 'Failed to submit resignation' });
-    } finally {
-      setIsSubmitting(false);
-    }
+    resignMutation.mutate();
   };
 
-  const handleWithdraw = async () => {
+  const handleWithdraw = () => {
     if (!existing) return;
-    setIsSubmitting(true);
-    setMessage(null);
-    try {
-      const res = await fetch(`/api/hr/exit/${existing.exit_request_id}/withdraw`, { method: 'PUT' });
-      const json = await res.json();
-      if (res.ok) {
-        setMessage({ type: 'success', text: 'Resignation withdrawn.' });
-        await load();
-      } else {
-        setMessage({ type: 'error', text: json.error || 'Failed to withdraw resignation' });
-      }
-    } catch {
-      setMessage({ type: 'error', text: 'Failed to withdraw resignation' });
-    } finally {
-      setIsSubmitting(false);
-    }
+    withdrawMutation.mutate(existing.exit_request_id);
   };
 
   if (isLoading) {
-    return (
-      <div className="flex h-64 items-center justify-center text-slate-500">
-        <RefreshCw className="mr-2 h-5 w-5 animate-spin" /> Loading…
-      </div>
-    );
+    return <PageSkeleton variant="form" label="Loading resignation status" />;
   }
 
   const hasActiveResignation = existing && existing.status !== 'Withdrawn' && existing.status !== 'Rejected';

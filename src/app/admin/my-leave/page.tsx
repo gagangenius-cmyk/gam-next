@@ -1,7 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { RefreshCw, CalendarDays } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { ApiRequestError } from '@/lib/apiClient';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
+import { CalendarDays } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { uploadFileToBlob } from '@/lib/uploadToBlob';
@@ -40,14 +44,18 @@ const statusClass = (status: string) => {
 export default function MyLeavePage() {
   const { user, hasPermission } = useAuth();
   const canApplyForOthers = hasPermission('hr.view') || hasPermission('hr.create') || hasPermission('hr.update');
-  const [employees, setEmployees] = useState<EmployeeOption[]>([]);
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
-  const [balances, setBalances] = useState<LeaveBalance[]>([]);
-  const [requests, setRequests] = useState<LeaveRequest[]>([]);
-  const [leaveTypes, setLeaveTypes] = useState<string[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  // HR can apply for anyone (including themselves); everyone else only ever
+  // sees/applies for their own record - the picker defaults to "self" either way.
+  const [pickedEmployeeId, setSelectedEmployeeId] = useState<number | null>(null);
+  const selectedEmployeeId = pickedEmployeeId ?? (user?.id ? Number(user.id) : null);
+  const employeesQuery = useApiQuery<{ data?: Array<{ id: number; name: string }> }>(
+    canApplyForOthers ? '/api/admin/employees?limit=500' : null,
+  );
+  const employees = useMemo<EmployeeOption[]>(
+    () => (employeesQuery.data?.data ?? []).map((e) => ({ id: e.id, name: e.name })),
+    [employeesQuery.data],
+  );
+  const [actionMessage, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [form, setForm] = useState({
     leave_type: '',
     start_date: '',
@@ -57,65 +65,29 @@ export default function MyLeavePage() {
   const [documentFile, setDocumentFile] = useState<File | null>(null);
   const [isUploadingDocument, setIsUploadingDocument] = useState(false);
   const [editingLeaveId, setEditingLeaveId] = useState<string | null>(null);
+  const employeeParam = canApplyForOthers && selectedEmployeeId ? selectedEmployeeId : undefined;
 
-  // HR can apply for anyone (including themselves); everyone else only ever
-  // sees/applies for their own record - default the picker to "self" either way.
-  useEffect(() => {
-    if (user?.id) setSelectedEmployeeId((current) => current ?? Number(user.id));
-    if (!canApplyForOthers) return;
-    fetch('/api/admin/employees?limit=500')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => { if (json?.data) setEmployees(json.data.map((e: { id: number; name: string }) => ({ id: e.id, name: e.name }))); })
-      .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, canApplyForOthers]);
+  const leaveQuery = useApiQuery<{ balances?: LeaveBalance[]; requests?: LeaveRequest[]; leaveTypes?: string[] }>(
+    canApplyForOthers && !selectedEmployeeId ? null : withParams('/api/hr/self/leave', { employee_id: employeeParam }),
+  );
+  const balances = useMemo(() => leaveQuery.data?.balances ?? [], [leaveQuery.data]);
+  const requests = useMemo(() => leaveQuery.data?.requests ?? [], [leaveQuery.data]);
+  const leaveTypes = useMemo(() => leaveQuery.data?.leaveTypes ?? [], [leaveQuery.data]);
+  const isLoading = leaveQuery.isPending && !leaveQuery.isError;
+  const loadError = leaveQuery.error ? errorMessage(leaveQuery.error, 'Failed to load leave data') : '';
+  // Default the leave type to the first one offered.
+  if (!form.leave_type && leaveTypes.length) setForm((f) => ({ ...f, leave_type: leaveTypes[0] }));
 
-  const load = async () => {
-    if (canApplyForOthers && !selectedEmployeeId) return;
-    setIsLoading(true);
-    try {
-      const params = canApplyForOthers && selectedEmployeeId ? `?employee_id=${selectedEmployeeId}` : '';
-      const res = await fetch(`/api/hr/self/leave${params}`);
-      const json = await res.json();
-      if (res.ok) {
-        setBalances(json.balances || []);
-        setRequests(json.requests || []);
-        const types: string[] = json.leaveTypes || [];
-        setLeaveTypes(types);
-        setForm((f) => (f.leave_type || !types.length ? f : { ...f, leave_type: types[0] }));
-      } else {
-        setMessage({ type: 'error', text: json.error || 'Failed to load leave data' });
-      }
-    } catch {
-      setMessage({ type: 'error', text: 'Failed to load leave data' });
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const previewQuery = useApiQuery<{ daysRequested?: number }>(
+    form.start_date && form.end_date
+      ? withParams('/api/hr/self/leave/preview', { start_date: form.start_date, end_date: form.end_date, employee_id: employeeParam })
+      : null,
+  );
+  const daysRequested = form.start_date && form.end_date ? previewQuery.data?.daysRequested ?? 0 : 0;
+  const invalidate = useInvalidateApi();
 
-  useEffect(() => { load(); }, [selectedEmployeeId]);
-
-  const [daysRequested, setDaysRequested] = useState(0);
-
-  useEffect(() => {
-    if (!form.start_date || !form.end_date) { setDaysRequested(0); return; }
-    let cancelled = false;
-    const employeeParam = canApplyForOthers && selectedEmployeeId ? `&employee_id=${selectedEmployeeId}` : '';
-    fetch(`/api/hr/self/leave/preview?start_date=${form.start_date}&end_date=${form.end_date}${employeeParam}`)
-      .then((res) => res.json())
-      .then((json) => { if (!cancelled) setDaysRequested(json.daysRequested || 0); })
-      .catch(() => { if (!cancelled) setDaysRequested(0); });
-    return () => { cancelled = true; };
-  }, [form.start_date, form.end_date, selectedEmployeeId, canApplyForOthers]);
-
-  const handleSubmit = async () => {
-    if (!form.start_date || !form.end_date) {
-      setMessage({ type: 'error', text: 'Start date and end date are required' });
-      return;
-    }
-    setIsSubmitting(true);
-    setMessage(null);
-    try {
+  const submitMutation = useMutation({
+    mutationFn: async () => {
       let documentUrl = '';
       if (documentFile) {
         setIsUploadingDocument(true);
@@ -128,33 +100,36 @@ export default function MyLeavePage() {
           setIsUploadingDocument(false);
         }
       }
-
-      const isEditing = Boolean(editingLeaveId);
-      const res = await fetch('/api/hr/self/leave', {
-        method: isEditing ? 'PATCH' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...form,
-          ...(isEditing ? { leave_id: editingLeaveId } : {}),
-          ...(documentUrl ? { document_url: documentUrl } : {}),
-          ...(canApplyForOthers && selectedEmployeeId ? { employee_id: String(selectedEmployeeId) } : {}),
-        }),
+      return apiSend('/api/hr/self/leave', editingLeaveId ? 'PATCH' : 'POST', {
+        ...form,
+        ...(editingLeaveId ? { leave_id: editingLeaveId } : {}),
+        ...(documentUrl ? { document_url: documentUrl } : {}),
+        ...(canApplyForOthers && selectedEmployeeId ? { employee_id: String(selectedEmployeeId) } : {}),
       });
-      const json = await res.json();
-      if (res.ok) {
-        setMessage({ type: 'success', text: isEditing ? 'Leave application updated.' : 'Leave application submitted.' });
-        setForm({ leave_type: leaveTypes[0], start_date: '', end_date: '', reason: '' });
-        setDocumentFile(null);
-        setEditingLeaveId(null);
-        await load();
-      } else {
-        setMessage({ type: 'error', text: json.error || `Failed to ${isEditing ? 'update' : 'submit'} leave application` });
-      }
-    } catch {
-      setMessage({ type: 'error', text: `Failed to ${editingLeaveId ? 'update' : 'submit'} leave application` });
-    } finally {
-      setIsSubmitting(false);
+    },
+    onMutate: () => setMessage(null),
+    onSuccess: () => {
+      setMessage({ type: 'success', text: editingLeaveId ? 'Leave application updated.' : 'Leave application submitted.' });
+      setForm({ leave_type: leaveTypes[0], start_date: '', end_date: '', reason: '' });
+      setDocumentFile(null);
+      setEditingLeaveId(null);
+      // Balances and requests also feed HR's leave management screens.
+      return invalidate('/api/hr');
+    },
+    onError: (error) => setMessage({
+      type: 'error',
+      text: error instanceof ApiRequestError ? error.message : `Failed to ${editingLeaveId ? 'update' : 'submit'} leave application`,
+    }),
+  });
+  const isSubmitting = submitMutation.isPending;
+  const message = actionMessage ?? (loadError ? { type: 'error' as const, text: loadError } : null);
+
+  const handleSubmit = () => {
+    if (!form.start_date || !form.end_date) {
+      setMessage({ type: 'error', text: 'Start date and end date are required' });
+      return;
     }
+    submitMutation.mutate();
   };
 
   const startEditingRequest = (request: LeaveRequest) => {
@@ -178,11 +153,7 @@ export default function MyLeavePage() {
   const relevantBalances = balances.filter((balance) => leaveTypes.includes(balance.leave_type));
 
   if (isLoading) {
-    return (
-      <div className="flex h-64 items-center justify-center text-slate-500">
-        <RefreshCw className="mr-2 h-5 w-5 animate-spin" /> Loading leave application…
-      </div>
-    );
+    return <PageSkeleton variant="form" label="Loading leave application" />;
   }
 
   return (

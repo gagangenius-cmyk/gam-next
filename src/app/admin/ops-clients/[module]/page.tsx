@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useApiQuery, withParams, errorMessage } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
 import { useParams, useRouter } from 'next/navigation';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData } from '@/components/ui/sortable-th';
@@ -33,37 +35,19 @@ export default function OperationsModuleClientListPage() {
   const moduleKey = String(params?.module || '');
   const moduleInfo = getOperationsModule(moduleKey);
 
-  const [rows, setRows] = useState<ClientRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 350);
   const [branchFilter, setBranchFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
 
-  const load = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({ module: moduleKey, limit: '500' });
-      if (search) params.set('search', search);
-      const res = await fetch(`/api/admin/operations/search?${params.toString()}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to load clients');
-      setRows(json.data || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load clients');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    const timer = window.setTimeout(load, search ? 350 : 0);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [moduleKey, search]);
+  const clientsQuery = useApiQuery<{ success?: boolean; data?: ClientRow[] }>(
+    moduleKey ? withParams('/api/admin/operations/search', { module: moduleKey, limit: 500, search: debouncedSearch }) : null,
+    { keepPrevious: true, checkSuccess: true, headers: token ? { Authorization: `Bearer ${token}` } : undefined },
+  );
+  const rows = useMemo(() => clientsQuery.data?.data ?? [], [clientsQuery.data]);
+  const loading = clientsQuery.isFetching;
+  const error = clientsQuery.error ? errorMessage(clientsQuery.error, 'Failed to load clients') : '';
+  const load = () => clientsQuery.refetch();
 
   const branchOptions = useMemo(() => {
     const seen = new Map<string, string>();

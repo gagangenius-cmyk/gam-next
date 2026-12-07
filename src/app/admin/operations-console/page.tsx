@@ -1,6 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, errorMessage } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
 import { ArrowLeftRight, Ban, RotateCcw, Search, ShieldCheck } from 'lucide-react';
 import EmployeePicker, { type EmployeeResult } from '@/components/admin/EmployeePicker';
 
@@ -24,22 +27,16 @@ const STATUS_OPTIONS = ['Active', 'Closed', 'Refund', 'On Hold', 'Visa Approved'
 
 function LeadPicker({ onSelect }: { onSelect: (lead: { id: number; label: string }) => void }) {
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<LeadSearchResult[]>([]);
   const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    const term = query.trim();
-    if (term.length < 2) { setResults([]); return; }
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/global-search?q=${encodeURIComponent(term)}`, { signal: controller.signal });
-        const data = await res.json();
-        setResults((data.results || []).filter((r: LeadSearchResult) => r.type === 'Lead'));
-      } catch { setResults([]); }
-    }, 250);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query]);
+  const term = useDebounce(query.trim(), 250);
+  const searchQuery = useApiQuery<{ results?: LeadSearchResult[] }>(
+    term.length >= 2 && query.trim().length >= 2 ? `/api/global-search?q=${encodeURIComponent(term)}` : null,
+  );
+  const results = useMemo(
+    () => (query.trim().length >= 2 ? (searchQuery.data?.results ?? []).filter((r) => r.type === 'Lead') : []),
+    [searchQuery.data, query],
+  );
+  const setResults = (_: LeadSearchResult[]) => setQuery('');
 
   return (
     <div className="relative">
@@ -77,41 +74,32 @@ function LeadPicker({ onSelect }: { onSelect: (lead: { id: number; label: string
 
 function CaseTransferPanel() {
   const [lead, setLead] = useState<{ id: number; label: string } | null>(null);
-  const [currentOfficer, setCurrentOfficer] = useState<string>('');
   const [target, setTarget] = useState<EmployeeResult | null>(null);
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
+  const officerQuery = useApiQuery<{ case?: { caseOfficerName?: string } }>(
+    lead ? `/api/admin/operations/case-transfer?leadId=${lead.id}` : null,
+  );
+  const currentOfficer = !lead || officerQuery.isError ? '' : officerQuery.data ? officerQuery.data.case?.caseOfficerName || 'Unassigned' : '';
+  const invalidate = useInvalidateApi();
 
-  useEffect(() => {
-    if (!lead) { setCurrentOfficer(''); return; }
-    fetch(`/api/admin/operations/case-transfer?leadId=${lead.id}`)
-      .then((r) => r.json())
-      .then((d) => setCurrentOfficer(d.case?.caseOfficerName || 'Unassigned'))
-      .catch(() => setCurrentOfficer(''));
-  }, [lead]);
-
-  const handleTransfer = async () => {
-    if (!lead || !target) return;
-    setIsSaving(true);
-    setMessage(null);
-    try {
-      const res = await fetch('/api/admin/operations/case-transfer', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ leadId: lead.id, toEmployeeId: target.id, reason }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Transfer failed');
-      setMessage({ type: 'success', text: `Case transferred to ${target.name}.` });
-      setCurrentOfficer(target.name);
+  const transferMutation = useMutation({
+    mutationFn: (vars: { leadId: number; toEmployeeId: number; reason: string; name: string }) =>
+      apiSend('/api/admin/operations/case-transfer', 'POST', { leadId: vars.leadId, toEmployeeId: vars.toEmployeeId, reason: vars.reason }),
+    onMutate: () => setMessage(null),
+    onSuccess: (_r, vars) => {
+      setMessage({ type: 'success', text: `Case transferred to ${vars.name}.` });
       setTarget(null);
       setReason('');
-    } catch (err) {
-      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Transfer failed' });
-    } finally {
-      setIsSaving(false);
-    }
+      return invalidate('/api/admin/operations');
+    },
+    onError: (err) => setMessage({ type: 'error', text: errorMessage(err, 'Transfer failed') }),
+  });
+  const isSaving = transferMutation.isPending;
+
+  const handleTransfer = () => {
+    if (!lead || !target) return;
+    transferMutation.mutate({ leadId: lead.id, toEmployeeId: target.id, reason, name: target.name });
   };
 
   return (
@@ -160,37 +148,22 @@ function CaseTransferPanel() {
 
 function CaseStatusPanel() {
   const [lead, setLead] = useState<{ id: number; label: string } | null>(null);
-  const [cases, setCases] = useState<CaseRow[]>([]);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const casesQuery = useApiQuery<{ cases?: CaseRow[] }>(lead ? `/api/admin/operations/case-status?leadId=${lead.id}` : null);
+  const cases = lead && !casesQuery.isError ? casesQuery.data?.cases ?? [] : [];
+  const invalidate = useInvalidateApi();
 
-  const loadCases = (leadId: number) => {
-    fetch(`/api/admin/operations/case-status?leadId=${leadId}`)
-      .then((r) => r.json())
-      .then((d) => setCases(d.cases || []))
-      .catch(() => setCases([]));
-  };
-
-  useEffect(() => {
-    if (!lead) { setCases([]); return; }
-    loadCases(lead.id);
-  }, [lead]);
-
-  const handleStatusChange = async (opportunityId: number, status: string) => {
-    setMessage(null);
-    try {
-      const res = await fetch('/api/admin/operations/case-status', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ opportunityId, status }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Update failed');
+  const statusMutation = useMutation({
+    mutationFn: (vars: { opportunityId: number; status: string }) => apiSend('/api/admin/operations/case-status', 'PUT', vars),
+    onMutate: () => setMessage(null),
+    onSuccess: () => {
       setMessage({ type: 'success', text: 'Case status updated.' });
-      if (lead) loadCases(lead.id);
-    } catch (err) {
-      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Update failed' });
-    }
-  };
+      return invalidate('/api/admin/operations');
+    },
+    onError: (err) => setMessage({ type: 'error', text: errorMessage(err, 'Update failed') }),
+  });
+
+  const handleStatusChange = (opportunityId: number, status: string) => statusMutation.mutate({ opportunityId, status });
 
   return (
     <div className="rounded-lg border border-slate-200 bg-white p-6">
@@ -231,35 +204,27 @@ function AccessControlPanel() {
   const [target, setTarget] = useState<EmployeeResult | null>(null);
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [log, setLog] = useState<Array<{ id: number; employeeName: string; action: string; reason: string | null; actorName: string; createdAt: string }>>([]);
+  type AccessLogEntry = { id: number; employeeName: string; action: string; reason: string | null; actorName: string; createdAt: string };
+  const logQuery = useApiQuery<{ log?: AccessLogEntry[] }>('/api/admin/operations/access-control');
+  const log = logQuery.data?.log ?? [];
+  const invalidate = useInvalidateApi();
 
-  const loadLog = () => {
-    fetch('/api/admin/operations/access-control')
-      .then((r) => r.json())
-      .then((d) => setLog(d.log || []))
-      .catch(() => setLog([]));
-  };
-
-  useEffect(() => { loadLog(); }, []);
-
-  const handleAction = async (action: 'freeze' | 'restore') => {
-    if (!target) return;
-    setMessage(null);
-    try {
-      const res = await fetch('/api/admin/operations/access-control', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ employeeId: target.id, action, reason }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Action failed');
-      setMessage({ type: 'success', text: `${target.name}'s CRM access has been ${action === 'freeze' ? 'frozen' : 'restored'}.` });
+  const accessMutation = useMutation({
+    mutationFn: (vars: { employeeId: number; action: 'freeze' | 'restore'; reason: string; name: string }) =>
+      apiSend('/api/admin/operations/access-control', 'POST', { employeeId: vars.employeeId, action: vars.action, reason: vars.reason }),
+    onMutate: () => setMessage(null),
+    onSuccess: (_r, vars) => {
+      setMessage({ type: 'success', text: `${vars.name}'s CRM access has been ${vars.action === 'freeze' ? 'frozen' : 'restored'}.` });
       setTarget(null);
       setReason('');
-      loadLog();
-    } catch (err) {
-      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Action failed' });
-    }
+      return invalidate('/api/admin/operations/access-control', '/api/admin/employees');
+    },
+    onError: (err) => setMessage({ type: 'error', text: errorMessage(err, 'Action failed') }),
+  });
+
+  const handleAction = (action: 'freeze' | 'restore') => {
+    if (!target) return;
+    accessMutation.mutate({ employeeId: target.id, action, reason, name: target.name });
   };
 
   return (

@@ -38,14 +38,30 @@ export function withParams(path: string, params: Record<string, string | number 
 type ApiQueryOptions<T> = Omit<UseQueryOptions<T, ApiRequestError, T, QueryKey>, 'queryKey' | 'queryFn'> & {
   /** Keep showing the previous result while new params load (paging, filters). */
   keepPrevious?: boolean;
+  /** Treat a 200 response with `success: false` as an error (legacy endpoints). */
+  checkSuccess?: boolean;
+  /** Extra request headers. */
+  headers?: HeadersInit;
 };
+
+/** Throws when a legacy endpoint answers 200 with `{ success: false, error }`. */
+export function ensureSuccess<T>(result: T, fallback = 'Request failed'): T {
+  const r = result as { success?: unknown; error?: unknown } | null;
+  if (r && typeof r === 'object' && r.success === false) {
+    throw new ApiRequestError(typeof r.error === 'string' && r.error ? r.error : fallback, 200, result);
+  }
+  return result;
+}
 
 /** GET `url` (skipped while it is null/empty). */
 export function useApiQuery<T>(url: string | null | undefined, options: ApiQueryOptions<T> = {}) {
-  const { keepPrevious, enabled = true, ...rest } = options;
+  const { keepPrevious, checkSuccess, headers, enabled = true, ...rest } = options;
   return useQuery<T, ApiRequestError, T, QueryKey>({
     queryKey: apiQueryKey(url ?? ''),
-    queryFn: ({ signal }) => apiClient<T>(url as string, { signal }),
+    queryFn: async ({ signal }) => {
+      const data = await apiClient<T>(url as string, { signal, headers });
+      return checkSuccess ? ensureSuccess(data) : data;
+    },
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
     ...rest,
     enabled: Boolean(url) && enabled,

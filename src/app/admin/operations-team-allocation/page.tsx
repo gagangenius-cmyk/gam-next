@@ -1,6 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
@@ -29,22 +32,26 @@ interface LookupOption {
 }
 
 export default function OperationsTeamAllocationPage() {
-  const [employees, setEmployees] = useState<AllocationEmployee[]>([]);
-  const [roles, setRoles] = useState<LookupOption[]>([]);
-  const [branches, setBranches] = useState<LookupOption[]>([]);
-  const [regions, setRegions] = useState<LookupOption[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
   const [search, setSearch] = useState('');
   const [roleType, setRoleType] = useState('');
   const [branchFilter, setBranchFilter] = useState('');
   const [regionFilter, setRegionFilter] = useState('');
   const [status, setStatus] = useState('');
-
+  // Debounced as one string so a new object each render doesn't restart the timer.
+  const debouncedFilters = JSON.parse(useDebounce(JSON.stringify({ search, roleType, branch: branchFilter, region: regionFilter, status }), 400)) as Record<string, string>;
+  const allocationQuery = useApiQuery<{
+    data?: AllocationEmployee[];
+    filters?: { roles?: LookupOption[]; branches?: LookupOption[]; regions?: LookupOption[] };
+  }>(withParams('/api/admin/operations/team-allocation', debouncedFilters), { keepPrevious: true });
+  const employees = useMemo(() => allocationQuery.data?.data ?? [], [allocationQuery.data]);
+  const roles = allocationQuery.data?.filters?.roles ?? [];
+  const branches = allocationQuery.data?.filters?.branches ?? [];
+  const regions = allocationQuery.data?.filters?.regions ?? [];
+  const loading = allocationQuery.isFetching;
+  const error = allocationQuery.error ? errorMessage(allocationQuery.error, 'Failed to load team allocation list') : '';
+  const invalidate = useInvalidateApi();
   const [allocateBranch, setAllocateBranch] = useState('');
   const [allocateRegion, setAllocateRegion] = useState('');
-  const [applying, setApplying] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const { sorted: sortedEmployees, sortKey, sortDirection, toggleSort } = useSortableData(employees, {
@@ -57,71 +64,31 @@ export default function OperationsTeamAllocationPage() {
 
   const { selectedIds, toggleOne, toggleAll, clear, isSelected, allSelected } = useBulkSelection(employees);
 
-  const fetchData = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams();
-      if (search) params.set('search', search);
-      if (roleType) params.set('roleType', roleType);
-      if (branchFilter) params.set('branch', branchFilter);
-      if (regionFilter) params.set('region', regionFilter);
-      if (status) params.set('status', status);
-
-      const res = await fetch(`/api/admin/operations/team-allocation?${params.toString()}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to load team allocation list');
-      setEmployees(json.data || []);
-      setRoles(json.filters?.roles || []);
-      setBranches(json.filters?.branches || []);
-      setRegions(json.filters?.regions || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load team allocation list');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    const timer = setTimeout(fetchData, 400);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, roleType, branchFilter, regionFilter, status]);
-
-  const applyAllocation = async () => {
-    if (!allocateBranch && !allocateRegion) {
-      setMessage({ type: 'error', text: 'Pick a branch or region to allocate to.' });
-      return;
-    }
-    setApplying(true);
-    setMessage(null);
-    try {
-      const res = await fetch('/api/admin/operations/team-allocation', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          employeeIds: Array.from(selectedIds),
-          branch: allocateBranch || undefined,
-          region: allocateRegion || undefined,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to update allocation');
+  const allocateMutation = useMutation({
+    mutationFn: () =>
+      apiSend<{ updated: number }>('/api/admin/operations/team-allocation', 'PUT', {
+        employeeIds: Array.from(selectedIds),
+        branch: allocateBranch || undefined,
+        region: allocateRegion || undefined,
+      }),
+    onMutate: () => setMessage(null),
+    onSuccess: (json) => {
       setMessage({ type: 'success', text: `Updated ${json.updated} employee(s).` });
       clear();
       setAllocateBranch('');
       setAllocateRegion('');
-      fetchData();
-    } catch (err) {
-      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Failed to update allocation' });
-    } finally {
-      setApplying(false);
+      return invalidate('/api/admin/operations/team-allocation', '/api/admin/employees');
+    },
+    onError: (err) => setMessage({ type: 'error', text: errorMessage(err, 'Failed to update allocation') }),
+  });
+  const applying = allocateMutation.isPending;
+
+  const applyAllocation = () => {
+    if (!allocateBranch && !allocateRegion) {
+      setMessage({ type: 'error', text: 'Pick a branch or region to allocate to.' });
+      return;
     }
+    allocateMutation.mutate();
   };
 
   return (

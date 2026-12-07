@@ -1,6 +1,8 @@
 'use client'
 
 import { useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
+import { apiSend, ensureSuccess, errorMessage, useInvalidateApi } from '@/lib/apiQuery'
 import { useRouter } from 'next/navigation'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -23,9 +25,7 @@ export default function OpsAssignPage() {
   const [dueAt, setDueAt] = useState('')
   const [leadId, setLeadId] = useState('')
   const [assignee, setAssignee] = useState<EmployeeResult | null>(null)
-  const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
   const resetForm = () => {
     setTitle('')
     setNotes('')
@@ -34,7 +34,28 @@ export default function OpsAssignPage() {
     setAssignee(null)
   }
 
-  const handleSubmit = async () => {
+  const submitMutation = useMutation({
+    mutationFn: (to: EmployeeResult) =>
+      apiSend<{ success?: boolean; error?: string }>('/api/admin/ops-assignments', 'POST', {
+        type,
+        title: title.trim(),
+        notes: notes.trim() || null,
+        assignedTo: to.id,
+        dueAt: dueAt || null,
+        leadId: leadId || null,
+      }).then((r) => ensureSuccess(r, 'Failed to create assignment')),
+    onSuccess: (_r, to) => {
+      window.toast?.success(`${TYPE_OPTIONS.find((t) => t.value === type)?.label} assigned to ${to.name}`)
+      resetForm()
+      invalidate('/api/admin/ops-assignments')
+      router.push('/admin/ops-my-assignments')
+    },
+    onError: (err) => setError(errorMessage(err, 'Failed to create assignment')),
+  })
+  const submitting = submitMutation.isPending
+  const invalidate = useInvalidateApi()
+
+  const handleSubmit = () => {
     setError(null)
     if (!title.trim()) {
       setError('Please enter a title')
@@ -45,32 +66,7 @@ export default function OpsAssignPage() {
       return
     }
 
-    setSubmitting(true)
-    try {
-      const response = await fetch('/api/admin/ops-assignments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type,
-          title: title.trim(),
-          notes: notes.trim() || null,
-          assignedTo: assignee.id,
-          dueAt: dueAt || null,
-          leadId: leadId || null,
-        }),
-      })
-      const result = await response.json()
-      if (!response.ok || !result.success) {
-        throw new Error(result.error || 'Failed to create assignment')
-      }
-      window.toast?.success(`${TYPE_OPTIONS.find((t) => t.value === type)?.label} assigned to ${assignee.name}`)
-      resetForm()
-      router.push('/admin/ops-my-assignments')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create assignment')
-    } finally {
-      setSubmitting(false)
-    }
+    submitMutation.mutate(assignee)
   }
 
   return (

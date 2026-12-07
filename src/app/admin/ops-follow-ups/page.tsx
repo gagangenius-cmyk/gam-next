@@ -2,7 +2,11 @@
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
-import { useState, useEffect, useCallback } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   Clock, CheckCircle, XCircle, AlertCircle, RefreshCw,
@@ -55,14 +59,20 @@ const STATUS_COLORS: Record<string, string> = {
 
 export default function OpsFollowUpsPage() {
   const { user } = useAuth();
-  const [followUps, setFollowUps] = useState<FollowUp[]>([]);
-  const [summary, setSummary] = useState<Summary>({ total: 0, overdue: 0, pending: 0, completed: 0 });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearch = useDebounce(searchTerm, 350);
   const [statusFilter, setStatusFilter] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
-  const [actionLoading, setActionLoading] = useState<number | null>(null);
+  const followUpsQuery = useApiQuery<{ data?: FollowUp[]; summary?: Summary }>(
+    withParams('/api/admin/ops-follow-ups', { status: statusFilter, priority: priorityFilter, search: debouncedSearch }),
+    { keepPrevious: true },
+  );
+  const followUps = useMemo(() => followUpsQuery.data?.data ?? [], [followUpsQuery.data]);
+  const summary = followUpsQuery.data?.summary ?? { total: 0, overdue: 0, pending: 0, completed: 0 };
+  const loading = followUpsQuery.isPending && !followUpsQuery.isError;
+  const error = followUpsQuery.error ? errorMessage(followUpsQuery.error, 'Failed to load follow-ups') : '';
+  const invalidate = useInvalidateApi();
+  const fetchFollowUps = () => invalidate('/api/admin/ops-follow-ups');
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [rescheduleId, setRescheduleId] = useState<number | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState('');
@@ -75,70 +85,28 @@ export default function OpsFollowUpsPage() {
   const isBranchManager = ['branch_manager', 'bm'].includes(normalizedRole) && !canViewAll;
   const viewLabel = canViewAll ? 'All Follow-ups' : isBranchManager ? 'Branch Follow-ups' : 'My Follow-ups';
 
-  const fetchFollowUps = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError('');
-      const params = new URLSearchParams();
-      if (statusFilter) params.set('status', statusFilter);
-      if (priorityFilter) params.set('priority', priorityFilter);
-      if (searchTerm) params.set('search', searchTerm);
-      const res = await fetch(`/api/admin/ops-follow-ups?${params}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to load');
-      setFollowUps(data.data || []);
-      setSummary(data.summary || { total: 0, overdue: 0, pending: 0, completed: 0 });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load follow-ups');
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter, priorityFilter, searchTerm]);
 
-  useEffect(() => { fetchFollowUps(); }, [fetchFollowUps]);
-
-  const handleAction = async (id: number, action: 'complete' | 'cancel', rescheduledAt?: string) => {
-    try {
-      setActionLoading(id);
-      const body: any = { id, action };
-      if (rescheduledAt) { body.action = 'reschedule'; body.rescheduledAt = rescheduledAt; }
-      if (action === 'cancel') body.action = 'cancel';
-      const res = await fetch('/api/admin/ops-follow-ups', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error('Action failed');
+  const updateMutation = useMutation({
+    mutationFn: (body: { id: number; action: string; rescheduledAt?: string; notes?: string }) =>
+      apiSend('/api/admin/ops-follow-ups', 'PUT', body),
+    onSuccess: () => {
       setRescheduleId(null);
       setRescheduleDate('');
       setAddNoteId(null);
       setAddNoteText('');
-      await fetchFollowUps();
-    } catch {
-      window.toast.error('Failed to update follow-up');
-    } finally {
-      setActionLoading(null);
-    }
+      return fetchFollowUps();
+    },
+    onError: (_error, body) => window.toast.error(body.notes ? 'Failed to save note' : 'Failed to update follow-up'),
+  });
+  const actionLoading = updateMutation.isPending ? updateMutation.variables?.id ?? null : null;
+
+  const handleAction = (id: number, action: 'complete' | 'cancel', rescheduledAt?: string) => {
+    updateMutation.mutate(rescheduledAt ? { id, action: 'reschedule', rescheduledAt } : { id, action });
   };
 
-  const handleAddNote = async (id: number) => {
+  const handleAddNote = (id: number) => {
     if (!addNoteText.trim()) return;
-    try {
-      setActionLoading(id);
-      const res = await fetch('/api/admin/ops-follow-ups', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, action: 'complete', notes: addNoteText.trim() }),
-      });
-      if (!res.ok) throw new Error('Failed');
-      setAddNoteId(null);
-      setAddNoteText('');
-      await fetchFollowUps();
-    } catch {
-      window.toast.error('Failed to save note');
-    } finally {
-      setActionLoading(null);
-    }
+    updateMutation.mutate({ id, action: 'complete', notes: addNoteText.trim() });
   };
 
   const getDisplayStatus = (fu: FollowUp): string => {
@@ -182,11 +150,7 @@ export default function OpsFollowUpsPage() {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600" />
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading follow-ups" />;
   }
 
   return (

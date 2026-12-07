@@ -1,6 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import { PageSkeleton } from '@/components/ui/skeleton';
+import React, { useMemo, useState } from 'react';
+import { useApiQuery, withParams, errorMessage } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -49,32 +52,19 @@ const MODULE_LABELS: Record<string, string> = {
 
 const ConversationOps: React.FC = () => {
   const router = useRouter();
-  const [rows, setRows] = useState<ConversationRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearch = useDebounce(searchTerm, 350);
   const [selectedModule, setSelectedModule] = useState('all');
   const [selectedStatus, setSelectedStatus] = useState('all');
 
-  const fetchConversations = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({ limit: '200' });
-      if (searchTerm) params.set('search', searchTerm);
-      const res = await fetch(`/api/admin/operations/conversations?${params.toString()}`);
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to load conversations');
-      setRows(json.data || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load conversations');
-      setRows([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [searchTerm]);
-
-  useEffect(() => { fetchConversations(); }, [fetchConversations]);
+  const conversationsQuery = useApiQuery<{ success?: boolean; data?: ConversationRow[] }>(
+    withParams('/api/admin/operations/conversations', { limit: 200, search: debouncedSearch }),
+    { keepPrevious: true, checkSuccess: true },
+  );
+  const rows = useMemo(() => conversationsQuery.data?.data ?? [], [conversationsQuery.data]);
+  const loading = conversationsQuery.isPending && !conversationsQuery.isError;
+  const error = conversationsQuery.error ? errorMessage(conversationsQuery.error, 'Failed to load conversations') : '';
+  const fetchConversations = () => conversationsQuery.refetch();
 
   const getTypeIcon = (type: string) => {
     if (/email/i.test(type)) return <Mail className="h-4 w-4 text-orange-500" />;
@@ -104,11 +94,7 @@ const ConversationOps: React.FC = () => {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading conversations" />;
   }
 
   return (

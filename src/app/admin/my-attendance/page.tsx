@@ -2,9 +2,12 @@
 
 import { localToday } from '@/lib/dubaiDate';
 import { useEffect, useMemo, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, apiQueryKey, errorMessage } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
-import { Clock, Coffee, RefreshCw, LogIn, LogOut } from 'lucide-react';
+import { Clock, Coffee, LogIn, LogOut } from 'lucide-react';
 
 interface AttendanceRow {
   attendance_id: string;
@@ -103,9 +106,13 @@ const minutesLabel = (minutes: number | null) => {
 };
 
 export default function MyAttendancePage() {
-  const [today, setToday] = useState<AttendanceRow | null>(null);
-  const [breaks, setBreaks] = useState<BreakRow[]>([]);
-  const [history, setHistory] = useState<AttendanceRow[]>([]);
+  type AttendanceResponse = { today?: AttendanceRow | null; breaks?: BreakRow[]; history?: AttendanceRow[] };
+  const queryClient = useQueryClient();
+  const attendanceUrl = '/api/hr/self/attendance?limit=14';
+  const attendanceQuery = useApiQuery<AttendanceResponse>(attendanceUrl);
+  const today = attendanceQuery.data?.today ?? null;
+  const breaks = useMemo(() => attendanceQuery.data?.breaks ?? [], [attendanceQuery.data]);
+  const history = useMemo(() => attendanceQuery.data?.history ?? [], [attendanceQuery.data]);
   const { sorted: sortedHistory, sortKey: historySortKey, sortDirection: historySortDirection, toggleSort: toggleHistorySort } = useSortableData(
     history,
     {
@@ -116,31 +123,11 @@ export default function MyAttendancePage() {
     },
   );
   const [breakType, setBreakType] = useState<typeof breakTypes[number]>('Lunch Break');
-  const [isLoading, setIsLoading] = useState(true);
-  const [isBusy, setIsBusy] = useState(false);
-  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const isLoading = attendanceQuery.isPending && !attendanceQuery.isError;
+  const [actionMessage, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const message = actionMessage ?? (attendanceQuery.error ? { type: 'error' as const, text: errorMessage(attendanceQuery.error, 'Failed to load attendance') } : null);
   const [now, setNow] = useState(() => Date.now());
-
-  const load = async () => {
-    setIsLoading(true);
-    try {
-      const res = await fetch('/api/hr/self/attendance?limit=14');
-      const json = await res.json();
-      if (res.ok) {
-        setToday(json.today || null);
-        setBreaks(json.breaks || []);
-        setHistory(json.history || []);
-      } else {
-        setMessage({ type: 'error', text: json.error || 'Failed to load attendance' });
-      }
-    } catch {
-      setMessage({ type: 'error', text: 'Failed to load attendance' });
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => { load(); }, []);
+  const invalidate = useInvalidateApi();
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -173,29 +160,23 @@ export default function MyAttendancePage() {
     return `${Math.floor(totalMinutes / 60)}h ${String(totalMinutes % 60).padStart(2, '0')}m`;
   }, [today, breaks, now]);
 
-  const runAction = async (body: Record<string, unknown>) => {
-    setIsBusy(true);
-    setMessage(null);
-    try {
-      const res = await fetch('/api/hr/self/attendance', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const json = await res.json();
-      if (res.ok) {
-        setToday(json.attendance ?? json.today ?? null);
-        setBreaks(json.breaks || []);
-        await load();
-      } else {
-        setMessage({ type: 'error', text: json.error || 'Action failed' });
-      }
-    } catch {
-      setMessage({ type: 'error', text: 'Action failed' });
-    } finally {
-      setIsBusy(false);
-    }
-  };
+  const actionMutation = useMutation({
+    mutationFn: (body: Record<string, unknown>) =>
+      apiSend<{ attendance?: AttendanceRow | null; today?: AttendanceRow | null; breaks?: BreakRow[] }>('/api/hr/self/attendance', 'POST', body),
+    onMutate: () => setMessage(null),
+    onSuccess: (json) => {
+      // Show the new state at once, then refetch the full history.
+      queryClient.setQueryData<AttendanceResponse>(apiQueryKey(attendanceUrl), (prev) => ({
+        ...prev,
+        today: json.attendance ?? json.today ?? null,
+        breaks: json.breaks || [],
+      }));
+      return invalidate('/api/hr');
+    },
+    onError: (error) => setMessage({ type: 'error', text: errorMessage(error, 'Action failed') }),
+  });
+  const isBusy = actionMutation.isPending;
+  const runAction = (body: Record<string, unknown>) => actionMutation.mutate(body);
 
   const breakDurationLabel = (entry: BreakRow) => {
     if (entry.duration_minutes != null) return minutesLabel(entry.duration_minutes);
@@ -214,11 +195,7 @@ export default function MyAttendancePage() {
         : 'Not Clocked In';
 
   if (isLoading) {
-    return (
-      <div className="flex h-64 items-center justify-center text-slate-500">
-        <RefreshCw className="mr-2 h-5 w-5 animate-spin" /> Loading attendance…
-      </div>
-    );
+    return <PageSkeleton variant="dashboard" label="Loading attendance" />;
   }
 
   return (

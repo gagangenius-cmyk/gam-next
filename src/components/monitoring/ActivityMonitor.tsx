@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
+import { errorMessage, useApiQuery } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import {
   Activity, AlertCircle, CheckCircle, Clock, Users, Target,
@@ -102,11 +104,15 @@ function KpiTile({ label, value, sub, icon: Icon, color = 'green' }: {
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export default function ActivityMonitor() {
-  const [data, setData] = useState<MonitorData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [activeTab, setActiveTab] = useState<'activity' | 'counselors' | 'appointments' | 'followups'>('activity');
   const [autoRefresh, setAutoRefresh] = useState(true);
+
+  // Refreshes every 30s while auto-refresh is on.
+  const monitorQuery = useApiQuery<MonitorData>('/api/monitoring', { refetchInterval: autoRefresh ? 30000 : false });
+  const data = monitorQuery.data ?? null;
+  const loading = monitorQuery.isPending && !monitorQuery.isError;
+  const error = monitorQuery.error ? errorMessage(monitorQuery.error, 'Failed to load') : '';
+  const load = () => monitorQuery.refetch();
 
   const { sorted: sortedRecentActivity, sortKey: activitySortKey, sortDirection: activitySortDirection, toggleSort: toggleActivitySort } = useSortableData(
     data?.recentActivity || [],
@@ -156,35 +162,9 @@ export default function ActivityMonitor() {
     },
   );
 
-  const load = useCallback(async () => {
-    try {
-      setError('');
-      const res = await fetch('/api/monitoring');
-      if (!res.ok) throw new Error(await res.text());
-      setData(await res.json());
-    } catch (e: any) {
-      setError(e.message || 'Failed to load');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  useEffect(() => {
-    if (!autoRefresh) return;
-    const id = setInterval(load, 30000); // refresh every 30s
-    return () => clearInterval(id);
-  }, [autoRefresh, load]);
-
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-64 gap-3 text-gray-500">
-        <RefreshCw className="w-6 h-6 animate-spin text-[#9A6A2B]" />
-        Loading live monitoring data…
-      </div>
+      <PageSkeleton variant="dashboard" label="Loading live monitoring data" />
     );
   }
 

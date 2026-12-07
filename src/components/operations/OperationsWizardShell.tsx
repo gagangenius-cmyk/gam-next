@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useApiQuery, withParams } from '@/lib/apiQuery';
 import { uploadOperationFiles } from '@/lib/operationsData';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -302,6 +303,11 @@ export default function OperationsWizardShell({
     if (savedStages?.data) setStageData((current) => ({ ...current, ...savedStages.data }));
   }, [savedStages]);
 
+  // Prefill the personal stage from the client's operations record.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const clientQuery = useApiQuery<{ data?: any[] }>(withParams('/api/admin/operations/search', { module, leadId, limit: 1 }));
+  const clientRow = clientQuery.data?.data?.[0];
+
   useEffect(() => {
     let cancelled = false;
     const formatDate = (value: unknown) => {
@@ -310,13 +316,9 @@ export default function OperationsWizardShell({
       return Number.isNaN(date.getTime()) ? String(value) : date.toISOString().slice(0, 10);
     };
 
-    (async () => {
+    (() => {
       try {
-        const params = new URLSearchParams({ module, leadId: String(leadId), limit: '1' });
-        const response = await fetch(`/api/admin/operations/search?${params.toString()}`, { cache: 'no-store' });
-        if (!response.ok) return;
-        const result = await response.json();
-        const row = result.data?.[0];
+        const row = clientRow;
         if (!row || cancelled) return;
 
         setStageData((current) => ({
@@ -349,8 +351,7 @@ export default function OperationsWizardShell({
     })();
 
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leadId, clientName, module]);
+  }, [clientRow, clientName, module]);
 
   const saveStageData = async () => {
     try {

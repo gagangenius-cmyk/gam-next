@@ -17,7 +17,7 @@ interface SyncStatus {
   config: { pageId: string | null; adAccountId: string | null; enabled: boolean };
   lastAutoSyncAt: string | null;
   webhookSubscribedAt: string | null;
-  lastSummary: { errors?: string[]; backfill?: { recovered: number }; forms?: { newForms: number; mappingsCreated: number } } | null;
+  lastSummary: { errors?: string[]; backfill?: { queued: number; processed: number }; forms?: { newForms: number; mappingsCreated: number } } | null;
   forms: SyncForm[];
   tokenHealth: { isValid: boolean; expiresAt: string | null; error?: string };
 }

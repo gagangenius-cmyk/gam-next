@@ -41,7 +41,7 @@ export async function startMetaSyncCron() {
     async () => {
       try {
         const summary = await withCronRunLog('meta_auto_sync', () => runMetaAutoSync());
-        if (summary.forms?.newForms || summary.backfill?.recovered || summary.errors.length) {
+        if (summary.forms?.newForms || summary.backfill?.queued || summary.errors.length) {
           console.log('Meta auto-sync:', JSON.stringify(summary));
         }
       } catch (error) {

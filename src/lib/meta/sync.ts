@@ -287,18 +287,56 @@ export async function upsertFormAndMappings(
   return { isNew: !existing, mappingsCreated, mappingsRemoved };
 }
 
-export async function syncForms(pageId: string): Promise<{ forms: number; newForms: number; mappingsCreated: number; mappingsRemoved: number }> {
+/** Key-order-independent JSON (MySQL's JSON column re-orders object keys). */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object') {
+    return `{${Object.keys(v as Record<string, unknown>).sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(v ?? null);
+}
+
+const formSignature = (f: { name?: string | null; status?: string | null; locale?: string | null; questions?: unknown }) =>
+  stableJson({ name: f.name ?? null, status: f.status ?? null, locale: f.locale ?? null, questions: f.questions ?? [] });
+
+export async function syncForms(pageId: string): Promise<{ forms: number; newForms: number; mappingsCreated: number; mappingsRemoved: number; unchanged: number }> {
+  await ensureMetaSyncSchema();
   const forms = await fetchPageLeadForms(pageId);
+
+  // Only forms that are new or were edited on Meta need the (query-heavy) mapping
+  // work; unchanged ones just get their last_synced_at bumped in one statement.
+  const stored = await sequelize.query<{ form_id: string; form_name: string | null; status: string | null; locale: string | null; questions: unknown }>(
+    `SELECT form_id, form_name, status, locale, questions FROM crm_meta_forms`,
+    { type: QueryTypes.SELECT },
+  );
+  const storedSig = new Map(stored.map((r) => {
+    let questions: unknown = r.questions;
+    if (typeof questions === 'string') { try { questions = JSON.parse(questions); } catch { questions = []; } }
+    return [String(r.form_id), formSignature({ name: r.form_name, status: r.status, locale: r.locale, questions })];
+  }));
+
+  const unchangedIds: string[] = [];
   let newForms = 0;
   let mappingsCreated = 0;
   let mappingsRemoved = 0;
   for (const form of forms) {
+    if (storedSig.get(String(form.id)) === formSignature(form)) {
+      unchangedIds.push(form.id);
+      continue;
+    }
     const r = await upsertFormAndMappings(form, pageId);
     if (r.isNew) newForms++;
     mappingsCreated += r.mappingsCreated;
     mappingsRemoved += r.mappingsRemoved;
   }
-  return { forms: forms.length, newForms, mappingsCreated, mappingsRemoved };
+  if (unchangedIds.length) {
+    await sequelize.query(
+      `UPDATE crm_meta_forms SET last_synced_at = NOW() WHERE form_id IN (:ids)`,
+      { replacements: { ids: unchangedIds }, type: QueryTypes.UPDATE },
+    );
+  }
+  return { forms: forms.length, newForms, mappingsCreated, mappingsRemoved, unchanged: unchangedIds.length };
 }
 
 /**
@@ -355,7 +393,18 @@ export async function ensureFormSynced(
  * Finds leads Meta has but the CRM doesn't (webhook dropped, server down, token
  * expired for a while) and pushes them through the normal processor.
  */
-export async function backfillMissedLeads(hours = 48): Promise<{ checked: number; recovered: number; hours: number; failedForms: number; capped: boolean }> {
+export interface BackfillResult {
+  checked: number;
+  queued: number;
+  processed: number;
+  hours: number;
+  failedForms: number;
+  capped: boolean;
+}
+
+const BACKFILL_QUEUE_CAP = 2000;
+
+export async function backfillMissedLeads(hours = 48, opts: { deadline?: number } = {}): Promise<BackfillResult> {
   await ensureMetaSyncSchema();
   const forms = await sequelize.query<{ form_id: string }>(
     `SELECT form_id FROM crm_meta_forms WHERE status IS NULL OR UPPER(status) = 'ACTIVE'`,
@@ -363,11 +412,11 @@ export async function backfillMissedLeads(hours = 48): Promise<{ checked: number
   );
   const since = Math.floor(Date.now() / 1000) - hours * 3600;
   let checked = 0;
-  let recovered = 0;
   let failedForms = 0;
+  const queuedIds: number[] = [];
 
   for (const { form_id: formId } of forms) {
-    if (recovered >= 100) break;
+    if (queuedIds.length >= BACKFILL_QUEUE_CAP) break;
     let leads;
     try {
       leads = await fetchFormLeads(formId, since);
@@ -376,32 +425,42 @@ export async function backfillMissedLeads(hours = 48): Promise<{ checked: number
       failedForms++;
       continue;
     }
+    checked += leads.length;
+    if (!leads.length) continue;
 
-    for (const lead of leads) {
-      checked++;
-      const [have] = await sequelize.query<{ id: number }>(
-        `SELECT id FROM crm_meta_leads WHERE meta_lead_id = :id LIMIT 1`,
-        { replacements: { id: lead.id }, type: QueryTypes.SELECT },
-      );
-      if (have) continue;
+    // Two set queries per form instead of two per lead: this runs every 15 minutes
+    // against a remote database, so per-lead round trips are what made it time out.
+    const ids = leads.map((l) => l.id);
+    const have = new Set((await sequelize.query<{ meta_lead_id: string }>(
+      `SELECT meta_lead_id FROM crm_meta_leads WHERE meta_lead_id IN (:ids)`,
+      { replacements: { ids }, type: QueryTypes.SELECT },
+    )).map((r) => String(r.meta_lead_id)));
+    const missing = leads.filter((l) => !have.has(String(l.id)));
+    if (!missing.length) continue;
 
-      const [event] = await sequelize.query<{ id: number; processing_status: string; age_min: number }>(
-        `SELECT id, processing_status, TIMESTAMPDIFF(MINUTE, received_at, NOW()) AS age_min
-         FROM crm_meta_webhook_events WHERE leadgen_id = :id ORDER BY id DESC LIMIT 1`,
-        { replacements: { id: lead.id }, type: QueryTypes.SELECT },
-      );
+    const events = await sequelize.query<{ id: number; leadgen_id: string; processing_status: string; age_min: number }>(
+      `SELECT e.id, e.leadgen_id, e.processing_status, TIMESTAMPDIFF(MINUTE, e.received_at, NOW()) AS age_min
+       FROM crm_meta_webhook_events e
+       JOIN (SELECT leadgen_id, MAX(id) AS id FROM crm_meta_webhook_events
+             WHERE leadgen_id IN (:ids) GROUP BY leadgen_id) latest ON latest.id = e.id`,
+      { replacements: { ids: missing.map((l) => l.id) }, type: QueryTypes.SELECT },
+    );
+    const eventByLead = new Map(events.map((e) => [String(e.leadgen_id), e]));
 
-      let eventId: number;
+    for (const lead of missing) {
+      if (queuedIds.length >= BACKFILL_QUEUE_CAP) break;
+      const event = eventByLead.get(String(lead.id));
       if (event) {
-        // Still in flight and recent - let it finish.
-        if (['pending', 'processing'].includes(event.processing_status) && Number(event.age_min) < 10) continue;
+        // Already queued, or in flight and recent: the sweep/after() will finish it.
+        if (event.processing_status === 'pending') continue;
+        if (event.processing_status === 'processing' && Number(event.age_min) < 10) continue;
         await sequelize.query(
           `UPDATE crm_meta_webhook_events
-           SET processing_status = 'pending', error_message = NULL, next_attempt_at = NULL, attempts = 0
+           SET processing_status = 'pending', error_message = 'Re-queued by backfill', next_attempt_at = NULL, attempts = 0
            WHERE id = :id`,
           { replacements: { id: event.id }, type: QueryTypes.UPDATE },
         );
-        eventId = event.id;
+        queuedIds.push(event.id);
       } else {
         const hash = crypto.createHash('sha256').update(`backfill:${lead.id}`).digest('hex');
         const [insertId] = await sequelize.query(
@@ -409,7 +468,7 @@ export async function backfillMissedLeads(hours = 48): Promise<{ checked: number
              (event_hash, leadgen_id, page_id, form_id, campaign_id, adset_id, ad_id,
               raw_payload, signature_validated, processing_status)
            VALUES (:hash, :leadgenId, NULL, :formId, :campaignId, :adsetId, :adId, :raw, 0, 'pending')
-           ON DUPLICATE KEY UPDATE processing_status = 'pending', id = LAST_INSERT_ID(id)`,
+           ON DUPLICATE KEY UPDATE processing_status = 'pending', next_attempt_at = NULL, id = LAST_INSERT_ID(id)`,
           {
             replacements: {
               hash, leadgenId: lead.id, formId,
@@ -419,14 +478,21 @@ export async function backfillMissedLeads(hours = 48): Promise<{ checked: number
             type: QueryTypes.INSERT,
           },
         ) as unknown as [number, number];
-        eventId = Number(insertId);
+        queuedIds.push(Number(insertId));
       }
-
-      await processWebhookEvent(eventId);
-      recovered++;
     }
   }
-  return { checked, recovered, hours, failedForms, capped: recovered >= 100 };
+
+  // Process what fits in this run's time budget; the 5-minute recovery sweep
+  // (recoverMetaPipeline) works through the rest of the queue.
+  let processed = 0;
+  for (const id of queuedIds) {
+    if (opts.deadline && Date.now() > opts.deadline) break;
+    await processWebhookEvent(id);
+    processed++;
+  }
+
+  return { checked, queued: queuedIds.length, processed, hours, failedForms, capped: queuedIds.length >= BACKFILL_QUEUE_CAP };
 }
 
 // ── Orchestrator ─────────────────────────────────────────────────────────────
@@ -435,8 +501,8 @@ export interface MetaSyncSummary {
   ok: boolean;
   skipped?: string;
   campaigns?: { synced: number; renamedLeads: number };
-  forms?: { forms: number; newForms: number; mappingsCreated: number; mappingsRemoved: number };
-  backfill?: { checked: number; recovered: number; hours: number; failedForms: number; capped: boolean };
+  forms?: { forms: number; newForms: number; mappingsCreated: number; mappingsRemoved: number; unchanged: number };
+  backfill?: BackfillResult;
   tokens?: { ok: boolean; renewed: string[]; problems: string[] };
   pageSubscription?: { subscribed: boolean; changed: boolean };
   webhookRegistered?: boolean;
@@ -446,8 +512,11 @@ export interface MetaSyncSummary {
 
 let running = false;
 
-export async function runMetaAutoSync(opts: { registerWebhookUrl?: string; backfillHours?: number } = {}): Promise<MetaSyncSummary> {
+export async function runMetaAutoSync(opts: { registerWebhookUrl?: string; backfillHours?: number; timeBudgetMs?: number } = {}): Promise<MetaSyncSummary> {
   const summary: MetaSyncSummary = { ok: true, errors: [], ranAt: new Date().toISOString() };
+  // Leave headroom under the route's maxDuration (300s) so the run always finishes
+  // and records its summary; queued work is finished by the recovery sweep.
+  const deadline = Date.now() + (opts.timeBudgetMs ?? 200_000);
   if (running) return { ...summary, skipped: 'A sync is already running' };
   running = true;
 
@@ -505,7 +574,7 @@ export async function runMetaAutoSync(opts: { registerWebhookUrl?: string; backf
         { type: QueryTypes.SELECT },
       );
       const hours = opts.backfillHours ?? computeBackfillHours(lastOk ? new Date(lastOk) : null);
-      summary.backfill = await step('backfill', () => backfillMissedLeads(hours));
+      summary.backfill = await step('backfill', () => backfillMissedLeads(hours, { deadline }));
       if (summary.backfill && summary.backfill.failedForms === 0 && !summary.backfill.capped) {
         await sequelize.query(`UPDATE crm_meta_settings SET last_backfill_ok_at = NOW() WHERE id = 1`, { type: QueryTypes.UPDATE });
       } else if (summary.backfill?.failedForms) {

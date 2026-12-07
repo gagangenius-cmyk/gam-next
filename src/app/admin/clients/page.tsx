@@ -1,10 +1,13 @@
 'use client';
 
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { localToday } from '@/lib/dubaiDate';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
-import { useState, useEffect, useCallback } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from '@/lib/apiQuery';
 import type { CrmClientsAttributes } from '@/models';
 import { Printer, DollarSign, X, AlertCircle, CheckCircle, Loader2, Receipt, KeyRound, FileCheck2, Send, FileText, Eye } from 'lucide-react';
 import ConversationHistoryModal from '@/components/shared/ConversationHistoryModal';
@@ -73,11 +76,10 @@ interface QuickPayState {
   receipt: any;
 }
 
+const EMPTY_PORTAL_DOCS: PortalDocumentRow[] = [];
+
 export default function ClientsManagement() {
   const { user, currencyCode } = useAuth();
-  const [clients, setClients]           = useState<ClientWithBranch[]>([]);
-  const [balances, setBalances]         = useState<Map<number, BalanceRow>>(new Map());
-  const [loading, setLoading]           = useState(true);
   const [searchTerm, setSearchTerm]     = useState('');
   // Activation-date filter: a preset (today / 7 / 30 days / this month) or a custom from-to range.
   const [datePreset, setDatePreset]     = useState<'all' | 'today' | '7d' | '30d' | 'month' | 'custom'>('all');
@@ -87,11 +89,8 @@ export default function ClientsManagement() {
   const [showModal, setShowModal]       = useState(false);
   const [conversationHistoryLeadId, setConversationHistoryLeadId] = useState<number | null>(null);
   const [quickPay, setQuickPay]         = useState<QuickPayState | null>(null);
-  const [portalDocuments, setPortalDocuments] = useState<PortalDocumentRow[]>([]);
   const [portalMsg, setPortalMsg]       = useState('');
-  const [generatingCredentials, setGeneratingCredentials] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
-  const [postingStatus, setPostingStatus] = useState(false);
 
   const normalizeClient = (client: ClientWithBranch): ClientWithBranch => ({
     ...client,
@@ -103,52 +102,40 @@ export default function ClientsManagement() {
     created: client.created ? new Date(client.created) : new Date(0),
   });
 
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
+  const [pager, setPagination] = useState({ page: 1, limit: 20 });
   const debouncedSearchTerm = useDebounce(searchTerm, 350);
+  const invalidate = useInvalidateApi();
 
-  const fetchClients = useCallback(async () => {
-    try {
-      setLoading(true);
-      const params = new URLSearchParams({
-        page: String(pagination.page),
-        limit: String(pagination.limit),
-      });
-      if (debouncedSearchTerm) params.set('search', debouncedSearchTerm);
-      const day = (offset: number) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-      if (datePreset === 'today') { params.set('dateFrom', day(0)); params.set('dateTo', day(0)); }
-      else if (datePreset === '7d') { params.set('dateFrom', day(-6)); params.set('dateTo', day(0)); }
-      else if (datePreset === '30d') { params.set('dateFrom', day(-29)); params.set('dateTo', day(0)); }
-      else if (datePreset === 'month') { params.set('dateFrom', `${day(0).slice(0, 8)}01`); params.set('dateTo', day(0)); }
-      else if (datePreset === 'custom') { if (customFrom) params.set('dateFrom', customFrom); if (customTo) params.set('dateTo', customTo); }
+  const day = (offset: number) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const dateRange =
+    datePreset === 'today' ? { dateFrom: day(0), dateTo: day(0) }
+    : datePreset === '7d' ? { dateFrom: day(-6), dateTo: day(0) }
+    : datePreset === '30d' ? { dateFrom: day(-29), dateTo: day(0) }
+    : datePreset === 'month' ? { dateFrom: `${day(0).slice(0, 8)}01`, dateTo: day(0) }
+    : datePreset === 'custom' ? { dateFrom: customFrom, dateTo: customTo }
+    : {};
 
-      const clientsRes = await fetch(`/api/admin/clients?${params}`);
-      if (clientsRes.ok) {
-        const result = await clientsRes.json();
-        setClients((result.data || []).map(normalizeClient));
-        setPagination((prev) => ({ ...prev, total: result.pagination?.total ?? 0, totalPages: result.pagination?.totalPages ?? 0 }));
-      }
-    } catch (error) {
-      console.error('Failed to load clients:', error);
-    } finally {
-      setLoading(false);
-    }
-  }, [pagination.page, pagination.limit, debouncedSearchTerm, datePreset, customFrom, customTo]);
-
-  useEffect(() => { fetchClients(); }, [fetchClients]);
+  const clientsQuery = useApiQuery<{ data?: ClientWithBranch[]; pagination?: { total?: number; totalPages?: number } }>(
+    withParams('/api/admin/clients', { page: pager.page, limit: pager.limit, search: debouncedSearchTerm, ...dateRange }),
+    { keepPrevious: true },
+  );
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const clients = useMemo(() => (clientsQuery.data?.data || []).map(normalizeClient), [clientsQuery.data]);
+  const pagination = { ...pager, total: clientsQuery.data?.pagination?.total ?? 0, totalPages: clientsQuery.data?.pagination?.totalPages ?? 0 };
+  const loading = clientsQuery.isPending && !clientsQuery.isError;
 
   // Balances are a separate, smaller aggregate dataset (not paginated with
-  // the client list) — fetched once on mount.
-  useEffect(() => {
-    fetch('/api/admin/clients/balances')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((bResult) => {
-        if (!bResult) return;
-        const map = new Map<number, BalanceRow>();
-        (bResult.data || []).forEach((b: BalanceRow) => map.set(b.clientId, b));
-        setBalances(map);
-      })
-      .catch((error) => console.error('Failed to load client balances:', error));
-  }, []);
+  // the client list).
+  const balancesQuery = useApiQuery<{ data?: BalanceRow[] }>('/api/admin/clients/balances');
+  const balances = useMemo(() => {
+    const map = new Map<number, BalanceRow>();
+    (balancesQuery.data?.data || []).forEach((b) => map.set(b.clientId, b));
+    return map;
+  }, [balancesQuery.data]);
+
+  const portalLeadId = showModal ? selectedClient?.leadId : undefined;
+  const portalDocsQuery = useApiQuery<{ documents?: PortalDocumentRow[] }>(portalLeadId ? `/api/admin/clients/${portalLeadId}/documents` : null);
+  const portalDocuments = portalDocsQuery.data?.documents ?? EMPTY_PORTAL_DOCS;
 
   const { sorted: sortedClients, sortKey: clientSortKey, sortDirection: clientSortDirection, toggleSort: toggleClientSort } = useSortableData(
     clients,
@@ -164,63 +151,43 @@ export default function ClientsManagement() {
     },
   );
 
-  const loadPortalDocuments = async (leadId: number) => {
-    try {
-      const res = await fetch(`/api/admin/clients/${leadId}/documents`);
-      const json = await res.json();
-      if (res.ok) setPortalDocuments(json.documents || []);
-    } catch {
-      setPortalDocuments([]);
-    }
-  };
-
   const handleViewClient = (client: ClientWithBranch) => {
     setSelectedClient(client);
     setShowModal(true);
     setPortalMsg('');
     setStatusMessage('');
-    loadPortalDocuments(client.leadId);
   };
 
   // Server re-validates compliance/accounts approval itself regardless of
   // whatever this button's enabled/disabled state shows client-side.
-  const handleGenerateCredentials = async (leadId: number) => {
-    setGeneratingCredentials(true);
-    setPortalMsg('');
-    try {
-      const res = await fetch(`/api/admin/clients/${leadId}/credentials`, { method: 'POST' });
-      const json = await res.json();
-      setPortalMsg(res.ok ? `Portal credentials emailed to ${json.email}.` : (json.error || 'Failed to generate credentials'));
-    } catch {
-      setPortalMsg('Failed to generate credentials');
-    } finally {
-      setGeneratingCredentials(false);
-    }
-  };
+  const credentialsMutation = useMutation({
+    mutationFn: (leadId: number) => apiSend<{ email?: string }>(`/api/admin/clients/${leadId}/credentials`, 'POST'),
+    onMutate: () => setPortalMsg(''),
+    onSuccess: (json) => setPortalMsg(`Portal credentials emailed to ${json.email}.`),
+    onError: (error) => setPortalMsg(errorMessage(error, 'Failed to generate credentials')),
+  });
+  const generatingCredentials = credentialsMutation.isPending;
+  const handleGenerateCredentials = (leadId: number) => credentialsMutation.mutate(leadId);
 
-  const handleReviewDocument = async (leadId: number, documentId: string, status: 'Approved' | 'Rejected' | 'Resubmit Requested') => {
+  const reviewDocumentMutation = useMutation({
+    mutationFn: ({ leadId, documentId, status, note }: { leadId: number; documentId: string; status: string; note?: string }) =>
+      apiSend(`/api/admin/clients/${leadId}/documents`, 'PATCH', { document_id: documentId, status, review_note: note }),
+    onSuccess: (_r, { leadId }) => invalidate(`/api/admin/clients/${leadId}/documents`),
+  });
+  const handleReviewDocument = (leadId: number, documentId: string, status: 'Approved' | 'Rejected' | 'Resubmit Requested') => {
     const note = status !== 'Approved' ? (prompt('Add a note for the client (optional):') ?? undefined) : undefined;
-    const res = await fetch(`/api/admin/clients/${leadId}/documents`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ document_id: documentId, status, review_note: note }),
-    });
-    if (res.ok) await loadPortalDocuments(leadId);
+    reviewDocumentMutation.mutate({ leadId, documentId, status, note });
   };
 
-  const handlePostStatus = async (leadId: number) => {
+  const postStatusMutation = useMutation({
+    mutationFn: ({ leadId, message }: { leadId: number; message: string }) =>
+      apiSend(`/api/admin/clients/${leadId}/status`, 'POST', { message }),
+    onSuccess: () => setStatusMessage(''),
+  });
+  const postingStatus = postStatusMutation.isPending;
+  const handlePostStatus = (leadId: number) => {
     if (!statusMessage.trim()) return;
-    setPostingStatus(true);
-    try {
-      const res = await fetch(`/api/admin/clients/${leadId}/status`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: statusMessage.trim() }),
-      });
-      if (res.ok) setStatusMessage('');
-    } finally {
-      setPostingStatus(false);
-    }
+    postStatusMutation.mutate({ leadId, message: statusMessage.trim() });
   };
 
   const openQuickPay = (client: ClientWithBranch) => {
@@ -304,55 +271,39 @@ export default function ClientsManagement() {
       // would never move even though a receipt was created. Legacy clients
       // with no contract yet keep using the original /api/receipts path.
       const contractId = quickPay.client.contractId;
-      const res = contractId
-        ? await fetch(`/api/contracts/${contractId}/receipts`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              amount,
+      const json = contractId
+        ? await apiSend<any>(`/api/contracts/${contractId}/receipts`, 'POST', {
+            amount,
+            paymentMethod: quickPay.method,
+            transactionId: quickPay.txnId || undefined,
+            paymentDate: quickPay.date,
+            notes: `Balance payment receipt for ${quickPay.client.first_name} ${quickPay.client.last_name}`,
+          })
+        : await apiSend<any>('/api/receipts', 'POST', {
+            leadId: quickPay.client.leadId,
+            opportunityId: null,
+            paymentData: {
+              paymentStructure: 'installment',
               paymentMethod: quickPay.method,
               transactionId: quickPay.txnId || undefined,
               paymentDate: quickPay.date,
-              notes: `Balance payment receipt for ${quickPay.client.first_name} ${quickPay.client.last_name}`,
-            }),
-          })
-        : await fetch('/api/receipts', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              leadId: quickPay.client.leadId,
-              opportunityId: null,
-              paymentData: {
-                paymentStructure: 'installment',
-                paymentMethod: quickPay.method,
-                transactionId: quickPay.txnId || undefined,
-                paymentDate: quickPay.date,
-                paidAmount: amount,
-                totalAmount: quickPay.balance?.payTotal || amount,
-                amount,
-                includeVat: quickPay.includeVat,
-              },
-              receiptData: {
-                description: `Balance payment receipt for ${quickPay.client.first_name} ${quickPay.client.last_name}`,
-                receiptType: 'payment',
-                taxAmount: 0,
-                discountAmount: 0,
-                notes: '',
-              },
-            }),
+              paidAmount: amount,
+              totalAmount: quickPay.balance?.payTotal || amount,
+              amount,
+              includeVat: quickPay.includeVat,
+            },
+            receiptData: {
+              description: `Balance payment receipt for ${quickPay.client.first_name} ${quickPay.client.last_name}`,
+              receiptType: 'payment',
+              taxAmount: 0,
+              discountAmount: 0,
+              notes: '',
+            },
           });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to create receipt');
       const receipt = contractId ? json : (json.data?.receipt || json.data || json);
       setQuickPay(p => p ? { ...p, saving: false, success: true, receipt, msg: `Receipt ${receipt.receiptNumber || ''} created!` } : null);
-      // Refresh balances
-      const bRes = await fetch('/api/admin/clients/balances');
-      if (bRes.ok) {
-        const bResult = await bRes.json();
-        const map = new Map<number, BalanceRow>();
-        (bResult.data || []).forEach((b: BalanceRow) => map.set(b.clientId, b));
-        setBalances(map);
-      }
+      // Balances (here and on every lead/payment screen) have moved.
+      void invalidate('/api/admin/clients', '/api/leads', '/api/receipts', '/api/contracts', '/api/opportunity-payments');
     } catch (err: any) {
       setQuickPay(p => p ? { ...p, saving: false, msg: err.message || 'Failed to save payment' } : null);
     }
@@ -365,11 +316,7 @@ export default function ClientsManagement() {
     verify === 1 ? 'bg-blue-100 text-blue-800' : 'bg-yellow-100 text-yellow-800';
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading clients" />;
   }
 
   return (
@@ -507,7 +454,7 @@ export default function ClientsManagement() {
               <ChevronLeft className="w-4 h-4" /> Previous
             </button>
             <button
-              onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(prev.totalPages || prev.page, prev.page + 1) }))}
+              onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(pagination.totalPages || prev.page, prev.page + 1) }))}
               disabled={pagination.page >= pagination.totalPages}
               className="inline-flex items-center gap-1 px-3 py-1.5 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
             >

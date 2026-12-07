@@ -1,6 +1,7 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useState, ReactNode } from 'react';
+import { apiSend, useApiQuery, useInvalidateApi, withParams } from '@/lib/apiQuery';
 
 export interface SelectedLead {
   id: number;
@@ -41,39 +42,27 @@ const ImmigrationToolsContext = createContext<ImmigrationToolsContextValue | und
 
 export function ImmigrationToolsProvider({ children }: { children: ReactNode }) {
   const [selectedLead, setSelectedLeadState] = useState<SelectedLead | null>(null);
-  const [history, setHistory] = useState<SavedToolResult[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  const invalidate = useInvalidateApi();
 
+  // History follows the selected lead.
+  const historyQuery = useApiQuery<{ results?: SavedToolResult[] }>(
+    selectedLead ? withParams('/api/immigration-tools/results', { leadId: selectedLead.id }) : null,
+  );
+  const history = useMemo(() => (selectedLead ? historyQuery.data?.results ?? [] : []), [selectedLead, historyQuery.data]);
+  const historyLoading = Boolean(selectedLead) && historyQuery.isFetching;
+  const refetchHistory = historyQuery.refetch;
   const refreshHistory = useCallback(() => {
-    if (!selectedLead) {
-      setHistory([]);
-      return;
-    }
-    setHistoryLoading(true);
-    fetch(`/api/immigration-tools/results?leadId=${selectedLead.id}`)
-      .then((res) => (res.ok ? res.json() : { results: [] }))
-      .then((data) => setHistory(data.results || []))
-      .catch(() => setHistory([]))
-      .finally(() => setHistoryLoading(false));
-  }, [selectedLead]);
+    if (selectedLead) void refetchHistory();
+  }, [selectedLead, refetchHistory]);
 
   const setSelectedLead = useCallback((lead: SelectedLead | null) => {
     setSelectedLeadState(lead);
   }, []);
 
   const saveResult = useCallback(async (payload: SaveResultInput) => {
-    const res = await fetch('/api/immigration-tools/results', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...payload, leadId: selectedLead?.id ?? null }),
-    });
-    const json = await res.json();
-    if (!res.ok) throw new Error(json.error || 'Failed to save result');
-    refreshHistory();
-  }, [selectedLead, refreshHistory]);
-
-  // Fetch history whenever the selected lead changes.
-  useEffect(() => { refreshHistory(); }, [refreshHistory]);
+    await apiSend('/api/immigration-tools/results', 'POST', { ...payload, leadId: selectedLead?.id ?? null });
+    await invalidate('/api/immigration-tools/results');
+  }, [selectedLead, invalidate]);
 
   const value = useMemo(
     () => ({ selectedLead, setSelectedLead, saveResult, history, historyLoading, refreshHistory }),

@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { X, MessageSquare, User, RefreshCw } from 'lucide-react';
+import { X, MessageSquare, User } from 'lucide-react';
+import { errorMessage, useApiQuery, withParams } from '@/lib/apiQuery';
+import { ListSkeleton } from '@/components/ui/skeleton';
 
 interface HandoverNote {
   id: number;
@@ -22,27 +23,10 @@ interface ConversationHistoryModalProps {
 }
 
 export default function ConversationHistoryModal({ leadId, clientName, onClose }: ConversationHistoryModalProps) {
-  const [notes, setNotes] = useState<HandoverNote[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (!leadId) return;
-    (async () => {
-      setLoading(true);
-      setError('');
-      try {
-        const res = await fetch(`/api/opportunity-handover-notes?leadId=${leadId}`);
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || 'Failed to load conversation history');
-        setNotes(json.data || []);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load conversation history');
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [leadId]);
+  const notesQuery = useApiQuery<{ data?: HandoverNote[] }>(leadId ? withParams('/api/opportunity-handover-notes', { leadId }) : null);
+  const notes = notesQuery.data?.data ?? [];
+  const loading = notesQuery.isPending && !notesQuery.isError;
+  const error = notesQuery.error ? errorMessage(notesQuery.error, 'Failed to load conversation history') : '';
 
   if (!leadId) return null;
 
@@ -59,9 +43,7 @@ export default function ConversationHistoryModal({ leadId, clientName, onClose }
 
         <div className="px-6 py-4">
           {loading ? (
-            <div className="flex items-center justify-center py-8 text-sm text-gray-500">
-              <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> Loading…
-            </div>
+            <ListSkeleton rows={3} label="Loading conversation history" />
           ) : error ? (
             <div className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</div>
           ) : notes.length === 0 ? (

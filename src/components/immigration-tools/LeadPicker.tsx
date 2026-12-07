@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useApiQuery, withParams } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
 import { Search, X, Link as LinkIcon } from 'lucide-react';
 import { useImmigrationTools } from './ImmigrationToolsContext';
 
@@ -14,31 +16,14 @@ interface SearchResult {
 export default function LeadPicker() {
   const { selectedLead, setSelectedLead } = useImmigrationTools();
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<SearchResult[]>([]);
   const [isOpen, setIsOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    const term = query.trim();
-    if (term.length < 2) {
-      setResults([]);
-      return;
-    }
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      setLoading(true);
-      try {
-        const res = await fetch(`/api/global-search?q=${encodeURIComponent(term)}`, { signal: controller.signal });
-        const data = await res.json();
-        setResults((data.results || []).filter((r: SearchResult) => r.type === 'Lead'));
-      } catch {
-        setResults([]);
-      } finally {
-        setLoading(false);
-      }
-    }, 250);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query]);
+  const term = useDebounce(query.trim(), 250);
+  const searchQuery = useApiQuery<{ results?: SearchResult[] }>(
+    term.length >= 2 ? withParams('/api/global-search', { q: term }) : null,
+    { keepPrevious: true },
+  );
+  const results = query.trim().length >= 2 ? (searchQuery.data?.results || []).filter((r) => r.type === 'Lead') : [];
+  const loading = searchQuery.isFetching;
 
   if (selectedLead) {
     return (
@@ -84,7 +69,6 @@ export default function LeadPicker() {
               onClick={() => {
                 setSelectedLead({ id: Number(lead.id), label: lead.title || `Lead #${lead.id}` });
                 setQuery('');
-                setResults([]);
                 setIsOpen(false);
               }}
               className="block w-full px-4 py-2 text-left text-sm hover:bg-[var(--cmg-blue-soft)]"

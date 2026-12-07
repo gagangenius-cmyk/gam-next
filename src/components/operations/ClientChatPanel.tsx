@@ -1,6 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { apiQueryKey, apiSend, ensureSuccess, errorMessage, useApiQuery, withParams } from '@/lib/apiQuery';
+import { PanelLoader } from '@/components/ui/skeleton';
 import { Send, MessageSquare } from 'lucide-react';
 import { getPusherClient, chatChannelName, type ChatPushMessage } from '@/lib/pusherClient';
 
@@ -24,34 +27,21 @@ interface ClientChatPanelProps {
 // (src/lib/pusherServer.ts / pusherClient.ts) when configured; this poll is
 // the fallback/reconciliation path that keeps working either way.
 const POLL_INTERVAL_MS = 6000;
+const EMPTY_MESSAGES: ChatMessage[] = [];
 
 export default function ClientChatPanel({ leadId, opportunityId }: ClientChatPanelProps) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const lastCountRef = useRef(0);
+  const queryClient = useQueryClient();
+  const chatUrl = withParams('/api/admin/operations/client-chat', { leadId, opportunityId });
 
-  const load = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const params = new URLSearchParams({ leadId: String(leadId), opportunityId: String(opportunityId) });
-      const res = await fetch(`/api/admin/operations/client-chat?${params.toString()}`, { cache: 'no-store' });
-      const json = await res.json();
-      if (res.ok && json.success) setMessages(json.messages || []);
-    } catch (error) {
-      console.error('Failed to load client chat:', error);
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, [leadId, opportunityId]);
-
-  useEffect(() => {
-    load();
-    const interval = window.setInterval(() => load(true), POLL_INTERVAL_MS);
-    return () => window.clearInterval(interval);
-  }, [load]);
+  const chatQuery = useApiQuery<{ success?: boolean; messages?: ChatMessage[] }>(chatUrl, {
+    checkSuccess: true,
+    refetchInterval: POLL_INTERVAL_MS,
+  });
+  const messages = chatQuery.data?.messages ?? EMPTY_MESSAGES;
+  const loading = chatQuery.isPending && !chatQuery.isError;
 
   // Live push on top of the poll above — when configured, new messages
   // arrive here the instant the other side sends, instead of waiting for
@@ -62,7 +52,10 @@ export default function ClientChatPanel({ leadId, opportunityId }: ClientChatPan
 
     const channel = pusher.subscribe(chatChannelName(opportunityId));
     const handleNewMessage = (message: ChatPushMessage) => {
-      setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
+      queryClient.setQueryData<{ success?: boolean; messages?: ChatMessage[] }>(apiQueryKey(chatUrl), (prev) => {
+        const list = prev?.messages ?? [];
+        return list.some((m) => m.id === message.id) ? prev : { ...prev, success: true, messages: [...list, message] };
+      });
     };
     channel.bind('new-message', handleNewMessage);
 
@@ -70,7 +63,7 @@ export default function ClientChatPanel({ leadId, opportunityId }: ClientChatPan
       channel.unbind('new-message', handleNewMessage);
       pusher.unsubscribe(chatChannelName(opportunityId));
     };
-  }, [opportunityId]);
+  }, [opportunityId, chatUrl, queryClient]);
 
   useEffect(() => {
     if (messages.length !== lastCountRef.current) {
@@ -79,32 +72,26 @@ export default function ClientChatPanel({ leadId, opportunityId }: ClientChatPan
     }
   }, [messages]);
 
-  const send = async () => {
+  const sendMutation = useMutation({
+    mutationFn: (text: string) =>
+      apiSend('/api/admin/operations/client-chat', 'POST', { leadId, opportunityId, text }).then((r) => ensureSuccess(r, 'Failed to send message')),
+    onSuccess: () => {
+      setDraft('');
+      return queryClient.invalidateQueries({ queryKey: apiQueryKey(chatUrl) });
+    },
+    onError: (error) => window.toast.error(errorMessage(error, 'Failed to send message')),
+  });
+  const sending = sendMutation.isPending;
+
+  const send = () => {
     const text = draft.trim();
     if (!text || sending) return;
-    setSending(true);
-    try {
-      const res = await fetch('/api/admin/operations/client-chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ leadId, opportunityId, text }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to send message');
-      setDraft('');
-      await load(true);
-    } catch (error) {
-      window.toast.error(error instanceof Error ? error.message : 'Failed to send message');
-    } finally {
-      setSending(false);
-    }
+    sendMutation.mutate(text);
   };
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-16">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-      </div>
+      <PanelLoader label="Loading client chat" className="py-16" />
     );
   }
 

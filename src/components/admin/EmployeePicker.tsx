@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useApiQuery, withParams } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
 
 export interface EmployeeResult {
   id: number;
@@ -12,24 +14,13 @@ export interface EmployeeResult {
 }
 
 function useDebouncedEmployeeSearch(query: string, roles?: string[]) {
-  const [results, setResults] = useState<EmployeeResult[]>([]);
+  const term = useDebounce(query.trim(), 250);
   const rolesKey = (roles || []).join(',');
-  useEffect(() => {
-    const term = query.trim();
-    if (term.length < 2) { setResults([]); return; }
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      try {
-        const params = new URLSearchParams({ search: term });
-        if (rolesKey) params.set('roles', rolesKey);
-        const res = await fetch(`/api/admin/operations/employees-lookup?${params.toString()}`, { signal: controller.signal });
-        const data = await res.json();
-        setResults(data.employees || []);
-      } catch { setResults([]); }
-    }, 250);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query, rolesKey]);
-  return results;
+  const search = useApiQuery<{ employees?: EmployeeResult[] }>(
+    term.length >= 2 ? withParams('/api/admin/operations/employees-lookup', { search: term, roles: rolesKey }) : null,
+    { keepPrevious: true },
+  );
+  return query.trim().length >= 2 ? search.data?.employees ?? [] : [];
 }
 
 export default function EmployeePicker({

@@ -1,6 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { apiSend, ensureSuccess, errorMessage, useApiQuery, useInvalidateApi, withParams } from '@/lib/apiQuery';
+import { PanelLoader } from '@/components/ui/skeleton';
 import { CheckCircle, XCircle, RotateCcw, FileText, Clock } from 'lucide-react';
 
 interface ClientDocument {
@@ -34,52 +37,36 @@ const statusClass = (status: string) => {
 // portal document-upload page already reads status/review_note from - so
 // this is the only place a "validate" action needs to happen for the client
 // to see the outcome on their side; no separate sync step exists or is needed.
+const EMPTY_DOCUMENTS: ClientDocument[] = [];
+
 export default function ClientDocumentsPanel({ leadId, opportunityId }: ClientDocumentsPanelProps) {
-  const [documents, setDocuments] = useState<ClientDocument[]>([]);
-  const [loading, setLoading] = useState(true);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
-  const [savingId, setSavingId] = useState<string | null>(null);
+  const invalidate = useInvalidateApi();
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({ leadId: String(leadId), opportunityId: String(opportunityId) });
-      const res = await fetch(`/api/admin/operations/client-documents?${params.toString()}`, { cache: 'no-store' });
-      const json = await res.json();
-      if (res.ok && json.success) setDocuments(json.data || []);
-    } catch (error) {
-      console.error('Failed to load client documents:', error);
-    } finally {
-      setLoading(false);
-    }
-  }, [leadId, opportunityId]);
+  const documentsQuery = useApiQuery<{ success?: boolean; data?: ClientDocument[] }>(
+    withParams('/api/admin/operations/client-documents', { leadId, opportunityId }),
+    { checkSuccess: true },
+  );
+  const documents = documentsQuery.data?.data ?? EMPTY_DOCUMENTS;
+  const loading = documentsQuery.isPending && !documentsQuery.isError;
 
-  useEffect(() => { load(); }, [load]);
-
-  const review = async (documentId: string, status: 'Approved' | 'Rejected' | 'Resubmit Requested') => {
-    setSavingId(documentId);
-    try {
-      const res = await fetch('/api/admin/operations/client-documents', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ documentId, status, reviewNote: noteDrafts[documentId] || null }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to update document');
+  const reviewMutation = useMutation({
+    mutationFn: ({ documentId, status }: { documentId: string; status: 'Approved' | 'Rejected' | 'Resubmit Requested' }) =>
+      apiSend('/api/admin/operations/client-documents', 'PATCH', { documentId, status, reviewNote: noteDrafts[documentId] || null })
+        .then((r) => ensureSuccess(r, 'Failed to update document')),
+    onSuccess: (_r, { status }) => {
       window.toast.success(`Document marked as ${status}.`);
-      await load();
-    } catch (error) {
-      window.toast.error(error instanceof Error ? error.message : 'Failed to update document');
-    } finally {
-      setSavingId(null);
-    }
-  };
+      return invalidate('/api/admin/operations/client-documents');
+    },
+    onError: (error) => window.toast.error(errorMessage(error, 'Failed to update document')),
+  });
+  const savingId = reviewMutation.isPending ? reviewMutation.variables?.documentId ?? null : null;
+  const review = (documentId: string, status: 'Approved' | 'Rejected' | 'Resubmit Requested') =>
+    reviewMutation.mutate({ documentId, status });
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-16">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-      </div>
+      <PanelLoader label="Loading client documents" className="py-16" />
     );
   }
 

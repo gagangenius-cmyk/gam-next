@@ -1,8 +1,11 @@
 'use client';
 
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { escapeHtml } from '@/lib/escapeHtml';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from '@/lib/apiQuery';
 import { Eye, Printer, Download, ChevronLeft, ChevronRight, Trash2, FileText } from 'lucide-react';
 import type { CrmB2bInvoicesAttributes } from '@/models';
 import { useSortableData } from '@/components/ui/sortable-th';
@@ -17,17 +20,13 @@ interface FilterOption {
 type InvoiceRow = CrmB2bInvoicesAttributes & { currencyCode?: string };
 
 export default function InvoicesManagement() {
-  const [invoices, setInvoices] = useState<InvoiceRow[]>([]);
-  const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [regionFilter, setRegionFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceRow | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
-  const [isAddingInvoice, setIsAddingInvoice] = useState(false);
-  const [purposeOptions, setPurposeOptions] = useState<FilterOption[]>([]);
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
+  const [pager, setPagination] = useState({ page: 1, limit: 20 });
   const debouncedSearchTerm = useDebounce(searchTerm, 350);
   const [newInvoice, setNewInvoice] = useState({
     region: 1,
@@ -48,15 +47,6 @@ export default function InvoicesManagement() {
     created_by: 1,
   });
 
-  useEffect(() => {
-    fetchPurposeOptions();
-  }, []);
-
-  useEffect(() => {
-    fetchInvoices();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pagination.page, pagination.limit, debouncedSearchTerm, regionFilter, statusFilter]);
-
   const toNumber = (value: unknown) => Number(value || 0);
 
   const normalizeInvoice = (invoice: InvoiceRow): InvoiceRow => ({
@@ -74,43 +64,18 @@ export default function InvoicesManagement() {
     currencyCode: invoice.currencyCode || 'AED',
   });
 
-  const fetchInvoices = async () => {
-    try {
-      setLoading(true);
-      const params = new URLSearchParams({
-        page: String(pagination.page),
-        limit: String(pagination.limit),
-      });
-      if (debouncedSearchTerm) params.set('search', debouncedSearchTerm);
-      if (regionFilter) params.set('region', regionFilter);
-      if (statusFilter) params.set('status', statusFilter);
+  const invoicesQuery = useApiQuery<{ data?: InvoiceRow[]; pagination?: { total?: number; totalPages?: number } }>(
+    withParams('/api/admin/invoices', { page: pager.page, limit: pager.limit, search: debouncedSearchTerm, region: regionFilter, status: statusFilter }),
+    { keepPrevious: true },
+  );
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const invoices = useMemo(() => (invoicesQuery.data?.data || []).map(normalizeInvoice), [invoicesQuery.data]);
+  const pagination = { ...pager, total: invoicesQuery.data?.pagination?.total ?? 0, totalPages: invoicesQuery.data?.pagination?.totalPages ?? 0 };
+  const loading = invoicesQuery.isPending && !invoicesQuery.isError;
 
-      const response = await fetch(`/api/admin/invoices?${params}`);
-      if (!response.ok) {
-        throw new Error('Failed to fetch invoices');
-      }
-      const result = await response.json();
-      setInvoices((result.data || []).map(normalizeInvoice));
-      setPagination((prev) => ({ ...prev, total: result.pagination?.total ?? 0, totalPages: result.pagination?.totalPages ?? 0 }));
-    } catch (error) {
-      console.error('Failed to load invoices:', error);
-      setInvoices([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchPurposeOptions = async () => {
-    try {
-      const response = await fetch('/api/lead-filter-options');
-      if (!response.ok) return;
-      const data = await response.json();
-      setPurposeOptions(data.services || []);
-    } catch (error) {
-      console.error('Failed to load purpose options:', error);
-      setPurposeOptions([]);
-    }
-  };
+  const filterOptionsQuery = useApiQuery<{ services?: FilterOption[] }>('/api/lead-filter-options');
+  const purposeOptions = filterOptionsQuery.data?.services ?? [];
+  const invalidate = useInvalidateApi();
 
   const getPurposeLabel = (purpose?: string | null) => {
     const value = String(purpose || '').trim();
@@ -138,21 +103,10 @@ export default function InvoicesManagement() {
     setShowModal(true);
   };
 
-  const handleAddInvoice = async () => {
-    if (!newInvoice.receipt || !newInvoice.company || isAddingInvoice) return;
-    setIsAddingInvoice(true);
-    try {
-      const res = await fetch('/api/admin/invoices', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newInvoice),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        window.toast.error(err.error || err.message || 'Failed to create invoice');
-        return;
-      }
-      await fetchInvoices();
+  const addInvoiceMutation = useMutation({
+    mutationFn: (invoice: typeof newInvoice) => apiSend('/api/admin/invoices', 'POST', invoice),
+    onSuccess: async () => {
+      await invalidate('/api/admin/invoices');
       setNewInvoice({
         region: 1,
         receipt: '',
@@ -172,9 +126,14 @@ export default function InvoicesManagement() {
         created_by: 1,
       });
       setShowAddModal(false);
-    } finally {
-      setIsAddingInvoice(false);
-    }
+    },
+    onError: (error) => window.toast.error(errorMessage(error, 'Failed to create invoice')),
+  });
+  const isAddingInvoice = addInvoiceMutation.isPending;
+
+  const handleAddInvoice = () => {
+    if (!newInvoice.receipt || !newInvoice.company || isAddingInvoice) return;
+    addInvoiceMutation.mutate(newInvoice);
   };
 
   const getStatusColor = (status?: number | null) => {
@@ -261,11 +220,7 @@ export default function InvoicesManagement() {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading invoices" />;
   }
 
   return (
@@ -377,7 +332,7 @@ export default function InvoicesManagement() {
               <ChevronLeft className="w-4 h-4" /> Previous
             </button>
             <button
-              onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(prev.totalPages || prev.page, prev.page + 1) }))}
+              onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(pagination.totalPages || prev.page, prev.page + 1) }))}
               disabled={pagination.page >= pagination.totalPages}
               className="inline-flex items-center gap-1 px-3 py-1.5 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
             >

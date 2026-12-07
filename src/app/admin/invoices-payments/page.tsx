@@ -1,7 +1,11 @@
 'use client';
 
 import { escapeHtml } from '@/lib/escapeHtml';
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
+import { TableSkeleton } from '@/components/ui/skeleton';
 import {
   FileText, DollarSign, TrendingUp, TrendingDown, Search, RefreshCw,
   Printer, Eye, Download, Calendar, Building2, Filter, ChevronDown,
@@ -49,50 +53,40 @@ interface Stats {
   monthlyTrend: Array<{ month: string; payments: number; collected: number }>;
 }
 
+const EMPTY_PAYMENTS: Payment[] = [];
+const EMPTY_INVOICES: Invoice[] = [];
+
 export default function InvoicesPaymentsPage() {
   const { currencyCode } = useAuth();
   const [activeTab, setActiveTab] = useState<'overview' | 'invoices' | 'payments' | 'reports'>('overview');
-  const [stats, setStats] = useState<Stats | null>(null);
-  const [invoices, setInvoices] = useState<Invoice[]>([]);
-  const [payments, setPayments] = useState<Payment[]>([]);
-  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 350);
   const [statusFilter, setStatusFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
-  const [pagination, setPagination] = useState({ total: 0, pages: 0 });
   const [viewInvoice, setViewInvoice] = useState<Invoice | null>(null);
   const [viewPayment, setViewPayment] = useState<Payment | null>(null);
   const [verifyPayment, setVerifyPayment] = useState<Payment | null>(null);
   const [verifyRemarks, setVerifyRemarks] = useState('');
-  const [verifying, setVerifying] = useState(false);
+  const invalidate = useInvalidateApi();
 
-  const fetchData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({ tab: activeTab });
-      if (search) params.set('search', search);
-      if (statusFilter) params.set('status', statusFilter);
-      if (dateFrom) params.set('dateFrom', dateFrom);
-      if (dateTo) params.set('dateTo', dateTo);
-      params.set('page', String(page));
-
-      const res = await fetch(`/api/admin/invoices-payments?${params}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to load');
-
-      if (activeTab === 'overview') setStats(json.data);
-      else if (activeTab === 'payments') { setPayments(json.data || []); setPagination(json.pagination || { total: 0, pages: 0 }); }
-      else { setInvoices(json.data || []); setPagination(json.pagination || { total: 0, pages: 0 }); }
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [activeTab, search, statusFilter, dateFrom, dateTo, page]);
-
-  useEffect(() => { fetchData(); }, [fetchData]);
+  const tabQuery = useApiQuery<{ data?: unknown; pagination?: { total: number; pages: number } }>(
+    withParams('/api/admin/invoices-payments', { tab: activeTab, search: debouncedSearch, status: statusFilter, dateFrom, dateTo, page }),
+    {
+      // Keep the current rows while paging or filtering within a tab, but never
+      // show one tab's data under another (the shapes differ).
+      placeholderData: (previous, previousQuery) =>
+        previousQuery && String(previousQuery.queryKey[2]).includes(`tab=${activeTab}&`) ? previous : undefined,
+    },
+  );
+  const tabData = tabQuery.data?.data;
+  const stats = activeTab === 'overview' ? (tabData as Stats | undefined) ?? null : null;
+  const payments = activeTab === 'payments' && Array.isArray(tabData) ? (tabData as Payment[]) : EMPTY_PAYMENTS;
+  const invoices = activeTab !== 'overview' && activeTab !== 'payments' && Array.isArray(tabData) ? (tabData as Invoice[]) : EMPTY_INVOICES;
+  const pagination = tabQuery.data?.pagination ?? { total: 0, pages: 0 };
+  const loading = tabQuery.isPending && !tabQuery.isError;
+  const fetchData = () => tabQuery.refetch();
 
   const printInvoice = (inv: Invoice) => {
     const w = window.open('', '_blank');
@@ -189,25 +183,19 @@ export default function InvoicesPaymentsPage() {
     },
   );
 
-  const handleVerifyPayment = async (paymentId: number, status: 'verified' | 'rejected') => {
-    setVerifying(true);
-    try {
-      const res = await fetch('/api/admin/opportunity-payments/verify', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentId, status, remarks: verifyRemarks })
-      });
-      if (!res.ok) throw new Error('Failed');
+  const verifyMutation = useMutation({
+    mutationFn: ({ paymentId, status }: { paymentId: number; status: 'verified' | 'rejected' }) =>
+      apiSend('/api/admin/opportunity-payments/verify', 'PUT', { paymentId, status, remarks: verifyRemarks }),
+    onSuccess: (_r, { status }) => {
       window.toast.success(`Payment ${status} successfully`);
       setVerifyPayment(null);
       setVerifyRemarks('');
-      fetchData();
-    } catch {
-      window.toast.error('Failed to update payment status');
-    } finally {
-      setVerifying(false);
-    }
-  };
+      return invalidate('/api/admin/invoices-payments', '/api/admin/payment-verification', '/api/admin/opportunity-payments');
+    },
+    onError: () => window.toast.error('Failed to update payment status'),
+  });
+  const verifying = verifyMutation.isPending;
+  const handleVerifyPayment = (paymentId: number, status: 'verified' | 'rejected') => verifyMutation.mutate({ paymentId, status });
 
   const printReceipt = (p: Payment) => {
     printReceiptDocument({
@@ -275,7 +263,7 @@ export default function InvoicesPaymentsPage() {
       </div>
 
       {loading ? (
-        <div className="flex justify-center py-12"><div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600" /></div>
+        <TableSkeleton rows={8} columns={7} toolbar={false} label="Loading invoices and payments" />
       ) : (
         <>
           {/* ── OVERVIEW TAB ── */}

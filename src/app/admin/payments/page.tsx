@@ -1,9 +1,12 @@
 'use client';
 
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
-import { useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from '@/lib/apiQuery';
 import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
 import { FileText, Receipt, User, Wallet, ChevronLeft, ChevronRight, Pencil, CreditCard, XCircle } from 'lucide-react';
@@ -101,32 +104,18 @@ export default function PaymentsManagement() {
   const fmtMoney = (v: number) => `${currencyCode} ${Number(v || 0).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const canEditPayments = isBranchManagerOrCeo(user);
   const canRejectPayments = isCeo(user);
-  const [opportunityPayments, setOpportunityPayments] = useState<OpportunityPayment[]>([]);
-  const [payments, setPayments] = useState<ThirdPartyPayment[]>([]);
-  const [leadFees, setLeadFees] = useState<LeadFee[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [actionError, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [methodFilter, setMethodFilter] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [selectedPayment, setSelectedPayment] = useState<ThirdPartyPayment | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [activeTab, setActiveTab] = useState<'opportunity' | 'thirdparty' | 'fees'>('opportunity');
-  const [serviceOptions, setServiceOptions] = useState<FilterOption[]>([]);
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
+  const [pager, setPagination] = useState({ page: 1, limit: 20 });
   const debouncedSearchTerm = useDebounce(searchTerm, 350);
   const [showThirdPartyDrawer, setShowThirdPartyDrawer] = useState(false);
   const [editingOppPayment, setEditingOppPayment] = useState<OpportunityPayment | null>(null);
   const [editingThirdPartyPayment, setEditingThirdPartyPayment] = useState<ThirdPartyPayment | null>(null);
-
-  useEffect(() => {
-    fetchServiceOptions();
-  }, []);
-
-  useEffect(() => {
-    fetchPayments();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, pagination.page, pagination.limit, debouncedSearchTerm]);
 
   const toNumber = (value: unknown) => Number(value || 0);
   const getLiveBalance = (payment: OpportunityPayment) => payment.opportunityBalance ?? payment.remainingBalance;
@@ -173,57 +162,41 @@ export default function PaymentsManagement() {
     paidDate: fee.paidDate ? new Date(fee.paidDate) : new Date(0),
   });
 
-  // Only the active tab's data is ever fetched — switching tabs re-fetches
-  // rather than loading all three payment sources up front, since each is
-  // now independently server-paginated.
-  const fetchPayments = async () => {
-    try {
-      setLoading(true);
-      setError('');
-      const params = new URLSearchParams({
-        page: String(pagination.page),
-        limit: String(pagination.limit),
-      });
-      if (debouncedSearchTerm) params.set('search', debouncedSearchTerm);
-
-      if (activeTab === 'opportunity') {
-        const res = await fetch(`/api/opportunity-payments?${params}`);
-        if (!res.ok) throw new Error('Failed to fetch opportunity payments');
-        const result = await res.json();
-        setOpportunityPayments((result.data || []).map(normalizeOpportunityPayment));
-        setPagination((prev) => ({ ...prev, total: result.pagination?.total ?? 0, totalPages: result.pagination?.totalPages ?? 0 }));
-      } else if (activeTab === 'thirdparty') {
-        const res = await fetch(`/api/admin/payments?type=thirdparty&${params}`);
-        if (!res.ok) throw new Error('Failed to fetch third party payments');
-        const result = await res.json();
-        setPayments((result.data || []).map(normalizePayment));
-        setPagination((prev) => ({ ...prev, total: result.pagination?.total ?? 0, totalPages: result.pagination?.totalPages ?? 0 }));
-      } else {
-        const res = await fetch(`/api/admin/payments?type=fees&${params}`);
-        if (!res.ok) throw new Error('Failed to fetch lead fees');
-        const result = await res.json();
-        setLeadFees((result.data || []).map(normalizeFee));
-        setPagination((prev) => ({ ...prev, total: result.pagination?.total ?? 0, totalPages: result.pagination?.totalPages ?? 0 }));
-      }
-    } catch (error) {
-      console.error('Failed to load payments:', error);
-      setError(error instanceof Error ? error.message : 'Failed to load payments');
-    } finally {
-      setLoading(false);
-    }
+  // Only the active tab's data is ever fetched; each payment source is
+  // independently server-paginated.
+  type PageResult<T> = { data?: T[]; pagination?: { total?: number; totalPages?: number } };
+  const pageParams = { page: pager.page, limit: pager.limit, search: debouncedSearchTerm };
+  const oppQuery = useApiQuery<PageResult<OpportunityPayment>>(
+    activeTab === 'opportunity' ? withParams('/api/opportunity-payments', pageParams) : null,
+    { keepPrevious: true },
+  );
+  const thirdPartyQuery = useApiQuery<PageResult<ThirdPartyPayment>>(
+    activeTab === 'thirdparty' ? withParams('/api/admin/payments', { type: 'thirdparty', ...pageParams }) : null,
+    { keepPrevious: true },
+  );
+  const feesQuery = useApiQuery<PageResult<LeadFee>>(
+    activeTab === 'fees' ? withParams('/api/admin/payments', { type: 'fees', ...pageParams }) : null,
+    { keepPrevious: true },
+  );
+  const activeQuery = activeTab === 'opportunity' ? oppQuery : activeTab === 'thirdparty' ? thirdPartyQuery : feesQuery;
+  /* eslint-disable react-hooks/exhaustive-deps */
+  const opportunityPayments = useMemo(() => (oppQuery.data?.data || []).map(normalizeOpportunityPayment), [oppQuery.data]);
+  const payments = useMemo(() => (thirdPartyQuery.data?.data || []).map(normalizePayment), [thirdPartyQuery.data]);
+  const leadFees = useMemo(() => (feesQuery.data?.data || []).map(normalizeFee), [feesQuery.data]);
+  /* eslint-enable react-hooks/exhaustive-deps */
+  const pagination = {
+    ...pager,
+    total: activeQuery.data?.pagination?.total ?? 0,
+    totalPages: activeQuery.data?.pagination?.totalPages ?? 0,
   };
+  const loading = activeQuery.isPending && !activeQuery.isError;
+  const loadErrorLabel = activeTab === 'opportunity' ? 'opportunity payments' : activeTab === 'thirdparty' ? 'third party payments' : 'lead fees';
+  const error = actionError || (activeQuery.error ? errorMessage(activeQuery.error, `Failed to fetch ${loadErrorLabel}`) : '');
+  const invalidate = useInvalidateApi();
+  const fetchPayments = () => invalidate('/api/opportunity-payments', '/api/admin/payments');
 
-  const fetchServiceOptions = async () => {
-    try {
-      const response = await fetch('/api/lead-filter-options');
-      if (!response.ok) return;
-      const data = await response.json();
-      setServiceOptions(data.services || []);
-    } catch (error) {
-      console.error('Failed to load service options:', error);
-      setServiceOptions([]);
-    }
-  };
+  const filterOptionsQuery = useApiQuery<{ services?: FilterOption[] }>('/api/lead-filter-options');
+  const serviceOptions = filterOptionsQuery.data?.services ?? [];
 
   const getServiceLabel = (value?: string | null) => {
     const key = String(value || '').trim();
@@ -289,25 +262,21 @@ export default function PaymentsManagement() {
 
   // CEO-only: undo a mistaken approval. The server deletes the agreement and
   // receipt access, restores the balance and rewinds the flow to step 1.
-  const handleRejectPayment = async (payment: OpportunityPayment) => {
+  const rejectMutation = useMutation({
+    mutationFn: ({ paymentId, reason }: { paymentId: number; reason: string }) =>
+      apiSend('/api/admin/opportunity-payments/reject', 'POST', { paymentId, reason }),
+    onMutate: () => setError(''),
+    onSuccess: () => invalidate('/api/opportunity-payments', '/api/admin/payments', '/api/admin/opportunity-payments', '/api/admin/payment-verification'),
+    onError: (e) => setError(errorMessage(e, 'Failed to reject payment')),
+  });
+
+  const handleRejectPayment = (payment: OpportunityPayment) => {
     const reason = window.prompt(
       `Reject payment ${payment.paymentNumber}?\n\nThis deletes the agreement and receipt, and the counselor must restart the opportunity flow from the first step.\n\nEnter the reason:`
     );
     if (reason === null) return;
     if (!reason.trim()) { setError('A reason is required to reject a payment.'); return; }
-    try {
-      setError('');
-      const res = await fetch('/api/admin/opportunity-payments/reject', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentId: payment.id, reason: reason.trim() }),
-      });
-      const result = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(result.error || 'Failed to reject payment');
-      await fetchPayments();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to reject payment');
-    }
+    rejectMutation.mutate({ paymentId: payment.id, reason: reason.trim() });
   };
 
   const handleViewPayment = (payment: ThirdPartyPayment) => {
@@ -333,11 +302,7 @@ export default function PaymentsManagement() {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading payments" />;
   }
 
   return (
@@ -673,7 +638,7 @@ export default function PaymentsManagement() {
             <ChevronLeft className="w-4 h-4" /> Previous
           </button>
           <button
-            onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(prev.totalPages || prev.page, prev.page + 1) }))}
+            onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(pagination.totalPages || prev.page, prev.page + 1) }))}
             disabled={pagination.page >= pagination.totalPages}
             className="inline-flex items-center gap-1 px-3 py-1.5 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
           >

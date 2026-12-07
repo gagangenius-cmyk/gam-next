@@ -1,7 +1,11 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import type { CrmRole } from '@/models/CrmRole';
@@ -16,7 +20,25 @@ export default function RolesManagement() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
   const canManageRoles = canDelete || Boolean((user as any)?.permissions?.includes('all'));
-  const [roles, setRoles] = useState<CrmRoleAttributes[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearch = useDebounce(searchTerm, 500);
+  const [selectedRole, setSelectedRole] = useState<CrmRoleAttributes | null>(null);
+  const [showModal, setShowModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const limit = 10;
+  const [filters, setFilters] = useState({
+    status: ''
+  });
+  const [page, setPage] = usePageReset([debouncedSearch, filters.status]);
+
+  const listQuery = useApiQuery<{ data: CrmRoleAttributes[]; pagination: { total: number; totalPages: number } }>(
+    withParams('/api/admin/roles', { page, limit, search: debouncedSearch, status: filters.status }),
+    { keepPrevious: true },
+  );
+  const roles = useMemo(() => listQuery.data?.data ?? [], [listQuery.data]);
+  const pagination = { page, limit, total: listQuery.data?.pagination?.total ?? 0, totalPages: listQuery.data?.pagination?.totalPages ?? 0 };
+  const loading = listQuery.isPending;
   const { sorted: sortedRoles, sortKey: roleSortKey, sortDirection: roleSortDirection, toggleSort: toggleRoleSort } = useSortableData(
     roles,
     {
@@ -27,187 +49,76 @@ export default function RolesManagement() {
       status: (r) => r.status,
     },
   );
-  const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedRole, setSelectedRole] = useState<CrmRoleAttributes | null>(null);
-  const [showModal, setShowModal] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 0
-  });
-  const [filters, setFilters] = useState({
-    status: ''
-  });
   const { selectedIds, toggleOne, toggleAll, clear, isSelected, allSelected } = useBulkSelection(roles);
-  const [bulkBusy, setBulkBusy] = useState(false);
+  const invalidate = useInvalidateApi();
+  const refresh = () => invalidate('/api/admin/roles');
 
-  useEffect(() => {
-    fetchRoles();
-  }, [pagination.page, pagination.limit, filters.status]);
-
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      if (pagination.page === 1) {
-        fetchRoles();
-      } else {
-        setPagination(prev => ({ ...prev, page: 1 }));
-      }
-    }, 500); // Debounce search
-
-    return () => clearTimeout(timeoutId);
-  }, [searchTerm]);
-
-  const fetchRoles = async () => {
-    try {
-      setLoading(true);
-      const params = new URLSearchParams({
-        page: pagination.page.toString(),
-        limit: pagination.limit.toString(),
-        ...(searchTerm && { search: searchTerm }),
-        ...(filters.status !== '' && { status: filters.status })
-      });
-
-      const response = await fetch(`/api/admin/roles?${params}`);
-      const data = await response.json();
-
-      if (response.ok) {
-        setRoles(data.data);
-        setPagination(data.pagination);
-      } else {
-        console.error('Error fetching roles:', data.error);
-      }
-    } catch (error) {
-      console.error('Error fetching roles:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleViewRole = (role: CrmRoleAttributes) => {
-    setSelectedRole(role);
+  const handleViewRole = (item: CrmRoleAttributes) => {
+    setSelectedRole(item);
     setShowModal(true);
   };
 
-  const handleEditRole = (role: CrmRoleAttributes) => {
-    setSelectedRole(role);
+  const handleEditRole = (item: CrmRoleAttributes) => {
+    setSelectedRole(item);
     setShowEditModal(true);
   };
 
-  const handleDeleteRole = async (id: number) => {
-    if (!confirm('Are you sure you want to delete this role? This may affect associated employees.')) {
-      return;
-    }
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/admin/roles?id=${id}`, 'DELETE'),
+    onSuccess: refresh,
+    onError: (error) => window.toast.error('Error deleting role: ' + errorMessage(error)),
+  });
 
-    try {
-      const response = await fetch(`/api/admin/roles?id=${id}`, {
-        method: 'DELETE',
-      });
-
-      if (response.ok) {
-        fetchRoles();
-      } else {
-        const error = await response.json();
-        window.toast.error('Error deleting role: ' + error.error);
-      }
-    } catch (error) {
-      console.error('Error deleting role:', error);
-      window.toast.error('Error deleting role');
-    }
+  const handleDeleteRole = (id: number) => {
+    if (!confirm('Are you sure you want to delete this role? This may affect associated employees.')) return;
+    deleteMutation.mutate(id);
   };
 
-  const handleAddRole = async (roleData: Partial<CrmRoleAttributes>) => {
-    try {
-      const response = await fetch('/api/admin/roles', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(roleData),
-      });
-
-      if (response.ok) {
-        setShowAddModal(false);
-        fetchRoles();
-      } else {
-        const error = await response.json();
-        window.toast.error('Error adding role: ' + error.error);
-      }
-    } catch (error) {
-      console.error('Error adding role:', error);
-      window.toast.error('Error adding role');
-    }
-  };
-
-  const handleUpdateRole = async (roleData: Partial<CrmRoleAttributes>) => {
-    if (!selectedRole) return;
-
-    try {
-      const response = await fetch('/api/admin/roles', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ id: selectedRole.id, ...roleData }),
-      });
-
-      if (response.ok) {
+  const saveMutation = useMutation({
+    mutationFn: (item: Partial<CrmRoleAttributes>) =>
+      item.id ? apiSend('/api/admin/roles', 'PUT', item) : apiSend('/api/admin/roles', 'POST', item),
+    onSuccess: (_data, item) => {
+      if (item.id) {
         setShowEditModal(false);
         setSelectedRole(null);
-        fetchRoles();
       } else {
-        const error = await response.json();
-        window.toast.error('Error updating role: ' + error.error);
+        setShowAddModal(false);
       }
-    } catch (error) {
-      console.error('Error updating role:', error);
-      window.toast.error('Error updating role');
-    }
+      refresh();
+    },
+    onError: (error, item) =>
+      window.toast.error(`Error ${item.id ? 'updating' : 'adding'} role: ` + errorMessage(error)),
+  });
+
+  const handleAddRole = (item: Partial<CrmRoleAttributes>) => saveMutation.mutate(item);
+
+  const handleUpdateRole = (item: Partial<CrmRoleAttributes>) => {
+    if (!selectedRole) return;
+    saveMutation.mutate({ ...item, id: selectedRole.id });
   };
+
+  const bulkMutation = useMutation({
+    mutationFn: ({ ids, status }: { ids: number[]; status?: 0 | 1 }) =>
+      Promise.allSettled(ids.map((id) =>
+        status === undefined
+          ? apiSend(`/api/admin/roles?id=${id}`, 'DELETE')
+          : apiSend('/api/admin/roles', 'PUT', { id, status }),
+      )),
+    onSettled: () => {
+      clear();
+      refresh();
+    },
+  });
+  const bulkBusy = bulkMutation.isPending;
+  const setBulkStatus = (status: 0 | 1) => bulkMutation.mutate({ ids: [...selectedIds], status });
+  const handleBulkDelete = () => bulkMutation.mutate({ ids: [...selectedIds] });
 
   const getStatusColor = (status: number) => {
     return status === 1 ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800';
   };
 
-  const setBulkStatus = async (status: 0 | 1) => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch('/api/admin/roles', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, status }),
-        })
-      ));
-      clear();
-      fetchRoles();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
-
-  const handleBulkDelete = async () => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch(`/api/admin/roles?id=${id}`, { method: 'DELETE' })
-      ));
-      clear();
-      fetchRoles();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
-
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading" />;
   }
 
   return (
@@ -338,7 +249,7 @@ export default function RolesManagement() {
           </div>
           <div className="flex items-center space-x-2">
             <button
-              onClick={() => setPagination(prev => ({ ...prev, page: Math.max(1, prev.page - 1) }))}
+              onClick={() => setPage(p => Math.max(1, p - 1))}
               disabled={pagination.page === 1}
               className="px-3 py-1 border border-gray-300 rounded-md text-sm disabled:opacity-50"
             >
@@ -348,7 +259,7 @@ export default function RolesManagement() {
               Page {pagination.page} of {pagination.totalPages}
             </span>
             <button
-              onClick={() => setPagination(prev => ({ ...prev, page: Math.min(prev.totalPages, prev.page + 1) }))}
+              onClick={() => setPage(p => Math.min(pagination.totalPages, p + 1))}
               disabled={pagination.page === pagination.totalPages}
               className="px-3 py-1 border border-gray-300 rounded-md text-sm disabled:opacity-50"
             >

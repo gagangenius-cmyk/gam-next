@@ -1,7 +1,11 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
+import { TableSkeleton } from '@/components/ui/skeleton';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import type { CrmCurrencyAttributes } from '@/models/CrmCurrency';
@@ -16,7 +20,30 @@ const emptyForm = { country: '', currency_code: '', rate: 1, status: 1 };
 export default function CurrencyPage() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [currencies, setCurrencies] = useState<CrmCurrencyAttributes[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearch = useDebounce(searchTerm, 400);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [limit, setLimit] = useState(10);
+
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [editingCurrency, setEditingCurrency] = useState<CrmCurrencyAttributes | null>(null);
+  const [viewingCurrency, setViewingCurrency] = useState<CrmCurrencyAttributes | null>(null);
+
+  const [formData, setFormData] = useState(emptyForm);
+  const [formError, setFormError] = useState('');
+
+  // A new search, filter or page size starts again from the first page.
+  const [page, setPage] = usePageReset([debouncedSearch, statusFilter, limit]);
+  const pagination = { page, limit };
+
+  const listQuery = useApiQuery<{ data: CrmCurrencyAttributes[]; pagination: { total: number; totalPages: number } }>(
+    withParams('/api/admin/currency', { page: pagination.page, limit: pagination.limit, search: debouncedSearch, status: statusFilter }),
+    { keepPrevious: true },
+  );
+  const currencies = useMemo(() => listQuery.data?.data ?? [], [listQuery.data]);
+  const total = listQuery.data?.pagination?.total ?? 0;
+  const totalPages = listQuery.data?.pagination?.totalPages ?? 0;
+  const loading = listQuery.isPending;
   const { sorted: sortedCurrencies, sortKey: currencySortKey, sortDirection: currencySortDirection, toggleSort: toggleCurrencySort } = useSortableData(
     currencies,
     {
@@ -27,57 +54,9 @@ export default function CurrencyPage() {
       status: (c) => c.status,
     },
   );
-  const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 0 });
-
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [editingCurrency, setEditingCurrency] = useState<CrmCurrencyAttributes | null>(null);
-  const [viewingCurrency, setViewingCurrency] = useState<CrmCurrencyAttributes | null>(null);
-
-  const [formData, setFormData] = useState(emptyForm);
-  const [formError, setFormError] = useState('');
-  const [formBusy, setFormBusy] = useState(false);
-
   const { selectedIds, toggleOne, toggleAll, clear, isSelected, allSelected } = useBulkSelection(currencies);
-  const [bulkBusy, setBulkBusy] = useState(false);
-
-  const fetchCurrencies = async () => {
-    try {
-      setLoading(true);
-      const params = new URLSearchParams({
-        page: pagination.page.toString(),
-        limit: pagination.limit.toString(),
-        ...(searchTerm && { search: searchTerm }),
-        ...(statusFilter && { status: statusFilter }),
-      });
-      const res = await fetch(`/api/admin/currency?${params}`);
-      const result = await res.json();
-      if (res.ok) {
-        setCurrencies(result.data);
-        setPagination(prev => ({
-          ...prev,
-          total: result.pagination.total,
-          totalPages: result.pagination.totalPages,
-        }));
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { fetchCurrencies(); }, [pagination.page, pagination.limit, statusFilter]);
-
-  useEffect(() => {
-    const t = setTimeout(() => {
-      if (pagination.page === 1) fetchCurrencies();
-      else setPagination(prev => ({ ...prev, page: 1 }));
-    }, 400);
-    return () => clearTimeout(t);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchTerm]);
+  const invalidate = useInvalidateApi();
+  const refresh = () => invalidate('/api/admin/currency');
 
   const openAdd = () => {
     setFormData(emptyForm);
@@ -96,68 +75,49 @@ export default function CurrencyPage() {
     setEditingCurrency(null);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  const saveMutation = useMutation({
+    mutationFn: (body: typeof formData & { id?: number }) =>
+      apiSend('/api/admin/currency', body.id ? 'PUT' : 'POST', body),
+    onSuccess: () => {
+      closeForm();
+      refresh();
+    },
+    onError: (error) => setFormError(errorMessage(error, 'Failed to save')),
+  });
+  const formBusy = saveMutation.isPending;
+
+  const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
-    setFormBusy(true);
-    try {
-      const isEdit = !!editingCurrency;
-      const body = isEdit ? { id: editingCurrency!.id, ...formData } : formData;
-      const res = await fetch('/api/admin/currency', {
-        method: isEdit ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        setFormError(err.error || 'Failed to save');
-        return;
-      }
-      closeForm();
-      fetchCurrencies();
-    } catch {
-      setFormError('Network error');
-    } finally {
-      setFormBusy(false);
-    }
+    saveMutation.mutate(editingCurrency ? { id: editingCurrency.id, ...formData } : formData);
   };
 
-  const handleDelete = async (id: number) => {
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/admin/currency?id=${id}`, 'DELETE'),
+    onSuccess: refresh,
+    onError: () => window.toast.error('Failed to delete currency'),
+  });
+
+  const handleDelete = (id: number) => {
     if (!confirm('Delete this currency? Fee records using this currency will also be deleted. This cannot be undone.')) return;
-    const res = await fetch(`/api/admin/currency?id=${id}`, { method: 'DELETE' });
-    if (res.ok) fetchCurrencies();
-    else window.toast.error('Failed to delete currency');
+    deleteMutation.mutate(id);
   };
 
-  const setBulkStatus = async (status: 0 | 1) => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch('/api/admin/currency', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, status }),
-        })
-      ));
+  const bulkMutation = useMutation({
+    mutationFn: ({ ids, status }: { ids: number[]; status?: 0 | 1 }) =>
+      Promise.allSettled(ids.map((id) =>
+        status === undefined
+          ? apiSend(`/api/admin/currency?id=${id}`, 'DELETE')
+          : apiSend('/api/admin/currency', 'PUT', { id, status }),
+      )),
+    onSettled: () => {
       clear();
-      fetchCurrencies();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
-
-  const handleBulkDelete = async () => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch(`/api/admin/currency?id=${id}`, { method: 'DELETE' })
-      ));
-      clear();
-      fetchCurrencies();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
+      refresh();
+    },
+  });
+  const bulkBusy = bulkMutation.isPending;
+  const setBulkStatus = (status: 0 | 1) => bulkMutation.mutate({ ids: [...selectedIds], status });
+  const handleBulkDelete = () => bulkMutation.mutate({ ids: [...selectedIds] });
 
   return (
     <div className="space-y-6">
@@ -168,7 +128,7 @@ export default function CurrencyPage() {
           <p className="text-gray-600 mt-1">Manage currencies and exchange rates</p>
         </div>
         <div className="flex gap-3">
-          <button onClick={fetchCurrencies}
+          <button onClick={refresh}
             className="px-4 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50 transition-colors">
             Refresh
           </button>
@@ -191,7 +151,7 @@ export default function CurrencyPage() {
           />
           <SearchableSelect
             value={statusFilter}
-            onChange={e => { setStatusFilter(e.target.value); setPagination(p => ({ ...p, page: 1 })); }}
+            onChange={e => setStatusFilter(e.target.value)}
             className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="">All Status</option>
@@ -204,9 +164,7 @@ export default function CurrencyPage() {
       {/* Table */}
       <div className="bg-white rounded-lg shadow overflow-hidden">
         {loading ? (
-          <div className="flex justify-center py-12">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-          </div>
+          <TableSkeleton rows={6} columns={5} toolbar={false} label="Loading currencies" />
         ) : (
           <div className="p-4">
             <div className="mb-3 flex items-center gap-2 text-sm text-gray-600">
@@ -283,23 +241,23 @@ export default function CurrencyPage() {
             Show
             <SearchableSelect
               value={pagination.limit}
-              onChange={e => setPagination(p => ({ ...p, limit: Number(e.target.value), page: 1 }))}
+              onChange={e => setLimit(Number(e.target.value))}
               className="border border-gray-300 rounded px-2 py-1"
             >
               {[10, 25, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}
             </SearchableSelect>
-            entries &mdash; {pagination.total} total
+            entries &mdash; {total} total
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setPagination(p => ({ ...p, page: Math.max(1, p.page - 1) }))}
+              onClick={() => setPage(p => Math.max(1, p - 1))}
               disabled={pagination.page === 1}
               className="px-3 py-1 border border-gray-300 rounded disabled:opacity-40 hover:bg-gray-50"
             >Previous</button>
-            <span>Page {pagination.page} of {pagination.totalPages || 1}</span>
+            <span>Page {pagination.page} of {totalPages || 1}</span>
             <button
-              onClick={() => setPagination(p => ({ ...p, page: Math.min(p.totalPages, p.page + 1) }))}
-              disabled={pagination.page >= pagination.totalPages}
+              onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+              disabled={pagination.page >= totalPages}
               className="px-3 py-1 border border-gray-300 rounded disabled:opacity-40 hover:bg-gray-50"
             >Next</button>
           </div>

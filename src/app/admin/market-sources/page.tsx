@@ -1,7 +1,11 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import type { CrmSourceAttributes } from '@/models';
@@ -14,7 +18,23 @@ import { Eye, Pencil, Trash2 } from 'lucide-react';
 export default function MarketSourcesManagement() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [sources, setSources] = useState<CrmSourceAttributes[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearch = useDebounce(searchTerm, 500);
+  const [selectedSource, setSelectedSource] = useState<CrmSourceAttributes | null>(null);
+  const [showModal, setShowModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [limit, setLimit] = useState(10);
+  const [filters, setFilters] = useState({ status: '' });
+  const [page, setPage] = usePageReset([debouncedSearch, filters.status, limit]);
+
+  const listQuery = useApiQuery<{ data: CrmSourceAttributes[]; pagination: { total: number; totalPages: number } }>(
+    withParams('/api/admin/market-sources', { page, limit, search: debouncedSearch, status: filters.status }),
+    { keepPrevious: true },
+  );
+  const sources = useMemo(() => listQuery.data?.data ?? [], [listQuery.data]);
+  const pagination = { page, limit, total: listQuery.data?.pagination?.total ?? 0, totalPages: listQuery.data?.pagination?.totalPages ?? 0 };
+  const loading = listQuery.isPending;
   const { sorted: sortedSources, sortKey: sourceSortKey, sortDirection: sourceSortDirection, toggleSort: toggleSourceSort } = useSortableData(
     sources,
     {
@@ -23,185 +43,81 @@ export default function MarketSourcesManagement() {
       status: (s) => s.status,
     },
   );
-  const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedSource, setSelectedSource] = useState<CrmSourceAttributes | null>(null);
-  const [showModal, setShowModal] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 0
-  });
-  const [filters, setFilters] = useState({ status: '' });
   const { selectedIds, toggleOne, toggleAll, clear, isSelected, allSelected } = useBulkSelection(sources);
-  const [bulkBusy, setBulkBusy] = useState(false);
+  const invalidate = useInvalidateApi();
+  const refresh = () => invalidate('/api/admin/market-sources');
 
-  useEffect(() => {
-    fetchSources();
-  }, [pagination.page, pagination.limit, filters.status]);
-
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      if (pagination.page === 1) {
-        fetchSources();
-      } else {
-        setPagination(prev => ({ ...prev, page: 1 }));
-      }
-    }, 500);
-    return () => clearTimeout(timeoutId);
-  }, [searchTerm]);
-
-  const fetchSources = async () => {
-    try {
-      setLoading(true);
-      const params = new URLSearchParams({
-        page: pagination.page.toString(),
-        limit: pagination.limit.toString(),
-        ...(searchTerm && { search: searchTerm }),
-        ...(filters.status !== '' && { status: filters.status })
-      });
-
-      const response = await fetch(`/api/admin/market-sources?${params}`);
-      const result = await response.json();
-
-      if (response.ok) {
-        setSources(result.data);
-        setPagination(prev => ({
-          ...prev,
-          total: result.pagination.total,
-          totalPages: result.pagination.totalPages
-        }));
-      } else {
-        console.error('Failed to fetch sources:', result.error);
-      }
-    } catch (error) {
-      console.error('Error fetching sources:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleViewSource = (source: CrmSourceAttributes) => {
-    setSelectedSource(source);
+  const handleViewSource = (item: CrmSourceAttributes) => {
+    setSelectedSource(item);
     setShowModal(true);
   };
 
-  const handleEditSource = (source: CrmSourceAttributes) => {
-    setSelectedSource(source);
+  const handleEditSource = (item: CrmSourceAttributes) => {
+    setSelectedSource(item);
     setShowEditModal(true);
   };
 
-  const handleDeleteSource = async (id: number) => {
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/admin/market-sources?id=${id}`, 'DELETE'),
+    onSuccess: refresh,
+    onError: (error) => window.toast.error('Error deleting source: ' + errorMessage(error)),
+  });
+
+  const handleDeleteSource = (id: number) => {
     if (!confirm('Are you sure you want to delete this source?')) return;
-    try {
-      const response = await fetch(`/api/admin/market-sources?id=${id}`, { method: 'DELETE' });
-      if (response.ok) {
-        fetchSources();
-      } else {
-        const result = await response.json();
-        window.toast.error('Failed to delete source: ' + result.error);
-      }
-    } catch (error) {
-      console.error('Error deleting source:', error);
-      window.toast.error('Failed to delete source');
-    }
+    deleteMutation.mutate(id);
   };
 
-  const handleAddSource = async (data: Partial<CrmSourceAttributes>) => {
-    try {
-      const response = await fetch('/api/admin/market-sources', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-      });
-      if (response.ok) {
-        setShowAddModal(false);
-        fetchSources();
-      } else {
-        const result = await response.json();
-        window.toast.error('Error adding source: ' + result.error);
-      }
-    } catch (error) {
-      console.error('Error adding source:', error);
-      window.toast.error('Error adding source');
-    }
-  };
-
-  const handleUpdateSource = async (data: Partial<CrmSourceAttributes>) => {
-    if (!selectedSource) return;
-    try {
-      const response = await fetch('/api/admin/market-sources', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: selectedSource.id, ...data }),
-      });
-      if (response.ok) {
+  const saveMutation = useMutation({
+    mutationFn: (item: Partial<CrmSourceAttributes>) =>
+      item.id ? apiSend('/api/admin/market-sources', 'PUT', item) : apiSend('/api/admin/market-sources', 'POST', item),
+    onSuccess: (_data, item) => {
+      if (item.id) {
         setShowEditModal(false);
         setSelectedSource(null);
-        fetchSources();
       } else {
-        const result = await response.json();
-        window.toast.error('Error updating source: ' + result.error);
+        setShowAddModal(false);
       }
-    } catch (error) {
-      console.error('Error updating source:', error);
-      window.toast.error('Error updating source');
-    }
+      refresh();
+    },
+    onError: (error, item) =>
+      window.toast.error(`Error ${item.id ? 'updating' : 'adding'} source: ` + errorMessage(error)),
+  });
+
+  const handleAddSource = (item: Partial<CrmSourceAttributes>) => saveMutation.mutate(item);
+
+  const handleUpdateSource = (item: Partial<CrmSourceAttributes>) => {
+    if (!selectedSource) return;
+    saveMutation.mutate({ ...item, id: selectedSource.id });
   };
 
-  const handlePageChange = (newPage: number) => setPagination(prev => ({ ...prev, page: newPage }));
-  const handleLimitChange = (newLimit: number) => setPagination(prev => ({ ...prev, limit: newLimit, page: 1 }));
-  const handleFilterChange = (value: string) => {
-    setFilters({ status: value });
-    setPagination(prev => ({ ...prev, page: 1 }));
-  };
-  const handleSearch = () => {
-    setPagination(prev => ({ ...prev, page: 1 }));
-    fetchSources();
-  };
+  const bulkMutation = useMutation({
+    mutationFn: ({ ids, status }: { ids: number[]; status?: 0 | 1 }) =>
+      Promise.allSettled(ids.map((id) =>
+        status === undefined
+          ? apiSend(`/api/admin/market-sources?id=${id}`, 'DELETE')
+          : apiSend('/api/admin/market-sources', 'PUT', { id, status }),
+      )),
+    onSettled: () => {
+      clear();
+      refresh();
+    },
+  });
+  const bulkBusy = bulkMutation.isPending;
+  const setBulkStatus = (status: 0 | 1) => bulkMutation.mutate({ ids: [...selectedIds], status });
+  const handleBulkDelete = () => bulkMutation.mutate({ ids: [...selectedIds] });
+
 
   const getStatusColor = (status: number) =>
     status === 1 ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800';
 
-  const setBulkStatus = async (status: 0 | 1) => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch('/api/admin/market-sources', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, status }),
-        })
-      ));
-      clear();
-      fetchSources();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
-
-  const handleBulkDelete = async () => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch(`/api/admin/market-sources?id=${id}`, { method: 'DELETE' })
-      ));
-      clear();
-      fetchSources();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
+  const handlePageChange = (newPage: number) => setPage(newPage);
+  const handleLimitChange = (newLimit: number) => setLimit(newLimit);
+  const handleFilterChange = (value: string) => setFilters({ status: value });
+  const handleSearch = () => { setPage(1); refresh(); };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading" />;
   }
 
   return (
@@ -214,7 +130,7 @@ export default function MarketSourcesManagement() {
         </div>
         <div className="flex space-x-3">
           <button
-            onClick={fetchSources}
+            onClick={refresh}
             className="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors"
           >
             Refresh

@@ -4,7 +4,11 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Drawer } from '@/components/ui/drawer';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import type { CrmEmployeeAttributes } from '@/models';
 import { useBulkSelection } from '@/hooks/useBulkSelection';
 import BulkActionBar from '@/components/admin/BulkActionBar';
@@ -28,33 +32,48 @@ type DepartmentOption = { id: number; name: string };
 export default function EmployeesManagement() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [employees, setEmployees] = useState<EmployeeRow[]>([]);
-  const [roles, setRoles] = useState<RoleOption[]>([]);
-  const [branches, setBranches] = useState<BranchOption[]>([]);
-  const [regions, setRegions] = useState<RegionOption[]>([]);
-  const [departments, setDepartments] = useState<DepartmentOption[]>([]);
-  const departmentLabel = (id: number | null | undefined) =>
-    departments.find((d) => d.id === Number(id))?.name || (id ? `#${id}` : 'Unassigned');
-  const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearch = useDebounce(searchTerm, 500);
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeRow | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   // Login OTP issued while adding an employee - shown once so it can be handed over.
   const [otpInfo, setOtpInfo] = useState<{ name: string; secret: string; otpauthUrl: string; backupCodes: string[] } | null>(null);
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 0
-  });
+  const [limit, setLimit] = useState(10);
   const [filters, setFilters] = useState({
     department: '',
     status: ''
   });
+  const [page, setPage] = usePageReset([debouncedSearch, filters.department, filters.status, limit]);
+
+  const employeesQuery = useApiQuery<{ data: EmployeeRow[]; pagination: { total: number; totalPages: number } }>(
+    withParams('/api/admin/employees', { page, limit, search: debouncedSearch, department: filters.department, status: filters.status }),
+    { keepPrevious: true },
+  );
+  const employees = useMemo(() => employeesQuery.data?.data ?? [], [employeesQuery.data]);
+  const pagination = {
+    page,
+    limit,
+    total: employeesQuery.data?.pagination?.total ?? 0,
+    totalPages: employeesQuery.data?.pagination?.totalPages ?? 0,
+  };
+  const loading = employeesQuery.isPending;
+
+  // Dropdown options, shared (cached) with the other admin pages that use them.
+  type Named = { id: number; name: string; type?: string; branch?: string };
+  const rolesQuery = useApiQuery<{ data: Named[] }>('/api/admin/roles?limit=100&status=1');
+  const branchesQuery = useApiQuery<{ data: Named[] }>('/api/admin/branches?limit=200&status=1');
+  const regionsQuery = useApiQuery<{ data: Named[] }>('/api/admin/regions?limit=200&status=1');
+  const departmentsQuery = useApiQuery<{ data: Named[] }>('/api/admin/departments?limit=100&status=1');
+  const roles = useMemo<RoleOption[]>(() => (rolesQuery.data?.data ?? []).map((r) => ({ id: r.id, name: r.name, type: r.type ?? '' })), [rolesQuery.data]);
+  const branches = useMemo<BranchOption[]>(() => (branchesQuery.data?.data ?? []).map((b) => ({ id: b.id, name: b.branch ?? '' })), [branchesQuery.data]);
+  const regions = useMemo<RegionOption[]>(() => (regionsQuery.data?.data ?? []).map((r) => ({ id: r.id, name: r.name })), [regionsQuery.data]);
+  const departments = useMemo<DepartmentOption[]>(() => (departmentsQuery.data?.data ?? []).map((d) => ({ id: d.id, name: d.name })), [departmentsQuery.data]);
+  const departmentLabel = (id: number | null | undefined) =>
+    departments.find((d) => d.id === Number(id))?.name || (id ? `#${id}` : 'Unassigned');
+
   const { selectedIds, toggleOne, toggleAll, clear, isSelected, allSelected } = useBulkSelection(employees);
-  const [bulkBusy, setBulkBusy] = useState(false);
   const { sorted: sortedEmployees, sortKey: employeeSortKey, sortDirection: employeeSortDirection, toggleSort: toggleEmployeeSort } = useSortableData(
     employees,
     {
@@ -68,106 +87,8 @@ export default function EmployeesManagement() {
     },
   );
 
-  useEffect(() => {
-    fetchEmployees();
-  }, [pagination.page, pagination.limit, filters.department, filters.status]);
-
-  useEffect(() => {
-    fetchRoles();
-    fetchBranches();
-    fetchRegions();
-    fetchDepartments();
-  }, []);
-
-  const fetchRoles = async () => {
-    try {
-      const response = await fetch('/api/admin/roles?limit=100&status=1');
-      const result = await response.json();
-      if (response.ok) {
-        setRoles((result.data || []).map((r: any) => ({ id: r.id, name: r.name, type: r.type })));
-      }
-    } catch (error) {
-      console.error('Error fetching roles:', error);
-    }
-  };
-
-  const fetchBranches = async () => {
-    try {
-      const response = await fetch('/api/admin/branches?limit=200&status=1');
-      const result = await response.json();
-      if (response.ok) {
-        setBranches((result.data || []).map((b: any) => ({ id: b.id, name: b.branch })));
-      }
-    } catch (error) {
-      console.error('Error fetching branches:', error);
-    }
-  };
-
-  const fetchRegions = async () => {
-    try {
-      const response = await fetch('/api/admin/regions?limit=200&status=1');
-      const result = await response.json();
-      if (response.ok) {
-        setRegions((result.data || []).map((r: any) => ({ id: r.id, name: r.name })));
-      }
-    } catch (error) {
-      console.error('Error fetching regions:', error);
-    }
-  };
-
-  const fetchDepartments = async () => {
-    try {
-      const response = await fetch('/api/admin/departments?limit=100&status=1');
-      const result = await response.json();
-      if (response.ok) {
-        setDepartments((result.data || []).map((d: any) => ({ id: d.id, name: d.name })));
-      }
-    } catch (error) {
-      console.error('Error fetching departments:', error);
-    }
-  };
-
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      if (pagination.page === 1) {
-        fetchEmployees();
-      } else {
-        setPagination(prev => ({ ...prev, page: 1 }));
-      }
-    }, 500);
-    return () => clearTimeout(timeoutId);
-  }, [searchTerm]);
-
-  const fetchEmployees = async () => {
-    try {
-      setLoading(true);
-      const params = new URLSearchParams({
-        page: pagination.page.toString(),
-        limit: pagination.limit.toString(),
-        ...(searchTerm && { search: searchTerm }),
-        ...(filters.department && { department: filters.department }),
-        ...(filters.status !== '' && { status: filters.status })
-      });
-
-      const response = await fetch(`/api/admin/employees?${params}`);
-      const result = await response.json();
-
-      if (response.ok) {
-        setEmployees(result.data);
-        setPagination(prev => ({
-          ...prev,
-          total: result.pagination.total,
-          totalPages: result.pagination.totalPages
-        }));
-      } else {
-        console.error('Failed to fetch employees:', result.error);
-      }
-    } catch (error) {
-      console.error('Error fetching employees:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const invalidate = useInvalidateApi();
+  const refresh = () => invalidate('/api/admin/employees');
 
   const handleViewEmployee = (employee: CrmEmployeeAttributes) => {
     setSelectedEmployee(employee);
@@ -179,82 +100,52 @@ export default function EmployeesManagement() {
     setShowEditModal(true);
   };
 
-  const handleDeleteEmployee = async (id: number) => {
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/admin/employees?id=${id}`, 'DELETE'),
+    onSuccess: refresh,
+    onError: (error) => window.toast.error('Failed to delete employee: ' + errorMessage(error)),
+  });
+
+  const handleDeleteEmployee = (id: number) => {
     if (!confirm('Are you sure you want to delete this employee?')) return;
-    try {
-      const response = await fetch(`/api/admin/employees?id=${id}`, { method: 'DELETE' });
-      if (response.ok) {
-        fetchEmployees();
-      } else {
-        const result = await response.json();
-        window.toast.error('Failed to delete employee: ' + result.error);
-      }
-    } catch (error) {
-      console.error('Error deleting employee:', error);
-      window.toast.error('Failed to delete employee');
-    }
+    deleteMutation.mutate(id);
   };
 
-  const handleAddEmployee = async (data: Partial<CrmEmployeeAttributes>) => {
-    try {
-      const response = await fetch('/api/admin/employees', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-      });
-      if (response.ok) {
-        const created = await response.json().catch(() => null);
-        setShowAddModal(false);
-        if (created?.otp) setOtpInfo({ name: created.name || (data as { name?: string }).name || 'Employee', ...created.otp });
-        fetchEmployees();
-      } else {
-        const result = await response.json();
-        window.toast.error('Error adding employee: ' + result.error);
-      }
-    } catch (error) {
-      console.error('Error adding employee:', error);
-      window.toast.error('Error adding employee');
-    }
-  };
+  const addMutation = useMutation({
+    mutationFn: (data: Partial<CrmEmployeeAttributes>) =>
+      apiSend<{ name?: string; otp?: { secret: string; otpauthUrl: string; backupCodes: string[] } } | null>('/api/admin/employees', 'POST', data),
+    onSuccess: (created, data) => {
+      setShowAddModal(false);
+      if (created?.otp) setOtpInfo({ name: created.name || (data as { name?: string }).name || 'Employee', ...created.otp });
+      refresh();
+    },
+    onError: (error) => window.toast.error('Error adding employee: ' + errorMessage(error)),
+  });
+  // Resolves when the request settles, so the drawer keeps its submitting state until then.
+  const handleAddEmployee = (data: Partial<CrmEmployeeAttributes>) => addMutation.mutateAsync(data).then(() => undefined, () => undefined);
 
-  const handleUpdateEmployee = async (data: Partial<CrmEmployeeAttributes>) => {
+  const updateMutation = useMutation({
+    mutationFn: (data: Partial<CrmEmployeeAttributes>) => apiSend('/api/admin/employees', 'PUT', data),
+    onSuccess: () => {
+      setShowEditModal(false);
+      setSelectedEmployee(null);
+      refresh();
+    },
+    onError: (error) => window.toast.error('Error updating employee: ' + errorMessage(error)),
+  });
+  const handleUpdateEmployee = (data: Partial<CrmEmployeeAttributes>) => {
     if (!selectedEmployee) return;
-    try {
-      const response = await fetch('/api/admin/employees', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: selectedEmployee.id, ...data }),
-      });
-      if (response.ok) {
-        setShowEditModal(false);
-        setSelectedEmployee(null);
-        fetchEmployees();
-      } else {
-        const result = await response.json();
-        window.toast.error('Error updating employee: ' + result.error);
-      }
-    } catch (error) {
-      console.error('Error updating employee:', error);
-      window.toast.error('Error updating employee');
-    }
+    return updateMutation.mutateAsync({ id: selectedEmployee.id, ...data }).then(() => undefined, () => undefined);
   };
 
-  const handlePageChange = (newPage: number) => {
-    setPagination(prev => ({ ...prev, page: newPage }));
-  };
-
-  const handleLimitChange = (newLimit: number) => {
-    setPagination(prev => ({ ...prev, limit: newLimit, page: 1 }));
-  };
-
+  const handlePageChange = (newPage: number) => setPage(newPage);
+  const handleLimitChange = (newLimit: number) => setLimit(newLimit);
   const handleFilterChange = (filterType: 'department' | 'status', value: string) => {
     setFilters(prev => ({ ...prev, [filterType]: value }));
-    setPagination(prev => ({ ...prev, page: 1 }));
   };
-
   const handleSearch = () => {
-    setPagination(prev => ({ ...prev, page: 1 }));
-    fetchEmployees();
+    setPage(1);
+    refresh();
   };
 
   const getStatusColor = (status: number) => {
@@ -265,32 +156,20 @@ export default function EmployeesManagement() {
     return wfh === 1 ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-800';
   };
 
-  const runBulkAction = async (action: 'activate' | 'deactivate' | 'delete') => {
-    setBulkBusy(true);
-    try {
-      const res = await fetch('/api/admin/employees/bulk', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: [...selectedIds], action }),
-      });
-      if (!res.ok) {
-        const result = await res.json();
-        window.toast.error('Bulk action failed: ' + (result.error || 'Unknown error'));
-        return;
-      }
+  const bulkMutation = useMutation({
+    mutationFn: (action: 'activate' | 'deactivate' | 'delete') =>
+      apiSend('/api/admin/employees/bulk', 'PATCH', { ids: [...selectedIds], action }),
+    onSuccess: () => {
       clear();
-      fetchEmployees();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
+      refresh();
+    },
+    onError: (error) => window.toast.error('Bulk action failed: ' + errorMessage(error, 'Unknown error')),
+  });
+  const bulkBusy = bulkMutation.isPending;
+  const runBulkAction = (action: 'activate' | 'deactivate' | 'delete') => bulkMutation.mutate(action);
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading employees" />;
   }
 
   return (
@@ -303,7 +182,7 @@ export default function EmployeesManagement() {
         </div>
         <div className="flex space-x-3">
           <button
-            onClick={fetchEmployees}
+            onClick={refresh}
             className="bg-gray-600 text-white px-4 py-2 rounded-lg hover:bg-gray-700 transition-colors"
           >
             Refresh

@@ -1,7 +1,11 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import type { CrmDepartment } from '@/models/CrmDepartment';
@@ -15,7 +19,25 @@ import { Eye, Pencil, Trash2 } from 'lucide-react';
 export default function DepartmentsManagement() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [departments, setDepartments] = useState<CrmDepartmentAttributes[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearch = useDebounce(searchTerm, 500);
+  const [selectedDepartment, setSelectedDepartment] = useState<CrmDepartmentAttributes | null>(null);
+  const [showModal, setShowModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const limit = 10;
+  const [filters, setFilters] = useState({
+    status: ''
+  });
+  const [page, setPage] = usePageReset([debouncedSearch, filters.status]);
+
+  const listQuery = useApiQuery<{ data: CrmDepartmentAttributes[]; pagination: { total: number; totalPages: number } }>(
+    withParams('/api/admin/departments', { page, limit, search: debouncedSearch, status: filters.status }),
+    { keepPrevious: true },
+  );
+  const departments = useMemo(() => listQuery.data?.data ?? [], [listQuery.data]);
+  const pagination = { page, limit, total: listQuery.data?.pagination?.total ?? 0, totalPages: listQuery.data?.pagination?.totalPages ?? 0 };
+  const loading = listQuery.isPending;
   const { sorted: sortedDepartments, sortKey: departmentSortKey, sortDirection: departmentSortDirection, toggleSort: toggleDepartmentSort } = useSortableData(
     departments,
     {
@@ -24,187 +46,76 @@ export default function DepartmentsManagement() {
       status: (d) => d.status,
     },
   );
-  const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedDepartment, setSelectedDepartment] = useState<CrmDepartmentAttributes | null>(null);
-  const [showModal, setShowModal] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 0
-  });
-  const [filters, setFilters] = useState({
-    status: ''
-  });
   const { selectedIds, toggleOne, toggleAll, clear, isSelected, allSelected } = useBulkSelection(departments);
-  const [bulkBusy, setBulkBusy] = useState(false);
+  const invalidate = useInvalidateApi();
+  const refresh = () => invalidate('/api/admin/departments');
 
-  useEffect(() => {
-    fetchDepartments();
-  }, [pagination.page, pagination.limit, filters.status]);
-
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      if (pagination.page === 1) {
-        fetchDepartments();
-      } else {
-        setPagination(prev => ({ ...prev, page: 1 }));
-      }
-    }, 500); // Debounce search
-
-    return () => clearTimeout(timeoutId);
-  }, [searchTerm]);
-
-  const fetchDepartments = async () => {
-    try {
-      setLoading(true);
-      const params = new URLSearchParams({
-        page: pagination.page.toString(),
-        limit: pagination.limit.toString(),
-        ...(searchTerm && { search: searchTerm }),
-        ...(filters.status !== '' && { status: filters.status })
-      });
-
-      const response = await fetch(`/api/admin/departments?${params}`);
-      const data = await response.json();
-
-      if (response.ok) {
-        setDepartments(data.data);
-        setPagination(data.pagination);
-      } else {
-        console.error('Error fetching departments:', data.error);
-      }
-    } catch (error) {
-      console.error('Error fetching departments:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleViewDepartment = (department: CrmDepartmentAttributes) => {
-    setSelectedDepartment(department);
+  const handleViewDepartment = (item: CrmDepartmentAttributes) => {
+    setSelectedDepartment(item);
     setShowModal(true);
   };
 
-  const handleEditDepartment = (department: CrmDepartmentAttributes) => {
-    setSelectedDepartment(department);
+  const handleEditDepartment = (item: CrmDepartmentAttributes) => {
+    setSelectedDepartment(item);
     setShowEditModal(true);
   };
 
-  const handleDeleteDepartment = async (id: number) => {
-    if (!confirm('Are you sure you want to delete this department? This action cannot be undone.')) {
-      return;
-    }
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/admin/departments?id=${id}`, 'DELETE'),
+    onSuccess: refresh,
+    onError: (error) => window.toast.error('Error deleting department: ' + errorMessage(error)),
+  });
 
-    try {
-      const response = await fetch(`/api/admin/departments?id=${id}`, {
-        method: 'DELETE',
-      });
-
-      if (response.ok) {
-        fetchDepartments();
-      } else {
-        const error = await response.json();
-        window.toast.error('Error deleting department: ' + error.error);
-      }
-    } catch (error) {
-      console.error('Error deleting department:', error);
-      window.toast.error('Error deleting department');
-    }
+  const handleDeleteDepartment = (id: number) => {
+    if (!confirm('Are you sure you want to delete this department? This action cannot be undone.')) return;
+    deleteMutation.mutate(id);
   };
 
-  const handleAddDepartment = async (departmentData: Partial<CrmDepartmentAttributes>) => {
-    try {
-      const response = await fetch('/api/admin/departments', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(departmentData),
-      });
-
-      if (response.ok) {
-        setShowAddModal(false);
-        fetchDepartments();
-      } else {
-        const error = await response.json();
-        window.toast.error('Error adding department: ' + error.error);
-      }
-    } catch (error) {
-      console.error('Error adding department:', error);
-      window.toast.error('Error adding department');
-    }
-  };
-
-  const handleUpdateDepartment = async (departmentData: Partial<CrmDepartmentAttributes>) => {
-    if (!selectedDepartment) return;
-
-    try {
-      const response = await fetch('/api/admin/departments', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ id: selectedDepartment.id, ...departmentData }),
-      });
-
-      if (response.ok) {
+  const saveMutation = useMutation({
+    mutationFn: (item: Partial<CrmDepartmentAttributes>) =>
+      item.id ? apiSend('/api/admin/departments', 'PUT', item) : apiSend('/api/admin/departments', 'POST', item),
+    onSuccess: (_data, item) => {
+      if (item.id) {
         setShowEditModal(false);
         setSelectedDepartment(null);
-        fetchDepartments();
       } else {
-        const error = await response.json();
-        window.toast.error('Error updating department: ' + error.error);
+        setShowAddModal(false);
       }
-    } catch (error) {
-      console.error('Error updating department:', error);
-      window.toast.error('Error updating department');
-    }
+      refresh();
+    },
+    onError: (error, item) =>
+      window.toast.error(`Error ${item.id ? 'updating' : 'adding'} department: ` + errorMessage(error)),
+  });
+
+  const handleAddDepartment = (item: Partial<CrmDepartmentAttributes>) => saveMutation.mutate(item);
+
+  const handleUpdateDepartment = (item: Partial<CrmDepartmentAttributes>) => {
+    if (!selectedDepartment) return;
+    saveMutation.mutate({ ...item, id: selectedDepartment.id });
   };
+
+  const bulkMutation = useMutation({
+    mutationFn: ({ ids, status }: { ids: number[]; status?: 0 | 1 }) =>
+      Promise.allSettled(ids.map((id) =>
+        status === undefined
+          ? apiSend(`/api/admin/departments?id=${id}`, 'DELETE')
+          : apiSend('/api/admin/departments', 'PUT', { id, status }),
+      )),
+    onSettled: () => {
+      clear();
+      refresh();
+    },
+  });
+  const bulkBusy = bulkMutation.isPending;
+  const setBulkStatus = (status: 0 | 1) => bulkMutation.mutate({ ids: [...selectedIds], status });
+  const handleBulkDelete = () => bulkMutation.mutate({ ids: [...selectedIds] });
 
   const getStatusColor = (status: number) => {
     return status === 1 ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800';
   };
 
-  const setBulkStatus = async (status: 0 | 1) => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch('/api/admin/departments', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, status }),
-        })
-      ));
-      clear();
-      fetchDepartments();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
-
-  const handleBulkDelete = async () => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch(`/api/admin/departments?id=${id}`, { method: 'DELETE' })
-      ));
-      clear();
-      fetchDepartments();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
-
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading" />;
   }
 
   return (
@@ -321,7 +232,7 @@ export default function DepartmentsManagement() {
           </div>
           <div className="flex items-center space-x-2">
             <button
-              onClick={() => setPagination(prev => ({ ...prev, page: Math.max(1, prev.page - 1) }))}
+              onClick={() => setPage(p => Math.max(1, p - 1))}
               disabled={pagination.page === 1}
               className="px-3 py-1 border border-gray-300 rounded-md text-sm disabled:opacity-50"
             >
@@ -331,7 +242,7 @@ export default function DepartmentsManagement() {
               Page {pagination.page} of {pagination.totalPages}
             </span>
             <button
-              onClick={() => setPagination(prev => ({ ...prev, page: Math.min(prev.totalPages, prev.page + 1) }))}
+              onClick={() => setPage(p => Math.min(pagination.totalPages, p + 1))}
               disabled={pagination.page === pagination.totalPages}
               className="px-3 py-1 border border-gray-300 rounded-md text-sm disabled:opacity-50"
             >

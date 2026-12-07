@@ -2,7 +2,12 @@
 
 import Select from 'react-select';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { ApiRequestError } from '@/lib/apiClient';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
+import { PanelLoader, TableSkeleton } from '@/components/ui/skeleton';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { useBulkSelection } from '@/hooks/useBulkSelection';
@@ -41,7 +46,19 @@ const emptyForm = { name: '', flag: '', slogan_logo: '', status: 1 };
 export default function ProgramsManagement() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [services, setServices] = useState<Service[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearch = useDebounce(searchTerm, 400);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [limit, setLimit] = useState(10);
+  const [page, setPage] = usePageReset([debouncedSearch, statusFilter, limit]);
+
+  const servicesQuery = useApiQuery<{ data: Service[]; pagination: { total: number; totalPages: number } }>(
+    withParams('/api/admin/programs', { page, limit, search: debouncedSearch, status: statusFilter }),
+    { keepPrevious: true },
+  );
+  const services = useMemo(() => servicesQuery.data?.data ?? [], [servicesQuery.data]);
+  const pagination = { page, limit, total: servicesQuery.data?.pagination?.total ?? 0, totalPages: servicesQuery.data?.pagination?.totalPages ?? 0 };
+  const loading = servicesQuery.isPending;
   const { sorted: sortedServices, sortKey: serviceSortKey, sortDirection: serviceSortDirection, toggleSort: toggleServiceSort } = useSortableData(
     services,
     {
@@ -52,10 +69,6 @@ export default function ProgramsManagement() {
       status: (s) => s.status,
     },
   );
-  const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, totalPages: 0 });
 
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
@@ -64,7 +77,10 @@ export default function ProgramsManagement() {
   const [mappingService, setMappingService] = useState<Service | null>(null);
 
   // Mapping modal state
-  const [mappings, setMappings] = useState<Mapping[]>([]);
+  const mappingsUrl = mappingService ? `/api/admin/program-mappings?programId=${mappingService.id}` : null;
+  const mappingsQuery = useApiQuery<{ data: Mapping[] }>(mappingsUrl);
+  const mappings = useMemo(() => mappingsQuery.data?.data ?? [], [mappingsQuery.data]);
+  const mappingLoading = mappingsQuery.isPending && !!mappingsUrl;
   const { sorted: sortedMappings, sortKey: mappingSortKey, sortDirection: mappingSortDirection, toggleSort: toggleMappingSort } = useSortableData(
     mappings,
     {
@@ -72,10 +88,8 @@ export default function ProgramsManagement() {
       type: (m) => m.typeName || m.type,
     },
   );
-  const [mappingLoading, setMappingLoading] = useState(false);
   const [mapForm, setMapForm] = useState({ countryId: '', typeId: '' });
   const [mapError, setMapError] = useState('');
-  const [mapBusy, setMapBusy] = useState(false);
 
   // Program types already mapped for the selected country, so the "Add New
   // Mapping" form can't offer a combination the backend will just 409 on.
@@ -86,7 +100,11 @@ export default function ProgramsManagement() {
   );
 
   // Lookup data
-  const [lookup, setLookup] = useState<LookupData>({ programs: [], countries: [], programTypes: [], branches: [] });
+  const lookupQuery = useApiQuery<LookupData>('/api/admin/lookup', { staleTime: 5 * 60_000 });
+  const lookup = useMemo<LookupData>(
+    () => lookupQuery.data ?? { programs: [], countries: [], programTypes: [], branches: [] },
+    [lookupQuery.data],
+  );
 
   // Form state
   const [formData, setFormData] = useState(emptyForm);
@@ -94,54 +112,11 @@ export default function ProgramsManagement() {
   // Optional country + program type picked in the Add Program form so the new
   // program is mapped (crm_countries_type_program) in the same step.
   const [addMap, setAddMap] = useState<{ countryIds: string[]; typeId: string }>({ countryIds: [], typeId: '' });
-  const [formBusy, setFormBusy] = useState(false);
 
   // Bulk actions
   const { selectedIds, toggleOne, toggleAll, clear, isSelected, allSelected } = useBulkSelection(services);
-  const [bulkBusy, setBulkBusy] = useState(false);
-
-  useEffect(() => {
-    fetch('/api/admin/lookup')
-      .then(r => r.json())
-      .then(d => setLookup(d))
-      .catch(() => {});
-  }, []);
-
-  const fetchServices = async () => {
-    try {
-      setLoading(true);
-      const params = new URLSearchParams({
-        page: pagination.page.toString(),
-        limit: pagination.limit.toString(),
-        ...(searchTerm && { search: searchTerm }),
-        ...(statusFilter && { status: statusFilter }),
-      });
-      const res = await fetch(`/api/admin/programs?${params}`);
-      const result = await res.json();
-      if (res.ok) {
-        setServices(result.data);
-        setPagination(prev => ({
-          ...prev,
-          total: result.pagination.total,
-          totalPages: result.pagination.totalPages,
-        }));
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { fetchServices(); }, [pagination.page, pagination.limit, statusFilter]);
-
-  useEffect(() => {
-    const t = setTimeout(() => {
-      if (pagination.page === 1) fetchServices();
-      else setPagination(prev => ({ ...prev, page: 1 }));
-    }, 400);
-    return () => clearTimeout(t);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchTerm]);
+  const invalidate = useInvalidateApi();
+  const refresh = () => invalidate('/api/admin/programs');
 
   const openAdd = () => {
     setFormData(emptyForm);
@@ -162,135 +137,99 @@ export default function ProgramsManagement() {
     setEditingService(null);
   };
 
-  const openMappings = async (svc: Service) => {
+  const openMappings = (svc: Service) => {
     setMappingService(svc);
     setMapForm({ countryId: '', typeId: '' });
     setMapError('');
-    setMappingLoading(true);
-    try {
-      const res = await fetch(`/api/admin/program-mappings?programId=${svc.id}`);
-      const data = await res.json();
-      setMappings(data.data || []);
-    } finally {
-      setMappingLoading(false);
-    }
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError('');
-    setFormBusy(true);
-    try {
-      const isEdit = !!editingService;
-      if ((addMap.countryIds.length > 0) !== !!addMap.typeId) {
-        setFormError('Select a program type together with the countries to map, or leave both empty');
-        return;
-      }
-      const body = isEdit ? { id: editingService!.id, ...formData } : formData;
-      const res = await fetch('/api/admin/programs', {
-        method: isEdit ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        setFormError(err.error || 'Failed to save');
-        return;
-      }
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const body = editingService ? { id: editingService.id, ...formData } : formData;
+      const saved = await apiSend<{ id: number }>('/api/admin/programs', editingService ? 'PUT' : 'POST', body);
       if (addMap.countryIds.length > 0 && addMap.typeId) {
-        const saved = await res.json();
-        const results = await Promise.all(addMap.countryIds.map(async (countryId) => {
-          const mapRes = await fetch('/api/admin/program-mappings', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ programId: saved.id, countryId: Number(countryId), typeId: Number(addMap.typeId) }),
-          });
-          // 409 = this country/type is already mapped to the program - nothing to do.
-          return mapRes.ok || mapRes.status === 409;
-        }));
+        const results = await Promise.all(addMap.countryIds.map((countryId) =>
+          apiSend('/api/admin/program-mappings', 'POST', { programId: saved.id, countryId: Number(countryId), typeId: Number(addMap.typeId) })
+            .then(() => true)
+            // 409 = this country/type is already mapped to the program - nothing to do.
+            .catch((err) => err instanceof ApiRequestError && err.status === 409),
+        ));
         const failed = results.filter(ok => !ok).length;
         if (failed > 0) window.toast.error(`Program saved, but ${failed} country mapping(s) failed`);
       }
+    },
+    onSuccess: () => {
       closeForm();
-      fetchServices();
-    } catch {
-      setFormError('Network error');
-    } finally {
-      setFormBusy(false);
+      refresh();
+      invalidate('/api/admin/program-mappings', '/api/admin/lookup');
+    },
+    onError: (error) => setFormError(errorMessage(error, 'Failed to save')),
+  });
+  const formBusy = saveMutation.isPending;
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError('');
+    if ((addMap.countryIds.length > 0) !== !!addMap.typeId) {
+      setFormError('Select a program type together with the countries to map, or leave both empty');
+      return;
     }
+    saveMutation.mutate();
   };
 
-  const handleDelete = async (id: number) => {
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/admin/programs?id=${id}`, 'DELETE'),
+    onSuccess: refresh,
+    onError: () => window.toast.error('Failed to delete program'),
+  });
+
+  const handleDelete = (id: number) => {
     if (!confirm('Delete this program? Existing country mappings and fees will not be removed.')) return;
-    const res = await fetch(`/api/admin/programs?id=${id}`, { method: 'DELETE' });
-    if (res.ok) fetchServices();
-    else window.toast.error('Failed to delete program');
+    deleteMutation.mutate(id);
   };
 
-  const setBulkStatus = async (status: 0 | 1) => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch('/api/admin/programs', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, status }),
-        })
-      ));
+  const bulkMutation = useMutation({
+    mutationFn: ({ ids, status }: { ids: number[]; status?: 0 | 1 }) =>
+      Promise.allSettled(ids.map((id) =>
+        status === undefined
+          ? apiSend(`/api/admin/programs?id=${id}`, 'DELETE')
+          : apiSend('/api/admin/programs', 'PUT', { id, status }),
+      )),
+    onSettled: () => {
       clear();
-      fetchServices();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
+      refresh();
+    },
+  });
+  const bulkBusy = bulkMutation.isPending;
+  const setBulkStatus = (status: 0 | 1) => bulkMutation.mutate({ ids: [...selectedIds], status });
+  const handleBulkDelete = () => bulkMutation.mutate({ ids: [...selectedIds] });
 
-  const handleBulkDelete = async () => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch(`/api/admin/programs?id=${id}`, { method: 'DELETE' })
-      ));
-      clear();
-      fetchServices();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
+  const addMappingMutation = useMutation({
+    mutationFn: (vars: { programId: number; countryId: number; typeId: number }) =>
+      apiSend('/api/admin/program-mappings', 'POST', vars),
+    onSuccess: () => {
+      setMapForm({ countryId: '', typeId: '' });
+      invalidate('/api/admin/program-mappings');
+    },
+    onError: (error) => setMapError(errorMessage(error, 'Failed to add mapping')),
+  });
+  const mapBusy = addMappingMutation.isPending;
 
-  const handleAddMapping = async () => {
+  const handleAddMapping = () => {
     if (!mapForm.countryId || !mapForm.typeId || !mappingService) return;
     setMapError('');
-    setMapBusy(true);
-    try {
-      const res = await fetch('/api/admin/program-mappings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          programId: mappingService.id,
-          countryId: Number(mapForm.countryId),
-          typeId: Number(mapForm.typeId),
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.json();
-        setMapError(err.error || 'Failed to add mapping');
-        return;
-      }
-      const res2 = await fetch(`/api/admin/program-mappings?programId=${mappingService.id}`);
-      const data = await res2.json();
-      setMappings(data.data || []);
-      setMapForm({ countryId: '', typeId: '' });
-    } catch {
-      setMapError('Network error');
-    } finally {
-      setMapBusy(false);
-    }
+    addMappingMutation.mutate({
+      programId: mappingService.id,
+      countryId: Number(mapForm.countryId),
+      typeId: Number(mapForm.typeId),
+    });
   };
 
-  const handleRemoveMapping = async (id: number) => {
-    const res = await fetch(`/api/admin/program-mappings?id=${id}`, { method: 'DELETE' });
-    if (res.ok) setMappings(prev => prev.filter(m => m.id !== id));
-  };
+  const removeMappingMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/admin/program-mappings?id=${id}`, 'DELETE'),
+    onSuccess: () => invalidate('/api/admin/program-mappings'),
+  });
+  const handleRemoveMapping = (id: number) => removeMappingMutation.mutate(id);
 
   return (
     <div className="space-y-6">
@@ -301,7 +240,7 @@ export default function ProgramsManagement() {
           <p className="text-gray-600 mt-1">Manage programs and their country / type mappings</p>
         </div>
         <div className="flex gap-3">
-          <button onClick={fetchServices}
+          <button onClick={refresh}
             className="px-4 py-2 border border-gray-300 rounded-lg text-sm hover:bg-gray-50 transition-colors">
             Refresh
           </button>
@@ -324,7 +263,7 @@ export default function ProgramsManagement() {
           />
           <SearchableSelect
             value={statusFilter}
-            onChange={e => { setStatusFilter(e.target.value); setPagination(p => ({ ...p, page: 1 })); }}
+            onChange={e => setStatusFilter(e.target.value)}
             className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
           >
             <option value="">All Status</option>
@@ -337,9 +276,7 @@ export default function ProgramsManagement() {
       {/* Table */}
       <div className="bg-white rounded-lg shadow overflow-hidden">
         {loading ? (
-          <div className="flex justify-center py-12">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-          </div>
+          <TableSkeleton rows={6} columns={5} toolbar={false} label="Loading programs" />
         ) : (
           <div className="p-4">
             <div className="mb-3 flex items-center gap-2 text-sm text-gray-600">
@@ -420,7 +357,7 @@ export default function ProgramsManagement() {
             Show
             <SearchableSelect
               value={pagination.limit}
-              onChange={e => setPagination(p => ({ ...p, limit: Number(e.target.value), page: 1 }))}
+              onChange={e => setLimit(Number(e.target.value))}
               className="border border-gray-300 rounded px-2 py-1"
             >
               {[10, 25, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}
@@ -429,13 +366,13 @@ export default function ProgramsManagement() {
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setPagination(p => ({ ...p, page: Math.max(1, p.page - 1) }))}
+              onClick={() => setPage(p => Math.max(1, p - 1))}
               disabled={pagination.page === 1}
               className="px-3 py-1 border border-gray-300 rounded disabled:opacity-40 hover:bg-gray-50"
             >Previous</button>
             <span>Page {pagination.page} of {pagination.totalPages || 1}</span>
             <button
-              onClick={() => setPagination(p => ({ ...p, page: Math.min(p.totalPages, p.page + 1) }))}
+              onClick={() => setPage(p => Math.min(pagination.totalPages, p + 1))}
               disabled={pagination.page >= pagination.totalPages}
               className="px-3 py-1 border border-gray-300 rounded disabled:opacity-40 hover:bg-gray-50"
             >Next</button>
@@ -600,9 +537,7 @@ export default function ProgramsManagement() {
             {/* Existing mappings list */}
             <div className="flex-1 overflow-auto mb-4 border border-gray-200 rounded-lg">
               {mappingLoading ? (
-                <div className="flex justify-center py-8">
-                  <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-blue-600" />
-                </div>
+                <PanelLoader label="Loading mappings" />
               ) : mappings.length === 0 ? (
                 <div className="py-10 text-center text-gray-400 text-sm">
                   No mappings yet. Add one below.

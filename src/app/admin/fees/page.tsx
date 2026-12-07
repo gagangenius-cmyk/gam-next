@@ -1,7 +1,11 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import type { CrmFeeAttributes } from '@/models/CrmFee';
@@ -21,80 +25,37 @@ interface LookupData {
 export default function FeesManagement() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [fees, setFees] = useState<CrmFeeAttributes[]>([]);
-  const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearch = useDebounce(searchTerm, 500);
   const [selectedFee, setSelectedFee] = useState<CrmFeeAttributes | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
-  const [lookup, setLookup] = useState<LookupData>({ programs: [], countries: [], programTypes: [], branches: [], currencies: [] });
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 0
-  });
+  const limit = 10;
   const [filters, setFilters] = useState({
     status: '',
     service: '',
     country: '',
     branch: ''
   });
+  const [page, setPage] = usePageReset([debouncedSearch, filters]);
 
-  // Load lookup data once
-  useEffect(() => {
-    fetch('/api/admin/lookup')
-      .then(r => r.json())
-      .then(d => setLookup(prev => ({ ...prev, ...d })))
-      .catch(() => {});
-  }, []);
+  // Lookup data (programs, countries, branches...) is cached and shared.
+  const lookupQuery = useApiQuery<Partial<LookupData>>('/api/admin/lookup', { staleTime: 5 * 60_000 });
+  const lookup = useMemo<LookupData>(
+    () => ({ programs: [], countries: [], programTypes: [], branches: [], currencies: [], ...lookupQuery.data }),
+    [lookupQuery.data],
+  );
 
-  useEffect(() => {
-    fetchFees();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pagination.page, pagination.limit, filters.status, filters.service, filters.country, filters.branch]);
-
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      if (pagination.page === 1) {
-        fetchFees();
-      } else {
-        setPagination(prev => ({ ...prev, page: 1 }));
-      }
-    }, 500);
-    return () => clearTimeout(timeoutId);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchTerm]);
-
-  const fetchFees = async () => {
-    try {
-      setLoading(true);
-      const params = new URLSearchParams({
-        page: pagination.page.toString(),
-        limit: pagination.limit.toString(),
-        ...(searchTerm && { search: searchTerm }),
-        ...(filters.status !== '' && { status: filters.status }),
-        ...(filters.service !== '' && { service: filters.service }),
-        ...(filters.country !== '' && { country: filters.country }),
-        ...(filters.branch !== '' && { branch: filters.branch })
-      });
-
-      const response = await fetch(`/api/admin/fees?${params}`);
-      const data = await response.json();
-
-      if (response.ok) {
-        setFees(data.data);
-        setPagination(data.pagination);
-      } else {
-        console.error('Error fetching fees:', data.error);
-      }
-    } catch (error) {
-      console.error('Error fetching fees:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const feesQuery = useApiQuery<{ data: CrmFeeAttributes[]; pagination: { total: number; totalPages: number } }>(
+    withParams('/api/admin/fees', { page, limit, search: debouncedSearch, ...filters }),
+    { keepPrevious: true },
+  );
+  const fees = useMemo(() => feesQuery.data?.data ?? [], [feesQuery.data]);
+  const pagination = { page, limit, total: feesQuery.data?.pagination?.total ?? 0, totalPages: feesQuery.data?.pagination?.totalPages ?? 0 };
+  const loading = feesQuery.isPending;
+  const invalidate = useInvalidateApi();
+  const refresh = () => invalidate('/api/admin/fees');
 
   const handleViewFee = (fee: CrmFeeAttributes) => {
     setSelectedFee(fee);
@@ -106,64 +67,40 @@ export default function FeesManagement() {
     setShowEditModal(true);
   };
 
-  const handleDeleteFee = async (id: number) => {
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/admin/fees?id=${id}`, 'DELETE'),
+    onSuccess: refresh,
+    onError: (error) => window.toast.error('Error deleting fee: ' + errorMessage(error)),
+  });
+
+  const handleDeleteFee = (id: number) => {
     if (!confirm('Are you sure you want to delete this fee? This action cannot be undone.')) {
       return;
     }
-    try {
-      const response = await fetch(`/api/admin/fees?id=${id}`, { method: 'DELETE' });
-      if (response.ok) {
-        fetchFees();
-      } else {
-        const error = await response.json();
-        window.toast.error('Error deleting fee: ' + error.error);
-      }
-    } catch (error) {
-      console.error('Error deleting fee:', error);
-      window.toast.error('Error deleting fee');
-    }
+    deleteMutation.mutate(id);
   };
 
-  const handleAddFee = async (feeData: FeeFormValues) => {
-    try {
-      const response = await fetch('/api/admin/fees', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(feeData),
-      });
-      if (response.ok) {
-        setShowAddModal(false);
-        fetchFees();
-      } else {
-        const error = await response.json();
-        window.toast.error('Error adding fee: ' + error.error);
-      }
-    } catch (error) {
-      console.error('Error adding fee:', error);
-      window.toast.error('Error adding fee');
-    }
-  };
-
-  const handleUpdateFee = async (feeData: FeeFormValues) => {
-    if (!selectedFee) return;
-    try {
-      const response = await fetch('/api/admin/fees', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: selectedFee.id, ...feeData }),
-      });
-      if (response.ok) {
+  const saveMutation = useMutation({
+    mutationFn: (feeData: FeeFormValues & { id?: number }) =>
+      apiSend('/api/admin/fees', feeData.id ? 'PUT' : 'POST', feeData),
+    onSuccess: (_data, feeData) => {
+      if (feeData.id) {
         setShowEditModal(false);
         setSelectedFee(null);
-        fetchFees();
       } else {
-        const error = await response.json();
-        window.toast.error('Error updating fee: ' + error.error);
+        setShowAddModal(false);
       }
-    } catch (error) {
-      console.error('Error updating fee:', error);
-      window.toast.error('Error updating fee');
-    }
+      refresh();
+    },
+    onError: (error, feeData) =>
+      window.toast.error(`Error ${feeData.id ? 'updating' : 'adding'} fee: ` + errorMessage(error)),
+  });
+
+  const handleAddFee = (feeData: FeeFormValues) => saveMutation.mutate(feeData);
+
+  const handleUpdateFee = (feeData: FeeFormValues) => {
+    if (!selectedFee) return;
+    saveMutation.mutate({ id: selectedFee.id, ...feeData });
   };
 
   const getStatusColor = (status: number) =>
@@ -198,11 +135,7 @@ export default function FeesManagement() {
   );
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading fees" />;
   }
 
   return (
@@ -343,13 +276,13 @@ export default function FeesManagement() {
           </div>
           <div className="flex items-center space-x-2">
             <button
-              onClick={() => setPagination(prev => ({ ...prev, page: Math.max(1, prev.page - 1) }))}
+              onClick={() => setPage(p => Math.max(1, p - 1))}
               disabled={pagination.page === 1}
               className="px-3 py-1 border border-gray-300 rounded-md text-sm disabled:opacity-50"
             >Previous</button>
             <span className="px-3 py-1 text-sm">Page {pagination.page} of {pagination.totalPages}</span>
             <button
-              onClick={() => setPagination(prev => ({ ...prev, page: Math.min(prev.totalPages, prev.page + 1) }))}
+              onClick={() => setPage(p => Math.min(pagination.totalPages, p + 1))}
               disabled={pagination.page === pagination.totalPages}
               className="px-3 py-1 border border-gray-300 rounded-md text-sm disabled:opacity-50"
             >Next</button>

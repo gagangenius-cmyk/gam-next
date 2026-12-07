@@ -13,6 +13,7 @@ export async function apiClient<T>(input: RequestInfo | URL, init?: RequestInit)
   const payload = await response.json().catch(() => null) as {
     error?: string;
     detail?: string;
+    message?: string;
     errors?: unknown[];
   } | null;
   const validationErrors = Array.isArray(payload?.errors)
@@ -20,7 +21,7 @@ export async function apiClient<T>(input: RequestInfo | URL, init?: RequestInit)
     : '';
   if (!response.ok) {
     throw new ApiRequestError(
-      payload?.error || payload?.detail || validationErrors || 'Request failed',
+      payload?.error || payload?.detail || payload?.message || validationErrors || 'Request failed',
       response.status,
       payload,
     );

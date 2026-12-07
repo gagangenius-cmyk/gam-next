@@ -1,7 +1,11 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import type { CrmRegion } from '@/models/CrmRegion';
@@ -15,7 +19,25 @@ import { Eye, Pencil, Trash2 } from 'lucide-react';
 export default function RegionsManagement() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [regions, setRegions] = useState<CrmRegionAttributes[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearch = useDebounce(searchTerm, 500);
+  const [selectedRegion, setSelectedRegion] = useState<CrmRegionAttributes | null>(null);
+  const [showModal, setShowModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const limit = 10;
+  const [filters, setFilters] = useState({
+    status: ''
+  });
+  const [page, setPage] = usePageReset([debouncedSearch, filters.status]);
+
+  const listQuery = useApiQuery<{ data: CrmRegionAttributes[]; pagination: { total: number; totalPages: number } }>(
+    withParams('/api/admin/regions', { page, limit, search: debouncedSearch, status: filters.status }),
+    { keepPrevious: true },
+  );
+  const regions = useMemo(() => listQuery.data?.data ?? [], [listQuery.data]);
+  const pagination = { page, limit, total: listQuery.data?.pagination?.total ?? 0, totalPages: listQuery.data?.pagination?.totalPages ?? 0 };
+  const loading = listQuery.isPending;
   const { sorted: sortedRegions, sortKey: regionSortKey, sortDirection: regionSortDirection, toggleSort: toggleRegionSort } = useSortableData(
     regions,
     {
@@ -23,187 +45,76 @@ export default function RegionsManagement() {
       status: (r) => r.status,
     },
   );
-  const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedRegion, setSelectedRegion] = useState<CrmRegionAttributes | null>(null);
-  const [showModal, setShowModal] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 0
-  });
-  const [filters, setFilters] = useState({
-    status: ''
-  });
   const { selectedIds, toggleOne, toggleAll, clear, isSelected, allSelected } = useBulkSelection(regions);
-  const [bulkBusy, setBulkBusy] = useState(false);
+  const invalidate = useInvalidateApi();
+  const refresh = () => invalidate('/api/admin/regions');
 
-  useEffect(() => {
-    fetchRegions();
-  }, [pagination.page, pagination.limit, filters.status]);
-
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      if (pagination.page === 1) {
-        fetchRegions();
-      } else {
-        setPagination(prev => ({ ...prev, page: 1 }));
-      }
-    }, 500); // Debounce search
-
-    return () => clearTimeout(timeoutId);
-  }, [searchTerm]);
-
-  const fetchRegions = async () => {
-    try {
-      setLoading(true);
-      const params = new URLSearchParams({
-        page: pagination.page.toString(),
-        limit: pagination.limit.toString(),
-        ...(searchTerm && { search: searchTerm }),
-        ...(filters.status !== '' && { status: filters.status })
-      });
-
-      const response = await fetch(`/api/admin/regions?${params}`);
-      const data = await response.json();
-
-      if (response.ok) {
-        setRegions(data.data);
-        setPagination(data.pagination);
-      } else {
-        console.error('Error fetching regions:', data.error);
-      }
-    } catch (error) {
-      console.error('Error fetching regions:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleViewRegion = (region: CrmRegionAttributes) => {
-    setSelectedRegion(region);
+  const handleViewRegion = (item: CrmRegionAttributes) => {
+    setSelectedRegion(item);
     setShowModal(true);
   };
 
-  const handleEditRegion = (region: CrmRegionAttributes) => {
-    setSelectedRegion(region);
+  const handleEditRegion = (item: CrmRegionAttributes) => {
+    setSelectedRegion(item);
     setShowEditModal(true);
   };
 
-  const handleDeleteRegion = async (id: number) => {
-    if (!confirm('Are you sure you want to delete this region? This may affect associated branches.')) {
-      return;
-    }
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/admin/regions?id=${id}`, 'DELETE'),
+    onSuccess: refresh,
+    onError: (error) => window.toast.error('Error deleting region: ' + errorMessage(error)),
+  });
 
-    try {
-      const response = await fetch(`/api/admin/regions?id=${id}`, {
-        method: 'DELETE',
-      });
-
-      if (response.ok) {
-        fetchRegions();
-      } else {
-        const error = await response.json();
-        window.toast.error('Error deleting region: ' + error.error);
-      }
-    } catch (error) {
-      console.error('Error deleting region:', error);
-      window.toast.error('Error deleting region');
-    }
+  const handleDeleteRegion = (id: number) => {
+    if (!confirm('Are you sure you want to delete this region? This may affect associated branches.')) return;
+    deleteMutation.mutate(id);
   };
 
-  const handleAddRegion = async (regionData: Partial<CrmRegionAttributes>) => {
-    try {
-      const response = await fetch('/api/admin/regions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(regionData),
-      });
-
-      if (response.ok) {
-        setShowAddModal(false);
-        fetchRegions();
-      } else {
-        const error = await response.json();
-        window.toast.error('Error adding region: ' + error.error);
-      }
-    } catch (error) {
-      console.error('Error adding region:', error);
-      window.toast.error('Error adding region');
-    }
-  };
-
-  const handleUpdateRegion = async (regionData: Partial<CrmRegionAttributes>) => {
-    if (!selectedRegion) return;
-
-    try {
-      const response = await fetch('/api/admin/regions', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ id: selectedRegion.id, ...regionData }),
-      });
-
-      if (response.ok) {
+  const saveMutation = useMutation({
+    mutationFn: (item: Partial<CrmRegionAttributes>) =>
+      item.id ? apiSend('/api/admin/regions', 'PUT', item) : apiSend('/api/admin/regions', 'POST', item),
+    onSuccess: (_data, item) => {
+      if (item.id) {
         setShowEditModal(false);
         setSelectedRegion(null);
-        fetchRegions();
       } else {
-        const error = await response.json();
-        window.toast.error('Error updating region: ' + error.error);
+        setShowAddModal(false);
       }
-    } catch (error) {
-      console.error('Error updating region:', error);
-      window.toast.error('Error updating region');
-    }
+      refresh();
+    },
+    onError: (error, item) =>
+      window.toast.error(`Error ${item.id ? 'updating' : 'adding'} region: ` + errorMessage(error)),
+  });
+
+  const handleAddRegion = (item: Partial<CrmRegionAttributes>) => saveMutation.mutate(item);
+
+  const handleUpdateRegion = (item: Partial<CrmRegionAttributes>) => {
+    if (!selectedRegion) return;
+    saveMutation.mutate({ ...item, id: selectedRegion.id });
   };
+
+  const bulkMutation = useMutation({
+    mutationFn: ({ ids, status }: { ids: number[]; status?: 0 | 1 }) =>
+      Promise.allSettled(ids.map((id) =>
+        status === undefined
+          ? apiSend(`/api/admin/regions?id=${id}`, 'DELETE')
+          : apiSend('/api/admin/regions', 'PUT', { id, status }),
+      )),
+    onSettled: () => {
+      clear();
+      refresh();
+    },
+  });
+  const bulkBusy = bulkMutation.isPending;
+  const setBulkStatus = (status: 0 | 1) => bulkMutation.mutate({ ids: [...selectedIds], status });
+  const handleBulkDelete = () => bulkMutation.mutate({ ids: [...selectedIds] });
 
   const getStatusColor = (status: number) => {
     return status === 1 ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800';
   };
 
-  const setBulkStatus = async (status: 0 | 1) => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch('/api/admin/regions', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, status }),
-        })
-      ));
-      clear();
-      fetchRegions();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
-
-  const handleBulkDelete = async () => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch(`/api/admin/regions?id=${id}`, { method: 'DELETE' })
-      ));
-      clear();
-      fetchRegions();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
-
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading" />;
   }
 
   return (
@@ -316,7 +227,7 @@ export default function RegionsManagement() {
           </div>
           <div className="flex items-center space-x-2">
             <button
-              onClick={() => setPagination(prev => ({ ...prev, page: Math.max(1, prev.page - 1) }))}
+              onClick={() => setPage(p => Math.max(1, p - 1))}
               disabled={pagination.page === 1}
               className="px-3 py-1 border border-gray-300 rounded-md text-sm disabled:opacity-50"
             >
@@ -326,7 +237,7 @@ export default function RegionsManagement() {
               Page {pagination.page} of {pagination.totalPages}
             </span>
             <button
-              onClick={() => setPagination(prev => ({ ...prev, page: Math.min(prev.totalPages, prev.page + 1) }))}
+              onClick={() => setPage(p => Math.min(pagination.totalPages, p + 1))}
               disabled={pagination.page === pagination.totalPages}
               className="px-3 py-1 border border-gray-300 rounded-md text-sm disabled:opacity-50"
             >

@@ -1,7 +1,11 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import type { CrmCountryProces } from '@/models/CrmCountryProces';
@@ -15,7 +19,25 @@ import { Eye, Pencil, Trash2 } from 'lucide-react';
 export default function CountriesManagement() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [countries, setCountries] = useState<CrmCountryProcesAttributes[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearch = useDebounce(searchTerm, 500);
+  const [selectedCountry, setSelectedCountry] = useState<CrmCountryProcesAttributes | null>(null);
+  const [showModal, setShowModal] = useState(false);
+  const [showEditModal, setShowEditModal] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const limit = 10;
+  const [filters, setFilters] = useState({
+    status: ''
+  });
+  const [page, setPage] = usePageReset([debouncedSearch, filters.status]);
+
+  const countriesQuery = useApiQuery<{ data: CrmCountryProcesAttributes[]; pagination: { page: number; limit: number; total: number; totalPages: number } }>(
+    withParams('/api/admin/countries', { page, limit, search: debouncedSearch, status: filters.status }),
+    { keepPrevious: true },
+  );
+  const countries = useMemo(() => countriesQuery.data?.data ?? [], [countriesQuery.data]);
+  const pagination = { page, limit, total: countriesQuery.data?.pagination.total ?? 0, totalPages: countriesQuery.data?.pagination.totalPages ?? 0 };
+  const loading = countriesQuery.isPending;
   const { sorted: sortedCountries, sortKey: countrySortKey, sortDirection: countrySortDirection, toggleSort: toggleCountrySort } = useSortableData(
     countries,
     {
@@ -24,65 +46,9 @@ export default function CountriesManagement() {
       status: (c) => c.status,
     },
   );
-  const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedCountry, setSelectedCountry] = useState<CrmCountryProcesAttributes | null>(null);
-  const [showModal, setShowModal] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: 10,
-    total: 0,
-    totalPages: 0
-  });
-  const [filters, setFilters] = useState({
-    status: ''
-  });
   const { selectedIds, toggleOne, toggleAll, clear, isSelected, allSelected } = useBulkSelection(countries);
-  const [bulkBusy, setBulkBusy] = useState(false);
-
-  useEffect(() => {
-    fetchCountries();
-  }, [pagination.page, pagination.limit, filters.status]);
-
-  useEffect(() => {
-    const timeoutId = setTimeout(() => {
-      if (pagination.page === 1) {
-        fetchCountries();
-      } else {
-        setPagination(prev => ({ ...prev, page: 1 }));
-      }
-    }, 500); // Debounce search
-
-    return () => clearTimeout(timeoutId);
-  }, [searchTerm]);
-
-  const fetchCountries = async () => {
-    try {
-      setLoading(true);
-      const params = new URLSearchParams({
-        page: pagination.page.toString(),
-        limit: pagination.limit.toString(),
-        ...(searchTerm && { search: searchTerm }),
-        ...(filters.status !== '' && { status: filters.status })
-      });
-
-      const response = await fetch(`/api/admin/countries?${params}`);
-      const data = await response.json();
-
-      if (response.ok) {
-        setCountries(data.data);
-        setPagination(data.pagination);
-      } else {
-        console.error('Error fetching countries:', data.error);
-      }
-    } catch (error) {
-      console.error('Error fetching countries:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const invalidate = useInvalidateApi();
+  const refresh = () => invalidate('/api/admin/countries');
 
   const handleViewCountry = (country: CrmCountryProcesAttributes) => {
     setSelectedCountry(country);
@@ -94,117 +60,68 @@ export default function CountriesManagement() {
     setShowEditModal(true);
   };
 
-  const handleDeleteCountry = async (id: number) => {
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/admin/countries?id=${id}`, 'DELETE'),
+    onSuccess: refresh,
+    onError: (error) => window.toast.error('Error deleting country: ' + errorMessage(error)),
+  });
+
+  const handleDeleteCountry = (id: number) => {
     if (!confirm('Are you sure you want to delete this country? This may affect associated branches and fees.')) {
       return;
     }
-
-    try {
-      const response = await fetch(`/api/admin/countries?id=${id}`, {
-        method: 'DELETE',
-      });
-
-      if (response.ok) {
-        fetchCountries();
-      } else {
-        const error = await response.json();
-        window.toast.error('Error deleting country: ' + error.error);
-      }
-    } catch (error) {
-      console.error('Error deleting country:', error);
-      window.toast.error('Error deleting country');
-    }
+    deleteMutation.mutate(id);
   };
 
-  const handleAddCountry = async (countryData: Partial<CrmCountryProcesAttributes>) => {
-    try {
-      const response = await fetch('/api/admin/countries', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(countryData),
-      });
-
-      if (response.ok) {
-        setShowAddModal(false);
-        fetchCountries();
-      } else {
-        const error = await response.json();
-        window.toast.error('Error adding country: ' + error.error);
-      }
-    } catch (error) {
-      console.error('Error adding country:', error);
-      window.toast.error('Error adding country');
-    }
-  };
-
-  const handleUpdateCountry = async (countryData: Partial<CrmCountryProcesAttributes>) => {
-    if (!selectedCountry) return;
-
-    try {
-      const response = await fetch('/api/admin/countries', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ id: selectedCountry.id, ...countryData }),
-      });
-
-      if (response.ok) {
+  const saveMutation = useMutation({
+    mutationFn: (countryData: Partial<CrmCountryProcesAttributes>) =>
+      countryData.id
+        ? apiSend('/api/admin/countries', 'PUT', countryData)
+        : apiSend('/api/admin/countries', 'POST', countryData),
+    onSuccess: (_data, countryData) => {
+      if (countryData.id) {
         setShowEditModal(false);
         setSelectedCountry(null);
-        fetchCountries();
       } else {
-        const error = await response.json();
-        window.toast.error('Error updating country: ' + error.error);
+        setShowAddModal(false);
       }
-    } catch (error) {
-      console.error('Error updating country:', error);
-      window.toast.error('Error updating country');
-    }
+      refresh();
+    },
+    onError: (error, countryData) =>
+      window.toast.error(`Error ${countryData.id ? 'updating' : 'adding'} country: ` + errorMessage(error)),
+  });
+
+  const handleAddCountry = (countryData: Partial<CrmCountryProcesAttributes>) => {
+    saveMutation.mutate(countryData);
   };
+
+  const handleUpdateCountry = (countryData: Partial<CrmCountryProcesAttributes>) => {
+    if (!selectedCountry) return;
+    saveMutation.mutate({ id: selectedCountry.id, ...countryData });
+  };
+
+  const bulkMutation = useMutation({
+    mutationFn: ({ ids, status }: { ids: number[]; status?: 0 | 1 }) =>
+      Promise.allSettled(ids.map((id) =>
+        status === undefined
+          ? apiSend(`/api/admin/countries?id=${id}`, 'DELETE')
+          : apiSend('/api/admin/countries', 'PUT', { id, status }),
+      )),
+    onSettled: () => {
+      clear();
+      refresh();
+    },
+  });
+  const bulkBusy = bulkMutation.isPending;
+  const setBulkStatus = (status: 0 | 1) => bulkMutation.mutate({ ids: [...selectedIds], status });
+  const handleBulkDelete = () => bulkMutation.mutate({ ids: [...selectedIds] });
 
   const getStatusColor = (status: number) => {
     return status === 1 ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800';
   };
 
-  const setBulkStatus = async (status: 0 | 1) => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch('/api/admin/countries', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, status }),
-        })
-      ));
-      clear();
-      fetchCountries();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
-
-  const handleBulkDelete = async () => {
-    setBulkBusy(true);
-    try {
-      await Promise.all([...selectedIds].map((id) =>
-        fetch(`/api/admin/countries?id=${id}`, { method: 'DELETE' })
-      ));
-      clear();
-      fetchCountries();
-    } finally {
-      setBulkBusy(false);
-    }
-  };
-
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading countries" />;
   }
 
   return (
@@ -319,7 +236,7 @@ export default function CountriesManagement() {
           </div>
           <div className="flex items-center space-x-2">
             <button
-              onClick={() => setPagination(prev => ({ ...prev, page: Math.max(1, prev.page - 1) }))}
+              onClick={() => setPage(p => Math.max(1, p - 1))}
               disabled={pagination.page === 1}
               className="px-3 py-1 border border-gray-300 rounded-md text-sm disabled:opacity-50"
             >
@@ -329,7 +246,7 @@ export default function CountriesManagement() {
               Page {pagination.page} of {pagination.totalPages}
             </span>
             <button
-              onClick={() => setPagination(prev => ({ ...prev, page: Math.min(prev.totalPages, prev.page + 1) }))}
+              onClick={() => setPage(p => Math.min(pagination.totalPages, p + 1))}
               disabled={pagination.page === pagination.totalPages}
               className="px-3 py-1 border border-gray-300 rounded-md text-sm disabled:opacity-50"
             >

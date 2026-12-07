@@ -93,6 +93,22 @@ export function missingScopes(granted: string[], required: string[] = REQUIRED_P
   return required.filter((s) => !have.has(s));
 }
 
+const REFERENCE_FIELDS: Record<string, { payloadKey: string; label: string }> = {
+  'country interest': { payloadKey: 'DestinationCountry', label: 'Destination (unmatched)' },
+  'market source': { payloadKey: 'LeadSource', label: 'Lead source (unmatched)' },
+};
+
+/**
+ * The CRM refused a picklist value it does not know ("No matching country interest
+ * found for "yes_""). Returns which payload field to drop and how to label the
+ * original answer when it is kept in AdditionalInfo instead.
+ */
+export function parseReferenceError(message: string | null | undefined): { payloadKey: string; label: string; value: string } | null {
+  const m = /No matching (country interest|market source) found for "([\s\S]*)"/.exec(message ?? '');
+  if (!m) return null;
+  return { ...REFERENCE_FIELDS[m[1]], value: m[2] };
+}
+
 /** MySQL rejected text the latin1 CRM columns cannot hold (non-Latin names, emoji, typographic punctuation). */
 export function isCharsetError(message: string | null | undefined): boolean {
   return /collation|Incorrect string value|character set/i.test(message ?? '');

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { suggestMappingsForForm } from '@/lib/meta/auto-map';
+import { suggestMappingsForForm, suggestCrmField } from '@/lib/meta/auto-map';
 import { buildCrmPayload } from '@/lib/meta/mapping-engine';
 import type { MetaLeadParsed } from '@/lib/meta/types';
 
@@ -46,5 +46,27 @@ describe('buildCrmPayload extras', () => {
     expect(p.AdditionalInfo).toBe('favourite colour: blue');
     expect(p.CampaignName).toBe('Camp Y');
     expect(p.FormName).toBe('Form X');
+  });
+});
+
+describe('suggestCrmField - questions whose answers are not field values', () => {
+  // Real questions from the Go Abroad Migration forms that used to be mapped to
+  // DestinationCountry, so answers like "yes_" / "within_6_months" were rejected.
+  it.each([
+    'are_you_a_qualified_teacher_interested_in_exploring_migration_to_australia?',
+    'when_are_you_planning_to_migrate_to_australia?',
+    'do_you_currently_work_in_an_it_related_profession?',
+    '_are_you_planning_to_migrate_within_the_next_12_months?',
+    'how_many_years_of_work_experience_do_you_have?',
+    'when_are_you_generally_available_for_an_office_consultation?',
+  ])('does not map %s', (key) => {
+    expect(suggestCrmField({ key, type: 'CUSTOM' })).toBeNull();
+  });
+
+  it('still maps real destination / residence questions', () => {
+    expect(suggestCrmField({ key: 'preferred_destination', type: 'CUSTOM' })).toBe('DestinationCountry');
+    expect(suggestCrmField({ key: 'which_country_are_you_interested_in?', type: 'CUSTOM' })).toBe('DestinationCountry');
+    expect(suggestCrmField({ key: 'preferred_country_of_study', type: 'CUSTOM' })).toBe('DestinationCountry');
+    expect(suggestCrmField({ key: 'country_of_residence', type: 'CUSTOM' })).toBe('ResidentCountry');
   });
 });

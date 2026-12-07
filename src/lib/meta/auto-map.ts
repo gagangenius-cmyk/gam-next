@@ -26,7 +26,7 @@ const STANDARD_TYPE_TO_CRM: Record<string, string | null> = {
 // Order matters: most specific first ("country you want to move to" must win
 // over the generic "country" residence rule).
 const LABEL_RULES: Array<[RegExp, string]> = [
-  [/destination|move[_ ]to|migrat\w*[_ ]to|settle[_ ]in|study[_ ]in|work[_ ]in|country[_ ]of[_ ]interest|interested[_ ]country|which[_ ]country.*(want|interest|apply|prefer)/, 'DestinationCountry'],
+  [/destination|preferred[_ ]country|country[_ ]of[_ ]study|move[_ ]to|migrat\w*[_ ]to|settle[_ ]in|study[_ ]in|work[_ ]in|country[_ ]of[_ ]interest|interested[_ ]country|which[_ ]country.*(want|interest|apply|prefer)/, 'DestinationCountry'],
   [/\bage\b|age[_ ]?range|how[_ ]old/, 'AgeRange'],
   [/educat|qualif|degree|highest[_ ]level|graduat/, 'Education'],
   [/branch|nearest[_ ]office|preferred[_ ]office|office[_ ]location/, 'Branch'],
@@ -34,11 +34,27 @@ const LABEL_RULES: Array<[RegExp, string]> = [
   [/visa|immigra|program|service|looking[_ ]for|interested[_ ]in|purpose|\bpr\b|permanent|sponsor/, 'ImmigrationType'],
 ];
 
+// Questions whose answer is never a value for a CRM picklist field: yes/no
+// ("are you a teacher interested in migrating to Australia?"), timing ("when are
+// you planning to migrate...") and experience questions. Keyword rules would
+// otherwise send answers like "yes_" or "within_6_months" to DestinationCountry,
+// where the CRM rejects them. Such answers still reach the lead via AdditionalInfo.
+// Word boundaries are "not a letter" rather than \b: Meta keys join words with
+// "_", which \b treats as part of a word.
+const NOT_A_FIELD_VALUE = [
+  /^[^a-z]*(are|do|does|did|have|has|is|will|would|can|could|should)[_ ]you(?![a-z])/,
+  /(?<![a-z])(when|timeline|months?)(?![a-z])|how[_ ]soon|time[_ ]?frame|within[_ ]the[_ ]next|how[_ ]many[_ ]years|years[_ ]of/,
+];
+
 export function suggestCrmField(q: MetaFormQuestion): string | null {
   const type = (q.type || '').toUpperCase();
   if (type in STANDARD_TYPE_TO_CRM) return STANDARD_TYPE_TO_CRM[type];
 
-  const text = `${q.key} ${q.label ?? ''}`.toLowerCase();
+  const key = (q.key || '').toLowerCase();
+  const label = (q.label ?? '').toLowerCase();
+  if (NOT_A_FIELD_VALUE.some((re) => re.test(key) || re.test(label))) return null;
+
+  const text = `${key} ${label}`;
   for (const [pattern, crmField] of LABEL_RULES) {
     if (pattern.test(text)) return crmField;
   }

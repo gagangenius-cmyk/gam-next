@@ -8,6 +8,7 @@ import {
   isCharsetError,
   isTokenError,
   missingScopes,
+  parseReferenceError,
   toLatin1Safe,
   planTokenAction,
   tokenUsableUntil,
@@ -108,6 +109,19 @@ describe('toLatin1Safe / isCharsetError', () => {
     expect(isCharsetError("Incorrect string value: '\\xF0\\x9F\\x99\\x82' for column 'fname'")).toBe(true);
     expect(isCharsetError('Missing required lead fields')).toBe(false);
     expect(isCharsetError(null)).toBe(false);
+  });
+});
+
+describe('parseReferenceError', () => {
+  it('maps CRM picklist rejections to the payload field to drop', () => {
+    expect(parseReferenceError('No matching country interest found for "yes_"'))
+      .toEqual({ payloadKey: 'DestinationCountry', label: 'Destination (unmatched)', value: 'yes_' });
+    expect(parseReferenceError('No matching market source found for "Tiktok"'))
+      .toEqual({ payloadKey: 'LeadSource', label: 'Lead source (unmatched)', value: 'Tiktok' });
+  });
+  it('ignores other errors (service interest never blocks a lead)', () => {
+    expect(parseReferenceError('No matching service interest found for "x"')).toBeNull();
+    expect(parseReferenceError('Missing required lead fields')).toBeNull();
   });
 });
 

@@ -8,7 +8,7 @@ export default function PrivacyPage() {
   return (
     <main className="mx-auto max-w-3xl px-6 py-12 text-sm leading-7 text-gray-800">
       <h1 className="mb-2 text-3xl font-semibold">Privacy Policy</h1>
-      <p className="mb-8 text-gray-500">Go Abroad Migration CRM (navigatorcrm.online)</p>
+      <p className="mb-8 text-gray-500">Go Abroad Migration CRM (brgam.dev)</p>
 
       <h2 className="mt-6 text-lg font-semibold">Information we collect</h2>
       <p>

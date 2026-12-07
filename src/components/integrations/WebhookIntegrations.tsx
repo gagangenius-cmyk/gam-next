@@ -21,7 +21,7 @@ export default function WebhookIntegrations() {
     {
       platform: 'Facebook Lead Ads',
       enabled: true,
-      endpoint: 'https://your-domain.com/api/lead-intake',
+      endpoint: 'https://www.brgam.dev/api/lead-intake',
       secret: 'fb_webhook_secret_123',
       lastActivity: '2025-01-13 14:30:00',
       status: 'active',
@@ -30,7 +30,7 @@ export default function WebhookIntegrations() {
     {
       platform: 'Instagram',
       enabled: true,
-      endpoint: 'https://your-domain.com/api/lead-intake',
+      endpoint: 'https://www.brgam.dev/api/lead-intake',
       secret: 'ig_webhook_secret_456',
       lastActivity: '2025-01-13 12:15:00',
       status: 'active',
@@ -39,7 +39,7 @@ export default function WebhookIntegrations() {
     {
       platform: 'LinkedIn',
       enabled: false,
-      endpoint: 'https://your-domain.com/api/lead-intake',
+      endpoint: 'https://www.brgam.dev/api/lead-intake',
       secret: 'li_webhook_secret_789',
       lastActivity: '2025-01-10 09:45:00',
       status: 'inactive',
@@ -48,7 +48,7 @@ export default function WebhookIntegrations() {
     {
       platform: 'Website Form',
       enabled: true,
-      endpoint: 'https://your-domain.com/api/lead-intake',
+      endpoint: 'https://www.brgam.dev/api/lead-intake',
       secret: 'web_form_secret_012',
       lastActivity: '2025-01-13 15:22:00',
       status: 'active',

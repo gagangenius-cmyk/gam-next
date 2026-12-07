@@ -701,8 +701,8 @@ The {{companyName}} Team
       language: recipient.language || 'en',
       currentDate: new Date().toLocaleDateString(),
       currentTime: new Date().toLocaleTimeString(),
-      unsubscribeLink: `${process.env.APP_URL || ''}/unsubscribe?email=${recipient.email}`,
-      preferencesLink: `${process.env.APP_URL || ''}/preferences?email=${recipient.email}`,
+      unsubscribeLink: `${process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || ''}/unsubscribe?email=${recipient.email}`,
+      preferencesLink: `${process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || ''}/preferences?email=${recipient.email}`,
       // Campaign-specific variables
       campaignName: campaign?.name || '',
       campaignDescription: campaign?.description || ''

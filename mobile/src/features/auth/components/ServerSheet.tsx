@@ -65,7 +65,7 @@ export function ServerSheet({ visible, onClose }: ServerSheetProps) {
           textContentType="URL"
           returnKeyType="done"
           onSubmitEditing={save}
-          placeholder="https://navigatorcrm.online"
+          placeholder="https://www.brgam.dev"
           error={error}
           hint={API_BASE_URL ? `Build default: ${hostOf(API_BASE_URL)}` : 'This build has no default server'}
         />

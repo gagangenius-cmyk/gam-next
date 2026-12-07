@@ -81,7 +81,7 @@ Your app needs these permissions (request via App Review for production):
 
 ### 3. Configure Webhooks
 1. In your app dashboard go to **Webhooks → Page**
-2. Set Callback URL: `https://your-domain.com/api/webhooks/meta`
+2. Set Callback URL: `https://www.brgam.dev/api/webhooks/meta`
 3. Set Verify Token: the value you put in `META_WEBHOOK_VERIFY_TOKEN`
 4. Subscribe to the **`leadgen`** field
 5. Click **Verify and Save**
@@ -218,10 +218,10 @@ Vercel automatically sends requests from its cron infrastructure. Protect the en
 Add to system crontab:
 ```bash
 # Retry failed CRM deliveries every 5 minutes
-*/5 * * * * curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" https://your-domain.com/api/cron/meta-leads-retry >> /var/log/meta-retry.log 2>&1
+*/5 * * * * curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" https://www.brgam.dev/api/cron/meta-leads-retry >> /var/log/meta-retry.log 2>&1
 
 # Sync campaigns every 6 hours
-0 */6 * * * curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" https://your-domain.com/api/cron/meta-campaign-sync >> /var/log/meta-sync.log 2>&1
+0 */6 * * * curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" https://www.brgam.dev/api/cron/meta-campaign-sync >> /var/log/meta-sync.log 2>&1
 ```
 
 ## Local Development
@@ -308,7 +308,7 @@ curl -X POST http://localhost:3000/api/webhooks/meta \
 - [ ] Set `CRON_SECRET` in production
 - [ ] Set `META_LEADS_CRM_ENDPOINT` (or leave as default)
 - [ ] Deploy the application
-- [ ] Verify webhook URL is accessible: `GET https://your-domain.com/api/webhooks/meta?hub.mode=subscribe&hub.verify_token=YOUR_TOKEN&hub.challenge=test`
+- [ ] Verify webhook URL is accessible: `GET https://www.brgam.dev/api/webhooks/meta?hub.mode=subscribe&hub.verify_token=YOUR_TOKEN&hub.challenge=test`
 - [ ] Configure Meta Webhooks callback URL and verify token in Meta Developer Portal
 - [ ] Subscribe Facebook Page to `leadgen` field
 - [ ] Configure Page Access Token in `dm_meta_settings` or environment

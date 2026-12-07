@@ -8,7 +8,7 @@ export default function DataDeletionPage() {
   return (
     <main className="mx-auto max-w-3xl px-6 py-12 text-sm leading-7 text-gray-800">
       <h1 className="mb-2 text-3xl font-semibold">User Data Deletion</h1>
-      <p className="mb-8 text-gray-500">Go Abroad Migration CRM (navigatorcrm.online)</p>
+      <p className="mb-8 text-gray-500">Go Abroad Migration CRM (brgam.dev)</p>
 
       <p>
         If you submitted a Facebook/Instagram lead form or contacted us on WhatsApp and want your personal data

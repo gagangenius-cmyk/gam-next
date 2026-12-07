@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { QueryTypes } from 'sequelize';
 import { sequelize, connectDB } from '@/lib/sequelize';
 import { fetchCampaigns } from '@/lib/meta/graph-api';
+import { getMetaSyncConfig } from '@/lib/meta/sync';
 
 let dbReady = false;
 async function ensureDB() {
@@ -33,17 +34,15 @@ export async function POST(request: NextRequest) {
 
   await ensureDB();
 
-  const [settings] = await sequelize.query<{ ad_account_id: string; is_enabled: number }>(
-    `SELECT ad_account_id, is_enabled FROM crm_meta_settings WHERE id = 1 LIMIT 1`,
-    { type: QueryTypes.SELECT }
-  );
+  // Settings page value first, META_AD_ACCOUNT_ID env var as the fallback (same rule as the full sync).
+  const { enabled, adAccountId } = await getMetaSyncConfig();
 
-  if (!settings?.is_enabled || !settings?.ad_account_id) {
+  if (!enabled || !adAccountId) {
     return NextResponse.json({ skipped: true, reason: 'Integration disabled or ad account not configured' });
   }
 
   try {
-    const campaigns = await fetchCampaigns(settings.ad_account_id);
+    const campaigns = await fetchCampaigns(adAccountId);
     for (const c of campaigns) {
       const insight = c.insights?.data?.[0];
       await sequelize.query(

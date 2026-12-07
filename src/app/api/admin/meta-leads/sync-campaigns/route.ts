@@ -3,6 +3,7 @@ import { QueryTypes } from 'sequelize';
 import { sequelize, connectDB } from '@/lib/sequelize';
 import { verifyToken } from '@/lib/auth';
 import { fetchCampaigns } from '@/lib/meta/graph-api';
+import { getMetaSyncConfig } from '@/lib/meta/sync';
 
 let dbReady = false;
 async function ensureDB() {
@@ -19,18 +20,16 @@ export async function POST(request: NextRequest) {
 
   await ensureDB();
 
-  const [settings] = await sequelize.query<{ ad_account_id: string }>(
-    `SELECT ad_account_id FROM crm_meta_settings WHERE id = 1 LIMIT 1`,
-    { type: QueryTypes.SELECT }
-  );
+  // Settings page value first, META_AD_ACCOUNT_ID env var as the fallback (same rule as the full sync).
+  const { adAccountId } = await getMetaSyncConfig();
 
-  if (!settings?.ad_account_id) {
-    return NextResponse.json({ error: 'Ad Account ID is not configured in Meta settings' }, { status: 400 });
+  if (!adAccountId) {
+    return NextResponse.json({ error: 'Ad Account ID is not configured (set it in Meta settings or META_AD_ACCOUNT_ID)' }, { status: 400 });
   }
 
   let campaigns;
   try {
-    campaigns = await fetchCampaigns(settings.ad_account_id);
+    campaigns = await fetchCampaigns(adAccountId);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return NextResponse.json({ error: `Meta API error: ${msg}` }, { status: 502 });

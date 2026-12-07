@@ -22,7 +22,7 @@ One-time Meta setup (cannot be done from code):
 2. Meta app (`META_APP_ID`): add the **Facebook Login for Business** product, then create an
    **Embedded Signup configuration** (WhatsApp Embedded Signup, with *WhatsApp Business app
    onboarding / coexistence* enabled). Copy its **Configuration ID**.
-3. App settings -> Facebook Login -> add `https://navigatorcrm.online` to *Allowed domains for
+3. App settings -> Facebook Login -> add `https://www.brgam.dev` to *Allowed domains for
    the JavaScript SDK* and enable *Login with the JavaScript SDK*.
 4. The person who clicks the button needs a role on the Meta app (Admin/Developer/Tester) and
    full control of the WhatsApp Business account. While the app has standard access this may be
@@ -56,7 +56,7 @@ It is paid (e.g. 360dialog ~EUR 49/number/month) plus Meta's per-message fees.
 4. Set a long random value in Vercel: `WHATSAPP_PROVIDER_WEBHOOK_SECRET` (>= 16 chars),
    redeploy.
 5. In the provider's dashboard set the webhook URL to
-   `https://navigatorcrm.online/api/webhooks/whatsapp` and add a custom header
+   `https://www.brgam.dev/api/webhooks/whatsapp` and add a custom header
    `X-Webhook-Secret: <that secret>` (or `Authorization: Bearer <secret>`).
    The provider must forward Meta's native payload (`object: whatsapp_business_account`,
    including the `referral` block of Click-to-WhatsApp ads). Providers that re-shape the

@@ -52,7 +52,7 @@ type StoredDocument = {
 // files are only served back out through the signature-checked route at
 // src/app/api/generated-documents/[...path]/route.ts.
 const storageRoot = path.join(process.cwd(), 'private-storage', 'generated-documents');
-const publicBaseUrl = process.env.APP_URL || 'http://localhost:3000';
+const publicBaseUrl = process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
 const signingSecret = process.env.DOCUMENT_SIGNING_SECRET || process.env.JWT_SECRET || (
   process.env.NODE_ENV === 'production' ? '' : 'local-document-secret'
 );

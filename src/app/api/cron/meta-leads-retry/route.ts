@@ -20,7 +20,7 @@ async function ensureDB() {
  *   { "crons": [{ "path": "/api/cron/meta-leads-retry", "schedule": "* /5 * * * *" }] }
  *
  * VPS / PM2 cron (runs every 5 min):
- *   * /5 * * * * curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" https://your-domain/api/cron/meta-leads-retry
+ *   * /5 * * * * curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" https://www.brgam.dev/api/cron/meta-leads-retry
  */
 export async function POST(request: NextRequest) {
   const secret = process.env.CRON_SECRET;

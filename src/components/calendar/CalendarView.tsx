@@ -1,7 +1,8 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
+import { apiSend, errorMessage, useApiQuery, useInvalidateApi } from '@/lib/apiQuery';
 import { uploadFileToBlob } from '@/lib/uploadToBlob';
 import {
   Calendar as CalendarIcon,
@@ -53,10 +54,84 @@ interface EventFormData {
   images: File[];
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const toAppointmentEvent = (a: any): Event => {
+  const leadName = `${a.fname || ''} ${a.lname || ''}`.trim() || (a.leadid ? `Lead #${a.leadid}` : 'Walk-in');
+  const time = String(a.appointtime || '09:00').slice(0, 5);
+  let status: Event['status'] = 'scheduled';
+  if (Number(a.done) === 1) status = 'completed';
+  else if (Number(a.not_done) === 1) status = 'cancelled';
+  return {
+    id: `appt-${a.id}`,
+    title: `Appointment: ${leadName}`,
+    description: a.screenshot || '',
+    date: a.date || '',
+    startTime: time,
+    endTime: time,
+    location: a.branchName || '',
+    attendees: [leadName, a.counselorName || ''].filter(Boolean),
+    images: [],
+    type: 'appointment',
+    priority: 'medium',
+    status,
+    createdBy: a.counselorName || '',
+    createdAt: '',
+  };
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const toFollowUpEvent = (r: any): Event => {
+  const leadName = `${r.fname || ''} ${r.lname || ''}`.trim() || `Lead #${r.lead_id}`;
+  // reminder_date arrives as the stored wall-clock 'YYYY-MM-DD HH:MM:SS'. Read it
+  // as text: new Date() + toISOString() gave the UTC date but toTimeString() the
+  // local time, so evening/early-morning follow-ups landed on the wrong day.
+  const stamp = String(r.reminder_date || '').replace('T', ' ');
+  const date = stamp.slice(0, 10);
+  const time = stamp.slice(11, 16) || '09:00';
+  let status: Event['status'] = 'scheduled';
+  if (r.status === 'completed') status = 'completed';
+  else if (r.status === 'cancelled') status = 'cancelled';
+  const priority: Event['priority'] =
+    r.priority === 'high' ? 'high' : r.priority === 'low' ? 'low' : 'medium';
+  return {
+    id: `fu-${r.id}`,
+    title: `Follow-up: ${leadName}`,
+    description: r.message || '',
+    date,
+    startTime: time,
+    endTime: time,
+    location: '',
+    attendees: [leadName, r.employeeName || ''].filter(Boolean),
+    images: [],
+    type: 'reminder',
+    priority,
+    status,
+    createdBy: r.employeeName || '',
+    createdAt: r.created_at || '',
+  };
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const toCustomEvent = (e: any): Event => ({
+  id: `evt-${e.id}`,
+  title: e.title,
+  description: e.description || '',
+  date: e.event_date,
+  startTime: e.start_time || '',
+  endTime: e.end_time || '',
+  location: e.location || '',
+  attendees: e.attendees || [],
+  images: e.images || [],
+  type: e.type,
+  priority: e.priority,
+  status: e.status,
+  createdBy: String(e.created_by || ''),
+  createdAt: e.created_at || '',
+});
+
 export default function CalendarView() {
   const [currentDate, setCurrentDate] = useState(new Date());
   const [viewMode, setViewMode] = useState<'month' | 'week' | 'day'>('month');
-  const [events, setEvents] = useState<Event[]>([]);
   const [showEventModal, setShowEventModal] = useState(false);
   const [savingEvent, setSavingEvent] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(showEventModal ? null : null);
@@ -78,101 +153,22 @@ export default function CalendarView() {
     images: []
   });
 
-  useEffect(() => {
-    loadEvents();
-  }, []);
-
-  const loadEvents = async () => {
-    try {
-      const [apptRes, fuRes, evtRes] = await Promise.all([
-        fetch('/api/appointments?limit=500'),
-        // limit: the API pages at 20 by default, which left every follow-up past the
-        // first 20 off the calendar.
-        fetch('/api/follow-up-reminders?limit=500'),
-        fetch('/api/calendar-events'),
-      ]);
-
-      const apptData = apptRes.ok ? await apptRes.json() : { appointments: [] };
-      const fuData = fuRes.ok ? await fuRes.json() : { reminders: [] };
-      const evtData = evtRes.ok ? await evtRes.json() : { events: [] };
-
-      const appointmentEvents: Event[] = (apptData.appointments || []).map((a: any): Event => {
-        const leadName = `${a.fname || ''} ${a.lname || ''}`.trim() || (a.leadid ? `Lead #${a.leadid}` : 'Walk-in');
-        const time = String(a.appointtime || '09:00').slice(0, 5);
-        let status: Event['status'] = 'scheduled';
-        if (Number(a.done) === 1) status = 'completed';
-        else if (Number(a.not_done) === 1) status = 'cancelled';
-        return {
-          id: `appt-${a.id}`,
-          title: `Appointment: ${leadName}`,
-          description: a.screenshot || '',
-          date: a.date || '',
-          startTime: time,
-          endTime: time,
-          location: a.branchName || '',
-          attendees: [leadName, a.counselorName || ''].filter(Boolean),
-          images: [],
-          type: 'appointment',
-          priority: 'medium',
-          status,
-          createdBy: a.counselorName || '',
-          createdAt: '',
-        };
-      });
-
-      const followUpEvents: Event[] = (fuData.reminders || []).map((r: any): Event => {
-        const leadName = `${r.fname || ''} ${r.lname || ''}`.trim() || `Lead #${r.lead_id}`;
-        // reminder_date arrives as the stored wall-clock 'YYYY-MM-DD HH:MM:SS'. Read it
-        // as text: new Date() + toISOString() gave the UTC date but toTimeString() the
-        // local time, so evening/early-morning follow-ups landed on the wrong day.
-        const stamp = String(r.reminder_date || '').replace('T', ' ');
-        const date = stamp.slice(0, 10);
-        const time = stamp.slice(11, 16) || '09:00';
-        let status: Event['status'] = 'scheduled';
-        if (r.status === 'completed') status = 'completed';
-        else if (r.status === 'cancelled') status = 'cancelled';
-        const priority: Event['priority'] =
-          r.priority === 'high' ? 'high' : r.priority === 'low' ? 'low' : 'medium';
-        return {
-          id: `fu-${r.id}`,
-          title: `Follow-up: ${leadName}`,
-          description: r.message || '',
-          date,
-          startTime: time,
-          endTime: time,
-          location: '',
-          attendees: [leadName, r.employeeName || ''].filter(Boolean),
-          images: [],
-          type: 'reminder',
-          priority,
-          status,
-          createdBy: r.employeeName || '',
-          createdAt: r.created_at || '',
-        };
-      });
-
-      const customEvents: Event[] = (evtData.events || []).map((e: any): Event => ({
-        id: `evt-${e.id}`,
-        title: e.title,
-        description: e.description || '',
-        date: e.event_date,
-        startTime: e.start_time || '',
-        endTime: e.end_time || '',
-        location: e.location || '',
-        attendees: e.attendees || [],
-        images: e.images || [],
-        type: e.type,
-        priority: e.priority,
-        status: e.status,
-        createdBy: String(e.created_by || ''),
-        createdAt: e.created_at || '',
-      }));
-
-      setEvents([...appointmentEvents, ...followUpEvents, ...customEvents]);
-    } catch {
-      setEvents([]);
-    }
-  };
+  // limit: the follow-up API pages at 20 by default, which left every
+  // follow-up past the first 20 off the calendar. A failing source just
+  // leaves its own items off.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const appointmentsQuery = useApiQuery<{ appointments?: any[] }>('/api/appointments?limit=500');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const followUpsQuery = useApiQuery<{ reminders?: any[] }>('/api/follow-up-reminders?limit=500');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const customEventsQuery = useApiQuery<{ events?: any[] }>('/api/calendar-events');
+  const events = useMemo<Event[]>(() => [
+    ...(appointmentsQuery.data?.appointments || []).map(toAppointmentEvent),
+    ...(followUpsQuery.data?.reminders || []).map(toFollowUpEvent),
+    ...(customEventsQuery.data?.events || []).map(toCustomEvent),
+  ], [appointmentsQuery.data, followUpsQuery.data, customEventsQuery.data]);
+  const invalidate = useInvalidateApi();
+  const loadEvents = () => invalidate('/api/calendar-events');
 
   const handleCreateEvent = () => {
     setSelectedEvent(null);
@@ -222,19 +218,9 @@ export default function CalendarView() {
 
       if (selectedEvent) {
         const id = selectedEvent.id.replace('evt-', '');
-        const res = await fetch(`/api/calendar-events?id=${id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) throw new Error('Failed to update event');
+        await apiSend(`/api/calendar-events?id=${id}`, 'PUT', payload);
       } else {
-        const res = await fetch('/api/calendar-events', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) throw new Error('Failed to create event');
+        await apiSend('/api/calendar-events', 'POST', payload);
       }
 
       setShowEventModal(false);
@@ -254,8 +240,12 @@ export default function CalendarView() {
       return;
     }
     if (confirm('Are you sure you want to delete this event?')) {
-      await fetch(`/api/calendar-events?id=${eventId.replace('evt-', '')}`, { method: 'DELETE' });
-      loadEvents();
+      try {
+        await apiSend(`/api/calendar-events?id=${eventId.replace('evt-', '')}`, 'DELETE');
+      } catch (error) {
+        window.toast.error(errorMessage(error, 'Failed to delete event'));
+      }
+      void loadEvents();
     }
   };
 

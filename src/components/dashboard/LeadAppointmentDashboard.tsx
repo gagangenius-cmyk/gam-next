@@ -2,7 +2,9 @@
 
 import { appointmentStatus, formatAppointmentTime, toneClasses } from '@/lib/appointmentDisplay';
 import { dubaiToday } from '@/lib/dubaiDate';
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useMemo, useState, useCallback } from 'react';
+import { apiSend, useApiQuery, withParams } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { motion } from 'framer-motion';
 import { X, Send, MessageSquare, Phone, MapPin, Loader2 } from 'lucide-react';
 
@@ -140,25 +142,26 @@ function formatFollowUpWhen(value: unknown): string {
   return `${label}, ${clock}`;
 }
 
+const EMPTY_DASHBOARD_STATS: DashboardStats = {
+  totalLeads: 0,
+  totalEmployees: 0,
+  totalClients: 0,
+  totalAppointments: 0,
+  totalRevenue: 0,
+  conversionRate: 0,
+  activeProjects: 0,
+  pendingTasks: 0,
+  monthLeads: 0,
+  weekLeads: 0,
+  todayLeads: 0,
+};
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const EMPTY_ROWS: any[] = [];
+
 export default function AdminDashboard() {
   const { user, currencyCode } = useAuth();
-  const [stats, setStats] = useState<DashboardStats>({
-    totalLeads: 0,
-    totalEmployees: 0,
-    totalClients: 0,
-    totalAppointments: 0,
-    totalRevenue: 0,
-    conversionRate: 0,
-    activeProjects: 0,
-    pendingTasks: 0,
-    monthLeads: 0,
-    weekLeads: 0,
-    todayLeads: 0,
-  });
 
-  const [isLoading, setIsLoading] = useState(true);
-  const [lastUpdated, setLastUpdated] = useState<string>('');
-  const [error, setError] = useState<string>('');
   // Dashboard defaults to the current calendar month (1st to last day) —
   // a plain <input type="month"> keeps that "whole month" framing explicit
   // instead of letting someone pick an arbitrary/partial date range.
@@ -174,10 +177,55 @@ export default function AdminDashboard() {
       to: fmt(new Date(year, month, 0)),
     };
   }, [selectedMonth]);
-  const [recentLeadsData, setRecentLeadsData] = useState<any[]>([]);
-  const [recentAppointmentsData, setRecentAppointmentsData] = useState<any[]>([]);
-  const [todayAppointmentsData, setTodayAppointmentsData] = useState<any[]>([]);
-  const [todayFollowUpsData, setTodayFollowUpsData] = useState<any[]>([]);
+  // Server derives role/branch from the auth token — only the date range
+  // needs to be passed explicitly.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const dashboardQuery = useApiQuery<any>(
+    withParams('/api/admin/dashboard', { dateFrom: dateRange.from, dateTo: dateRange.to }),
+    { keepPrevious: true },
+  );
+  const dashboard = dashboardQuery.data;
+  const realStats = dashboard ? (dashboard.success && dashboard.data ? dashboard.data.stats : dashboard) : null;
+  const stats = useMemo<DashboardStats>(() => {
+    if (!realStats) return EMPTY_DASHBOARD_STATS;
+    const data = dashboard;
+    return {
+      totalLeads: realStats.totalLeads || 0,
+      totalEmployees: realStats.totalEmployees || 0,
+      totalClients: realStats.totalClients || 0,
+      totalAppointments: realStats.totalAppointments || realStats.upcomingAppointments || 0,
+      totalRevenue: realStats.totalRevenue || realStats.totalPayments || 0,
+      conversionRate: parseFloat(realStats.conversionRate || 0) || 0,
+      activeProjects: realStats.activeOperations || 0,
+      pendingTasks: realStats.pendingTasks || 0,
+      monthLeads: realStats.monthLeads || 0,
+      weekLeads: realStats.weekLeads || 0,
+      todayLeads: realStats.todayLeads || 0,
+      statusBreakdown: realStats.statusBreakdown || data.data?.stats?.statusBreakdown || [],
+      sourceBreakdown: realStats.sourceBreakdown || data.data?.stats?.sourceBreakdown || [],
+      priorityBreakdown: realStats.priorityBreakdown || data.data?.stats?.priorityBreakdown || [],
+      todayCounselorAppointments: realStats.todayCounselorAppointments || data.data?.todayAppointments?.length || 0,
+      todayCounselorFollowUps: realStats.todayCounselorFollowUps || data.data?.todayFollowUps?.length || 0,
+      totalPaidAmount: realStats.totalPaidAmount || 0,
+      totalBalance: realStats.totalBalance || 0,
+      branchPerformance: realStats.branchPerformance || [],
+      topEmployees: realStats.topEmployees || [],
+      monthTrend: realStats.monthTrend,
+    };
+  }, [realStats, dashboard]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const recentLeadsData: any[] = dashboard?.data?.recentLeads || realStats?.recentLeads || EMPTY_ROWS;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const recentAppointmentsData: any[] = dashboard?.data?.recentAppointments || realStats?.recentAppointments || EMPTY_ROWS;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const todayAppointmentsData: any[] = dashboard?.data?.todayAppointments || EMPTY_ROWS;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const todayFollowUpsData: any[] = dashboard?.data?.todayFollowUps || EMPTY_ROWS;
+  const isLoading = dashboardQuery.isPending && !dashboardQuery.isError;
+  const lastUpdated = dashboardQuery.dataUpdatedAt ? new Date(dashboardQuery.dataUpdatedAt).toLocaleString() : '';
+  const error = dashboardQuery.isError
+    ? (dashboardQuery.error.status ? 'Failed to connect to dashboard' : 'Network error loading dashboard')
+    : dashboard && !realStats ? 'Failed to load dashboard data' : '';
 
   // ── Lead Activity Modal state ──
   const [showModal, setShowModal] = useState(false);
@@ -187,72 +235,6 @@ export default function AdminDashboard() {
   const [remarkText, setRemarkText] = useState('');
   const [remarkSaving, setRemarkSaving] = useState(false);
   const [remarkSuccess, setRemarkSuccess] = useState('');
-
-  useEffect(() => {
-    const fetchDashboardData = async () => {
-      try {
-        setIsLoading(true);
-        // Server derives role/branch from the auth token — only the date
-        // range needs to be passed explicitly.
-        const params = new URLSearchParams({ dateFrom: dateRange.from, dateTo: dateRange.to });
-        const response = await fetch(`/api/admin/dashboard?${params.toString()}`);
-
-        if (response.ok) {
-          const data = await response.json();
-          console.log('✅ Real dashboard data received:', data);
-
-          const realStats = data.success && data.data ? data.data.stats : data;
-          if (realStats) {
-            setStats({
-              totalLeads: realStats.totalLeads || 0,
-              totalEmployees: realStats.totalEmployees || 0,
-              totalClients: realStats.totalClients || 0,
-              totalAppointments: realStats.totalAppointments || realStats.upcomingAppointments || 0,
-              totalRevenue: realStats.totalRevenue || realStats.totalPayments || 0,
-              conversionRate: parseFloat(realStats.conversionRate || 0) || 0,
-              activeProjects: realStats.activeOperations || 0,
-              pendingTasks: realStats.pendingTasks || 0,
-              monthLeads: realStats.monthLeads || 0,
-              weekLeads: realStats.weekLeads || 0,
-              todayLeads: realStats.todayLeads || 0,
-              statusBreakdown: realStats.statusBreakdown || data.data?.stats?.statusBreakdown || [],
-              sourceBreakdown: realStats.sourceBreakdown || data.data?.stats?.sourceBreakdown || [],
-              priorityBreakdown: realStats.priorityBreakdown || data.data?.stats?.priorityBreakdown || [],
-              todayCounselorAppointments: realStats.todayCounselorAppointments || data.data?.todayAppointments?.length || 0,
-              todayCounselorFollowUps: realStats.todayCounselorFollowUps || data.data?.todayFollowUps?.length || 0,
-              totalPaidAmount: realStats.totalPaidAmount || 0,
-              totalBalance: realStats.totalBalance || 0,
-              branchPerformance: realStats.branchPerformance || [],
-              topEmployees: realStats.topEmployees || [],
-              monthTrend: realStats.monthTrend,
-            });
-            
-            // Set recent leads and appointments from API
-            setRecentLeadsData(data.data?.recentLeads || realStats.recentLeads || []);
-            setRecentAppointmentsData(data.data?.recentAppointments || realStats.recentAppointments || []);
-            setTodayAppointmentsData(data.data?.todayAppointments || []);
-            setTodayFollowUpsData(data.data?.todayFollowUps || []);
-            
-            setLastUpdated(new Date().toLocaleString());
-            setError('');
-          } else {
-            console.error('❌ Dashboard API error:', data.error);
-            setError('Failed to load dashboard data');
-          }
-        } else {
-          console.error('❌ Dashboard API response error');
-          setError('Failed to connect to dashboard');
-        }
-      } catch (error) {
-        console.error('❌ Error fetching dashboard data:', error);
-        setError('Network error loading dashboard');
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    fetchDashboardData();
-  }, [user?.id, dateRange.from, dateRange.to]);
 
   const openLeadModal = useCallback((leadId: number, leadName: string, type: 'appointment' | 'followup') => {
     if (!leadId) return;
@@ -269,19 +251,11 @@ export default function AdminDashboard() {
     setRemarkSaving(true);
     setRemarkSuccess('');
     try {
-      const res = await fetch('/api/lead-remarks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          leadId: modalLeadId,
-          employeeId: user?.id || 1,
-          remark: remarkText.trim()
-        })
+      await apiSend('/api/lead-remarks', 'POST', {
+        leadId: modalLeadId,
+        employeeId: user?.id || 1,
+        remark: remarkText.trim()
       });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || 'Failed to save remark');
-      }
       setRemarkText('');
       setRemarkSuccess('Remark saved successfully');
       setTimeout(() => setRemarkSuccess(''), 3000);
@@ -491,16 +465,7 @@ export default function AdminDashboard() {
 
   if (isLoading) {
     return (
-      <div className="flex h-64 items-center justify-center">
-        <div className="text-center">
-          <motion.div
-            animate={{ rotate: 360 }}
-            transition={{ duration: 1, repeat: Infinity, ease: 'linear' }}
-            className="h-16 w-16 rounded-full border-4 border-blue-600 border-t-transparent mx-auto mb-4"
-          />
-          <p className="text-gray-600">Loading real dashboard data...</p>
-        </div>
-      </div>
+      <PageSkeleton variant="dashboard" label="Loading dashboard" />
     );
   }
 

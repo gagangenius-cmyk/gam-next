@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
+import { errorMessage, useApiQuery, withParams } from '@/lib/apiQuery';
+import { ListSkeleton } from '@/components/ui/skeleton';
 import { Download, RefreshCw } from 'lucide-react';
 import { dubaiToday } from '@/lib/dubaiDate';
 
@@ -43,31 +45,16 @@ export default function DailyLeadWork({ employeeId, detailed = false }: { employ
   // detailed (the Lead Status report page): also pick any single day, and list every lead that moved.
   const [customDate, setCustomDate] = useState('');
   const [view, setView] = useState<'list' | 'card'>('list');
-  const [data, setData] = useState<DailyWorkData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const date = customDate || (period === 'yesterday' ? dubaiToday(-1) : dubaiToday());
-      const days = customDate || period === 'today' || period === 'yesterday' ? 1 : Number(period);
-      const params = new URLSearchParams({ date, days: String(days) });
-      if (employeeId) params.set('employeeId', String(employeeId));
-      if (detailed) params.set('detail', '1');
-      const res = await fetch(`/api/admin/dashboard/daily-work?${params}`, { cache: 'no-store' });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.success) throw new Error(json?.error || `Server returned ${res.status}`);
-      setData(json.data as DailyWorkData);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load');
-    } finally {
-      setLoading(false);
-    }
-  }, [period, employeeId, customDate, detailed]);
-
-  useEffect(() => { void load(); }, [load]);
+  const date = customDate || (period === 'yesterday' ? dubaiToday(-1) : dubaiToday());
+  const days = customDate || period === 'today' || period === 'yesterday' ? 1 : Number(period);
+  const workQuery = useApiQuery<{ success?: boolean; data?: DailyWorkData }>(
+    withParams('/api/admin/dashboard/daily-work', { date, days, employeeId, detail: detailed ? '1' : undefined }),
+    { keepPrevious: true, checkSuccess: true },
+  );
+  const data = workQuery.data?.data ?? null;
+  const loading = workQuery.isFetching;
+  const error = workQuery.error ? errorMessage(workQuery.error, 'Failed to load') : '';
+  const load = () => workQuery.refetch();
 
   // The report covers the selected period (Today / Yesterday / week / month); a plain link keeps the auth cookie.
   const exportHref = (format: 'xlsx' | 'csv') => {
@@ -133,6 +120,7 @@ export default function DailyLeadWork({ employeeId, detailed = false }: { employ
         </div>
       )}
 
+      {!data && !error && loading && <ListSkeleton rows={4} label="Loading daily lead work" />}
       {data && !error && (
         <>
           <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">

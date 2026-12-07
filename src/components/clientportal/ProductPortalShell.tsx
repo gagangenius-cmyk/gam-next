@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useApiQuery } from '@/lib/apiQuery';
 import { useRouter, usePathname, useParams } from 'next/navigation';
 import {
   LayoutDashboard, User, FileText, ListChecks, BarChart3, FileStack,
@@ -24,14 +24,9 @@ export default function ProductPortalShell({ children }: { children: React.React
   const router = useRouter();
   const pathname = usePathname();
   const params = useParams<{ product: string; opportunityId: string }>();
-  const [products, setProducts] = useState<ProductRow[]>([]);
-
-  useEffect(() => {
-    fetch('/api/clientportal/products')
-      .then((res) => res.json())
-      .then((json) => setProducts(json.products || []))
-      .catch(() => setProducts([]));
-  }, []);
+  // Shared with the portal home and the product guard layout (same cache entry).
+  const productsQuery = useApiQuery<{ products?: ProductRow[] }>('/api/clientportal/products');
+  const products = productsQuery.data?.products ?? [];
 
   const handleLogout = async () => {
     await logout();

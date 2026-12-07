@@ -3,7 +3,8 @@
 import { localToday } from '@/lib/dubaiDate';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { DataTable } from '@/components/ui/data-table';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useApiQuery, useInvalidateApi } from '@/lib/apiQuery';
 import type { ComponentType, ReactNode } from 'react';
 import {
   AlertTriangle,
@@ -392,6 +393,17 @@ const badge = (status: string) => {
   );
 };
 
+const PRO_URLS = {
+  documents: '/api/admin/pro-works/company-documents?limit=100',
+  employees: '/api/admin/pro-works/employee-immigration?limit=100',
+  wps: '/api/admin/pro-works/wps?limit=100',
+  insurance: '/api/admin/pro-works/insurance?limit=100',
+  gcc: '/api/admin/pro-works/gcc-branches?limit=100',
+  owners: '/api/admin/pro-works/owners?limit=100',
+  reminders: '/api/admin/pro-works/renewal-reminders?limit=100',
+} as const;
+const EMPTY_LIST: never[] = [];
+
 export default function PROWorksModuleSuite({ activeModule = 'company-documents' }: { activeModule?: ModuleKey }) {
   const { hasPermission, currencyCode } = useAuth();
   const formatMoney = (value: number) => {
@@ -401,18 +413,36 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
       return `${currencyCode} ${Number(value || 0).toLocaleString()}`;
     }
   };
-  const [documents, setDocuments] = useState<ProDocument[]>([]);
-  const [employeeRecords, setEmployeeRecords] = useState<EmployeeCompliance[]>([]);
-  const [wpsRuns, setWpsRuns] = useState<WpsRecord[]>([]);
-  const [insurancePolicies, setInsurancePolicies] = useState<InsuranceRecord[]>([]);
-  const [gccBranches, setGccBranches] = useState<BranchDocument[]>([]);
-  const [owners, setOwners] = useState<OwnerDocument[]>([]);
-  const [loadError, setLoadError] = useState('');
+  const invalidate = useInvalidateApi();
+  const documentsQuery = useApiQuery<{ documents?: ProDocument[] }>(PRO_URLS.documents);
+  const employeeQuery = useApiQuery<{ records?: EmployeeCompliance[] }>(PRO_URLS.employees);
+  const wpsQuery = useApiQuery<{ records?: WpsRecord[] }>(PRO_URLS.wps);
+  const insuranceQuery = useApiQuery<{ records?: InsuranceRecord[] }>(PRO_URLS.insurance);
+  const gccQuery = useApiQuery<{ records?: BranchDocument[] }>(PRO_URLS.gcc);
+  const ownersQuery = useApiQuery<{ records?: OwnerDocument[] }>(PRO_URLS.owners);
+  const remindersQuery = useApiQuery<{ rules?: ReminderRule[]; logs?: NotificationLog[]; trackedItems?: TrackedRenewalItem[]; tracker?: RenewalTracker }>(PRO_URLS.reminders);
+
+  const documents = useMemo(
+    () => (documentsQuery.data?.documents || []).map((item) => ({
+      ...item,
+      owner: item.owner || item.companyId,
+      category: item.category || item.docType,
+    })),
+    [documentsQuery.data],
+  );
+  const employeeRecords = employeeQuery.data?.records ?? EMPTY_LIST as EmployeeCompliance[];
+  const wpsRuns = wpsQuery.data?.records ?? EMPTY_LIST as WpsRecord[];
+  const insurancePolicies = insuranceQuery.data?.records ?? EMPTY_LIST as InsuranceRecord[];
+  const gccBranches = gccQuery.data?.records ?? EMPTY_LIST as BranchDocument[];
+  const owners = ownersQuery.data?.records ?? EMPTY_LIST as OwnerDocument[];
+  const reminderRules = remindersQuery.data?.rules ?? EMPTY_LIST as ReminderRule[];
+  const notificationLogs = remindersQuery.data?.logs ?? EMPTY_LIST as NotificationLog[];
+  const trackedRenewalItems = remindersQuery.data?.trackedItems ?? EMPTY_LIST as TrackedRenewalItem[];
+  const renewalTracker = remindersQuery.data?.tracker ?? null;
+  const loadError = [documentsQuery, employeeQuery, wpsQuery, insuranceQuery, gccQuery, ownersQuery, remindersQuery].some((q) => q.isError)
+    ? 'Some PRO records could not be loaded from the database.'
+    : '';
   const [showAddForm, setShowAddForm] = useState(false);
-  const [reminderRules, setReminderRules] = useState<ReminderRule[]>([]);
-  const [notificationLogs, setNotificationLogs] = useState<NotificationLog[]>([]);
-  const [trackedRenewalItems, setTrackedRenewalItems] = useState<TrackedRenewalItem[]>([]);
-  const [renewalTracker, setRenewalTracker] = useState<RenewalTracker | null>(null);
   const [renewalFilters, setRenewalFilters] = useState({
     documentType: '',
     entity: '',
@@ -511,107 +541,6 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
   });
   const activeMeta = modules.find((item) => item.key === activeModule) || modules[0];
 
-  useEffect(() => {
-    setLoadError('');
-    const loadDocuments = async () => {
-      try {
-        const response = await fetch('/api/admin/pro-works/company-documents?limit=100');
-        const json = response.ok ? await response.json() : null;
-        setDocuments((json?.documents || []).map((item: ProDocument) => ({
-            ...item,
-            owner: item.owner || item.companyId,
-            category: item.category || item.docType,
-        })));
-      } catch (error) {
-        console.error('Failed to load PRO company documents:', error);
-        setDocuments([]);
-        setLoadError('Some PRO records could not be loaded from the database.');
-      }
-    };
-
-    loadDocuments();
-    const loadEmployeeRecords = async () => {
-      try {
-        const response = await fetch('/api/admin/pro-works/employee-immigration?limit=100');
-        const json = response.ok ? await response.json() : null;
-        setEmployeeRecords(json?.records || []);
-      } catch (error) {
-        console.error('Failed to load employee immigration records:', error);
-        setEmployeeRecords([]);
-        setLoadError('Some PRO records could not be loaded from the database.');
-      }
-    };
-
-    loadEmployeeRecords();
-    const loadWpsRuns = async () => {
-      try {
-        const response = await fetch('/api/admin/pro-works/wps?limit=100');
-        const json = response.ok ? await response.json() : null;
-        setWpsRuns(json?.records || []);
-      } catch (error) {
-        console.error('Failed to load WPS records:', error);
-        setWpsRuns([]);
-        setLoadError('Some PRO records could not be loaded from the database.');
-      }
-    };
-
-    loadWpsRuns();
-    const loadInsurancePolicies = async () => {
-      try {
-        const response = await fetch('/api/admin/pro-works/insurance?limit=100');
-        const json = response.ok ? await response.json() : null;
-        setInsurancePolicies(json?.records || []);
-      } catch (error) {
-        console.error('Failed to load insurance records:', error);
-        setInsurancePolicies([]);
-        setLoadError('Some PRO records could not be loaded from the database.');
-      }
-    };
-
-    loadInsurancePolicies();
-    const loadGccBranches = async () => {
-      try {
-        const response = await fetch('/api/admin/pro-works/gcc-branches?limit=100');
-        const json = response.ok ? await response.json() : null;
-        setGccBranches(json?.records || []);
-      } catch (error) {
-        console.error('Failed to load GCC branch documents:', error);
-        setGccBranches([]);
-        setLoadError('Some PRO records could not be loaded from the database.');
-      }
-    };
-
-    loadGccBranches();
-    const loadOwners = async () => {
-      try {
-        const response = await fetch('/api/admin/pro-works/owners?limit=100');
-        const json = response.ok ? await response.json() : null;
-        setOwners(json?.records || []);
-      } catch (error) {
-        console.error('Failed to load owner documents:', error);
-        setOwners([]);
-        setLoadError('Some PRO records could not be loaded from the database.');
-      }
-    };
-
-    loadOwners();
-    const loadRenewalReminders = async () => {
-      try {
-        const response = await fetch('/api/admin/pro-works/renewal-reminders?limit=100');
-        const json = response.ok ? await response.json() : null;
-        if (json?.rules) setReminderRules(json.rules);
-        if (json?.logs) setNotificationLogs(json.logs);
-        if (json?.trackedItems) setTrackedRenewalItems(json.trackedItems);
-        if (json?.tracker) setRenewalTracker(json.tracker);
-      } catch (error) {
-        console.error('Failed to load renewal reminder engine data:', error);
-        setLoadError('Some PRO records could not be loaded from the database.');
-      }
-    };
-
-    loadRenewalReminders();
-  }, []);
-
   const renewalItems = useMemo(() => {
     const documentReminders = documents.map((item) => ({
       id: `doc-${item.id}`,
@@ -684,12 +613,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
       });
       const json = response.ok ? await response.json() : null;
       if (json) setRenewalRun(json);
-
-      const refresh = await fetch('/api/admin/pro-works/renewal-reminders?limit=100');
-      const refreshJson = refresh.ok ? await refresh.json() : null;
-      if (refreshJson?.logs) setNotificationLogs(refreshJson.logs);
-      if (refreshJson?.trackedItems) setTrackedRenewalItems(refreshJson.trackedItems);
-      if (refreshJson?.tracker) setRenewalTracker(refreshJson.tracker);
+      await invalidate('/api/admin/pro-works/renewal-reminders');
     } catch (error) {
       console.error('Failed to run renewal reminder scan:', error);
     } finally {
@@ -731,13 +655,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             });
 
             if (response.ok) {
-              const refreshed = await fetch('/api/admin/pro-works/company-documents?limit=100');
-              const json = await refreshed.json();
-              setDocuments((json.documents || []).map((item: ProDocument) => ({
-                ...item,
-                owner: item.owner || item.companyId,
-                category: item.category || item.docType,
-              })));
+              await invalidate('/api/admin/pro-works/company-documents');
               setDocumentForm((previous) => ({ ...previous, doc_number: '', notes: '', doc_file_url: '', renewal_cost: '' }));
             }
           }}
@@ -845,9 +763,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             });
 
             if (response.ok) {
-              const refreshed = await fetch('/api/admin/pro-works/employee-immigration?limit=100');
-              const json = await refreshed.json();
-              setEmployeeRecords(json.records || []);
+              await invalidate('/api/admin/pro-works/employee-immigration');
               setEmployeeImmigrationForm((previous) => ({ ...previous, visa_uid: '', labour_card_no: '', mohre_contract_ref: '', entry_permit_no: '' }));
             }
           }}
@@ -971,9 +887,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
               });
 
               if (response.ok) {
-                const refreshed = await fetch('/api/admin/pro-works/wps?limit=100');
-                const json = await refreshed.json();
-                setWpsRuns(json.records || []);
+                await invalidate('/api/admin/pro-works/wps');
               }
             }}
             className="rounded-lg border border-slate-200 bg-white p-5"
@@ -1223,9 +1137,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             });
 
             if (response.ok) {
-              const refreshed = await fetch('/api/admin/pro-works/insurance?limit=100');
-              const json = await refreshed.json();
-              setInsurancePolicies(json.records || []);
+              await invalidate('/api/admin/pro-works/insurance');
               setInsuranceForm((previous) => ({
                 ...previous,
                 employee_id: '',
@@ -1346,9 +1258,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             });
 
             if (response.ok) {
-              const refreshed = await fetch('/api/admin/pro-works/gcc-branches?limit=100');
-              const json = await refreshed.json();
-              setGccBranches(json.records || []);
+              await invalidate('/api/admin/pro-works/gcc-branches');
               setGccBranchForm((previous) => ({
                 ...previous,
                 branch_name: '',
@@ -1485,9 +1395,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
                 });
 
                 if (response.ok) {
-                  const refreshed = await fetch('/api/admin/pro-works/owners?limit=100');
-                  const json = await refreshed.json();
-                  setOwners(json.records || []);
+                  await invalidate('/api/admin/pro-works/owners');
                   setOwnerForm((previous) => ({
                     ...previous,
                     full_name: '',

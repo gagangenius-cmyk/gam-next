@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useApiQuery } from '@/lib/apiQuery';
 import type { ReactNode } from 'react';
 import { DataTable } from '@/components/ui/data-table';
 import {
@@ -169,38 +169,17 @@ export default function PROWorksDashboard() {
       return `${currencyCode} ${Number(value || 0).toLocaleString()}`;
     }
   };
-  const [data, setData] = useState<PRODashboardData>(emptyDashboardData);
-  const [compliance, setCompliance] = useState<UAEComplianceData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const loadDashboard = async () => {
-    setLoading(true);
-    setError('');
-
-    try {
-      const response = await fetch('/api/admin/pro-works/dashboard');
-      if (!response.ok) throw new Error('Dashboard API returned an error');
-      const [dashboard, complianceResponse] = await Promise.all([
-        response.json(),
-        fetch('/api/admin/compliance/uae'),
-      ]);
-      setData(dashboard);
-      if (complianceResponse.ok) {
-        setCompliance(await complianceResponse.json());
-      }
-    } catch (loadError) {
-      console.error('Failed to load PRO Works dashboard:', loadError);
-      setData(emptyDashboardData);
-      setError('Live PRO dashboard data is unavailable. No database records are shown.');
-    } finally {
-      setLoading(false);
-    }
+  const dashboardQuery = useApiQuery<PRODashboardData>('/api/admin/pro-works/dashboard');
+  // Compliance is optional extra context: failures stay silent.
+  const complianceQuery = useApiQuery<UAEComplianceData>('/api/admin/compliance/uae');
+  const data = dashboardQuery.isError ? emptyDashboardData : dashboardQuery.data ?? emptyDashboardData;
+  const compliance = complianceQuery.data ?? null;
+  const loading = dashboardQuery.isFetching;
+  const error = dashboardQuery.isError ? 'Live PRO dashboard data is unavailable. No database records are shown.' : '';
+  const loadDashboard = () => {
+    void dashboardQuery.refetch();
+    void complianceQuery.refetch();
   };
-
-  useEffect(() => {
-    loadDashboard();
-  }, []);
 
   const complianceTone = data.wpsComplianceStatus.compliancePercent >= 90
     ? 'border-emerald-200 bg-emerald-50 text-emerald-700'

@@ -1,7 +1,9 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useApiQuery, useInvalidateApi, apiSend, errorMessage } from '@/lib/apiQuery';
+import { CardGridSkeleton } from '@/components/ui/skeleton';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import {
   Mail, Plus, Edit, Trash2, Eye, Send, Search,
@@ -60,10 +62,19 @@ interface EmailRecipient {
   };
 }
 
+const EMPTY_TEMPLATES: EmailTemplate[] = [];
+const EMPTY_CAMPAIGNS: EmailCampaign[] = [];
+const EMPTY_RECIPIENTS: EmailRecipient[] = [];
+
 export default function EmailTemplateManager() {
   const [activeTab, setActiveTab] = useState<'templates' | 'campaigns' | 'recipients' | 'analytics'>('templates');
-  const [templates, setTemplates] = useState<EmailTemplate[]>([]);
-  const [campaigns, setCampaigns] = useState<EmailCampaign[]>([]);
+  const templatesQuery = useApiQuery<{ templates?: EmailTemplate[] }>('/api/email-templates', { checkSuccess: true });
+  const templates = templatesQuery.data?.templates ?? EMPTY_TEMPLATES;
+  const isLoading = templatesQuery.isFetching;
+  const invalidate = useInvalidateApi();
+  const loadTemplates = () => { void invalidate('/api/email-templates'); };
+  // Campaigns and recipients have no backend yet; the tabs render empty.
+  const campaigns = EMPTY_CAMPAIGNS;
   const { sorted: sortedCampaigns, sortKey: campaignSortKey, sortDirection: campaignSortDirection, toggleSort: toggleCampaignSort } = useSortableData(
     campaigns,
     {
@@ -75,33 +86,13 @@ export default function EmailTemplateManager() {
       sent: (c) => c.sentAt,
     },
   );
-  const [recipients, setRecipients] = useState<EmailRecipient[]>([]);
+  const recipients = EMPTY_RECIPIENTS;
   const [showTemplateModal, setShowTemplateModal] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategory, setFilterCategory] = useState('all');
   const [filterStatus, setFilterStatus] = useState('all');
   const [templateForm, setTemplateForm] = useState({ id: '', name: '', subject: '', htmlContent: '', status: 'active' });
-
-  const loadTemplates = async () => {
-    setIsLoading(true);
-    try {
-      const res = await fetch('/api/email-templates');
-      const json = await res.json();
-      if (json.success) setTemplates(json.templates);
-    } catch (error) {
-      console.error('Error loading email templates:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadTemplates();
-    setCampaigns([]);
-    setRecipients([]);
-  }, []);
 
   const openNewTemplateModal = () => {
     setTemplateForm({ id: '', name: '', subject: '', htmlContent: '', status: 'active' });
@@ -117,24 +108,14 @@ export default function EmailTemplateManager() {
     setLoading(true);
     try {
       if (templateForm.id) {
-        const res = await fetch('/api/email-templates', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: templateForm.id, data: templateForm }),
-        });
-        if (!res.ok) throw new Error('Failed to update template');
+        await apiSend('/api/email-templates', 'PUT', { id: templateForm.id, data: templateForm });
       } else {
-        const res = await fetch('/api/email-templates', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'create_template', data: templateForm }),
-        });
-        if (!res.ok) throw new Error('Failed to create template');
+        await apiSend('/api/email-templates', 'POST', { action: 'create_template', data: templateForm });
       }
       setShowTemplateModal(false);
       loadTemplates();
     } catch (error) {
-      window.toast.error(error instanceof Error ? error.message : 'Failed to save template');
+      window.toast.error(errorMessage(error, 'Failed to save template'));
     } finally {
       setLoading(false);
     }
@@ -144,19 +125,23 @@ export default function EmailTemplateManager() {
     if (!confirm('Are you sure you want to delete this template?')) {
       return;
     }
-    await fetch(`/api/email-templates?id=${templateId}`, { method: 'DELETE' });
+    try {
+      await apiSend(`/api/email-templates?id=${encodeURIComponent(templateId)}`, 'DELETE');
+    } catch (error) {
+      window.toast.error(errorMessage(error, 'Failed to delete template'));
+    }
     loadTemplates();
   };
 
   const handleDuplicateTemplate = async (template: EmailTemplate) => {
-    await fetch('/api/email-templates', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    try {
+      await apiSend('/api/email-templates', 'POST', {
         action: 'create_template',
         data: { name: `${template.name} (Copy)`, subject: template.subject, htmlContent: (template as any).htmlContent || '', status: 'inactive' },
-      }),
-    });
+      });
+    } catch (error) {
+      window.toast.error(errorMessage(error, 'Failed to duplicate template'));
+    }
     loadTemplates();
   };
 
@@ -381,6 +366,9 @@ export default function EmailTemplateManager() {
               </div>
             </div>
 
+            {templatesQuery.isPending && !templatesQuery.isError ? <CardGridSkeleton label="Loading templates" /> : templatesQuery.isError ? (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{errorMessage(templatesQuery.error, 'Failed to load email templates')}</div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {filteredTemplates.map((template) => (
                 <div key={template.id} className="border border-gray-200 rounded-lg p-6 hover:shadow-md transition-shadow">
@@ -447,6 +435,7 @@ export default function EmailTemplateManager() {
                 </div>
               ))}
             </div>
+            )}
           </div>
         )}
 

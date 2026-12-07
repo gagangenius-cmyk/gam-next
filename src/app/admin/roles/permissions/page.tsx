@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useApiQuery, useInvalidateApi, apiSend, errorMessage } from '@/lib/apiQuery';
+import { ListSkeleton, PanelLoader } from '@/components/ui/skeleton';
 import { useAuth } from '@/contexts/AuthContext';
 import { isCeo } from '@/lib/roleChecks';
 
@@ -21,6 +23,8 @@ type PermissionRow = {
   granted: boolean;
 };
 
+const EMPTY_PERMISSIONS: PermissionRow[] = [];
+
 export default function RolePermissionsPage() {
   const { user } = useAuth();
   const canEdit = isCeo(user as any) || Boolean((user as any)?.permissions?.includes('all'));
@@ -28,63 +32,38 @@ export default function RolePermissionsPage() {
   const [newLabel, setNewLabel] = useState('');
   const [newDescription, setNewDescription] = useState('');
   const [creating, setCreating] = useState(false);
-  const [roles, setRoles] = useState<RoleOption[]>([]);
-  const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null);
-  const [permissions, setPermissions] = useState<PermissionRow[]>([]);
-  const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [loadingRoles, setLoadingRoles] = useState(true);
-  const [loadingPermissions, setLoadingPermissions] = useState(false);
+  const [pickedRoleId, setSelectedRoleId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const invalidate = useInvalidateApi();
 
-  useEffect(() => {
-    fetchRoles();
-  }, []);
+  const rolesQuery = useApiQuery<{ data?: RoleOption[] }>('/api/admin/roles?limit=100&status=1');
+  const roles = useMemo(
+    () => [...(rolesQuery.data?.data ?? [])].sort((a, b) => a.hierarchy - b.hierarchy),
+    [rolesQuery.data],
+  );
+  const loadingRoles = rolesQuery.isPending && !rolesQuery.isError;
+  // The first role is selected until the user picks one.
+  const selectedRoleId = pickedRoleId ?? roles[0]?.id ?? null;
 
-  useEffect(() => {
-    if (selectedRoleId != null) {
-      fetchPermissions(selectedRoleId);
-    }
-  }, [selectedRoleId]);
+  const permissionsUrl = selectedRoleId != null ? `/api/admin/roles/${selectedRoleId}/permissions` : null;
+  const permissionsQuery = useApiQuery<{ permissions?: PermissionRow[] }>(permissionsUrl);
+  const permissions = permissionsQuery.data?.permissions ?? EMPTY_PERMISSIONS;
+  const loadingPermissions = permissionsQuery.isPending && !permissionsQuery.isError;
+  const loadError = permissionsQuery.isError ? errorMessage(permissionsQuery.error, 'Failed to load permissions') : '';
 
-  const fetchRoles = async () => {
-    try {
-      setLoadingRoles(true);
-      const response = await fetch('/api/admin/roles?limit=100&status=1');
-      const result = await response.json();
-      if (response.ok) {
-        const list: RoleOption[] = (result.data || []).sort((a: RoleOption, b: RoleOption) => a.hierarchy - b.hierarchy);
-        setRoles(list);
-        if (list.length && selectedRoleId == null) {
-          setSelectedRoleId(list[0].id);
-        }
-      }
-    } catch (error) {
-      console.error('Error fetching roles:', error);
-    } finally {
-      setLoadingRoles(false);
-    }
-  };
-
-  const fetchPermissions = async (roleId: number) => {
-    try {
-      setLoadingPermissions(true);
-      setMessage(null);
-      const response = await fetch(`/api/admin/roles/${roleId}/permissions`);
-      const result = await response.json();
-      if (response.ok) {
-        setPermissions(result.permissions || []);
-        setChecked(new Set(result.permissions.filter((p: PermissionRow) => p.granted).map((p: PermissionRow) => p.permission_key)));
-      } else {
-        setMessage({ type: 'error', text: result.error || 'Failed to load permissions' });
-      }
-    } catch (error) {
-      console.error('Error fetching role permissions:', error);
-      setMessage({ type: 'error', text: 'Failed to load permissions' });
-    } finally {
-      setLoadingPermissions(false);
-    }
-  };
+  // Ticks are local edits, seeded from the server when a role's permissions
+  // load and again after a save. Creating a permission only adds a row, so
+  // unsaved ticks are kept (the seed key does not change).
+  const [saveCount, setSaveCount] = useState(0);
+  const seedKey = permissionsQuery.data ? `${selectedRoleId}:${saveCount}` : '';
+  const [seed, setSeed] = useState<{ key: string; checked: Set<string> }>({ key: '', checked: new Set() });
+  if (seedKey && seed.key !== seedKey) {
+    setSeed({ key: seedKey, checked: new Set(permissions.filter((p) => p.granted).map((p) => p.permission_key)) });
+  }
+  const checked = seed.checked;
+  const setChecked = (update: (prev: Set<string>) => Set<string>) =>
+    setSeed((prev) => ({ ...prev, checked: update(prev.checked) }));
 
   const grouped = useMemo(() => {
     const map = new Map<string, PermissionRow[]>();
@@ -122,21 +101,14 @@ export default function RolePermissionsPage() {
     try {
       setSaving(true);
       setMessage(null);
-      const response = await fetch(`/api/admin/roles/${selectedRoleId}/permissions`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ permissionKeys: Array.from(checked) }),
+      const result = await apiSend<{ grantedCount?: number }>(`/api/admin/roles/${selectedRoleId}/permissions`, 'PUT', {
+        permissionKeys: Array.from(checked),
       });
-      const result = await response.json();
-      if (response.ok) {
-        setMessage({ type: 'success', text: `Saved ${result.grantedCount} permissions for this role.` });
-        fetchPermissions(selectedRoleId);
-      } else {
-        setMessage({ type: 'error', text: result.error || 'Failed to save permissions' });
-      }
+      setMessage({ type: 'success', text: `Saved ${result.grantedCount} permissions for this role.` });
+      await invalidate('/api/admin/roles');
+      setSaveCount((n) => n + 1);
     } catch (error) {
-      console.error('Error saving role permissions:', error);
-      setMessage({ type: 'error', text: 'Failed to save permissions' });
+      setMessage({ type: 'error', text: errorMessage(error, 'Failed to save permissions') });
     } finally {
       setSaving(false);
     }
@@ -147,29 +119,17 @@ export default function RolePermissionsPage() {
     try {
       setCreating(true);
       setMessage(null);
-      const response = await fetch('/api/admin/permissions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ permission_key: newKey, label: newLabel, description: newDescription }),
+      const result = await apiSend<{ permission_key?: string }>('/api/admin/permissions', 'POST', {
+        permission_key: newKey, label: newLabel, description: newDescription,
       });
-      const result = await response.json();
-      if (response.ok) {
-        setMessage({ type: 'success', text: `Permission "${result.permission_key}" created. Tick it below and save to grant it to this role.` });
-        setNewKey('');
-        setNewLabel('');
-        setNewDescription('');
-        if (selectedRoleId != null) {
-          // Keep unsaved ticks: re-fetch only adds the new row to the list.
-          const refreshed = await fetch(`/api/admin/roles/${selectedRoleId}/permissions`);
-          const refreshedBody = await refreshed.json();
-          if (refreshed.ok) setPermissions(refreshedBody.permissions || []);
-        }
-      } else {
-        setMessage({ type: 'error', text: result.error || 'Failed to create permission' });
-      }
+      setMessage({ type: 'success', text: `Permission "${result.permission_key}" created. Tick it below and save to grant it to this role.` });
+      setNewKey('');
+      setNewLabel('');
+      setNewDescription('');
+      // Keep unsaved ticks: the refetch only adds the new row to the list.
+      void invalidate('/api/admin/roles');
     } catch (error) {
-      console.error('Error creating permission:', error);
-      setMessage({ type: 'error', text: 'Failed to create permission' });
+      setMessage({ type: 'error', text: errorMessage(error, 'Failed to create permission') });
     } finally {
       setCreating(false);
     }
@@ -237,14 +197,14 @@ export default function RolePermissionsPage() {
             <p className="text-xs font-semibold uppercase text-slate-500">Roles</p>
           </div>
           {loadingRoles ? (
-            <div className="p-4 text-sm text-slate-500">Loading roles…</div>
+            <ListSkeleton rows={8} label="Loading roles" />
           ) : (
             <ul className="max-h-[70vh] divide-y divide-slate-100 overflow-y-auto">
               {roles.map((role) => (
                 <li key={role.id}>
                   <button
                     type="button"
-                    onClick={() => setSelectedRoleId(role.id)}
+                    onClick={() => { setSelectedRoleId(role.id); setMessage(null); }}
                     className={`block w-full px-4 py-3 text-left text-sm transition-colors ${
                       role.id === selectedRoleId ? 'bg-blue-50 font-semibold text-blue-700' : 'text-slate-700 hover:bg-slate-50'
                     }`}
@@ -287,7 +247,9 @@ export default function RolePermissionsPage() {
               )}
 
               {loadingPermissions ? (
-                <div className="p-6 text-sm text-slate-500">Loading permissions…</div>
+                <PanelLoader label="Loading permissions" />
+              ) : loadError ? (
+                <div className="mx-6 my-4 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">{loadError}</div>
               ) : (
                 <div className="max-h-[65vh] space-y-6 overflow-y-auto px-6 py-4">
                   {grouped.map(([module, items]) => {

@@ -1,7 +1,9 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
+import { useApiQuery } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import {
@@ -69,12 +71,18 @@ interface BranchPerformance {
 
 export default function BranchPerformanceReport() {
   const { currencyCode } = useAuth();
-  const [branches, setBranches] = useState<BranchPerformance[]>([]);
-  const [leads, setLeads] = useState<Lead[]>([]);
   const [selectedBranch, setSelectedBranch] = useState<BranchPerformance | null>(null);
   const [dateRange, setDateRange] = useState('month');
   const [searchTerm, setSearchTerm] = useState('');
-  const [loading, setLoading] = useState(true);
+  const branchQuery = useApiQuery<{ branches?: BranchPerformance[]; leads?: Lead[] }>(
+    `/api/reports/branch-performance?dateRange=${dateRange}`,
+    { keepPrevious: true },
+  );
+  const branches = useMemo(() => branchQuery.data?.branches ?? [], [branchQuery.data]);
+  const leads = useMemo(() => branchQuery.data?.leads ?? [], [branchQuery.data]);
+  const loading = branchQuery.isPending;
+  const fetchBranchData = () => branchQuery.refetch();
+
   const formatCurrency = (value: number) => {
     try {
       return new Intl.NumberFormat('en-AE', { style: 'currency', currency: currencyCode, maximumFractionDigits: 0 }).format(Number(value || 0));
@@ -83,31 +91,6 @@ export default function BranchPerformanceReport() {
     }
   };
 
-  useEffect(() => {
-    fetchBranchData();
-  }, [dateRange]);
-
-  const fetchBranchData = async () => {
-    setLoading(true);
-    try {
-      const response = await fetch(`/api/reports/branch-performance?dateRange=${dateRange}`);
-      if (!response.ok) {
-        throw new Error('Failed to fetch branch data');
-      }
-      
-      const data = await response.json();
-      setBranches(data.branches || []);
-      setLeads(data.leads || []);
-    } catch (error) {
-      console.error('Error fetching branch data:', error);
-      setBranches([]);
-      setLeads([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // ✅ FIXED: Properly typed function parameter
   const handleBranchClick = (branch: BranchPerformance) => {
     setSelectedBranch(branch);
   };
@@ -152,13 +135,7 @@ export default function BranchPerformanceReport() {
   );
 
   if (loading) {
-    return (
-      <div className="p-6">
-        <div className="flex items-center justify-center h-64">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-        </div>
-      </div>
-    );
+    return <PageSkeleton variant="dashboard" label="Loading branch performance" />;
   }
 
   return (

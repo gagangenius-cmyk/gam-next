@@ -1,7 +1,9 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
+import { useApiQuery, withParams } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { useRouter } from 'next/navigation';
@@ -66,10 +68,6 @@ function AllLeadsReport() {
     }
   };
   const { statuses: leadStatusList, badgeClassFor } = useLeadStatuses();
-  const [leads, setLeads] = useState<LeadData[]>([]);
-  const [statistics, setStatistics] = useState<Statistics | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [tableLoading, setTableLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filters, setFilters] = useState({
     status: '',
@@ -79,67 +77,30 @@ function AllLeadsReport() {
     dateFrom: '',
     dateTo: ''
   });
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, pages: 0 });
+  const [pager, setPagination] = useState({ page: 1, limit: 20 });
   const [selectedLead, setSelectedLead] = useState<LeadData | null>(null);
   const debouncedSearchTerm = useDebounce(searchTerm, 350);
 
-  // Stats cards aggregate over a broad sample, independent of the paginated
-  // table below — fetched once on mount, not on every filter/search change.
-  useEffect(() => {
-    fetchStatistics();
-  }, []);
+  const statisticsQuery = useApiQuery<{ data: Statistics }>('/api/reports?type=leads');
+  const statistics = statisticsQuery.data?.data ?? null;
+  const loading = statisticsQuery.isPending;
 
-  const fetchStatistics = async () => {
-    try {
-      // Used to fetch up to 10,000 full lead rows to the browser just to
-      // reduce() these totals/breakdowns client-side - now a single real SQL
-      // aggregate (/api/reports?type=leads), scoped and cached the same way
-      // as every other report.
-      const res = await fetch('/api/reports?type=leads');
-      if (res.ok) {
-        const json = await res.json();
-        setStatistics(json.data as Statistics);
-      }
-    } catch (error) {
-      console.error('Error fetching report statistics:', error);
-    } finally {
-      setLoading(false);
-    }
+  const leadFilterParams = {
+    search: debouncedSearchTerm,
+    status: filters.status,
+    priority: filters.priority,
+    countryInterest: filters.country,
+    serviceInterest: filters.service,
+    dateFrom: filters.dateFrom,
+    dateTo: filters.dateTo,
   };
-
-  useEffect(() => {
-    fetchLeadsTable();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pagination.page, pagination.limit, debouncedSearchTerm, filters.status, filters.priority, filters.country, filters.service, filters.dateFrom, filters.dateTo]);
-
-  const fetchLeadsTable = async () => {
-    try {
-      setTableLoading(true);
-      const params = new URLSearchParams({
-        page: String(pagination.page),
-        limit: String(pagination.limit),
-      });
-      if (debouncedSearchTerm) params.set('search', debouncedSearchTerm);
-      if (filters.status) params.set('status', filters.status);
-      if (filters.priority) params.set('priority', filters.priority);
-      if (filters.country) params.set('countryInterest', filters.country);
-      if (filters.service) params.set('serviceInterest', filters.service);
-      if (filters.dateFrom) params.set('dateFrom', filters.dateFrom);
-      if (filters.dateTo) params.set('dateTo', filters.dateTo);
-
-      const res = await fetch(`/api/leads?${params}`);
-      if (res.ok) {
-        const data = await res.json();
-        setLeads(data.leads || []);
-        setPagination((prev) => ({ ...prev, total: data.pagination?.total ?? 0, pages: data.pagination?.pages ?? 0 }));
-      }
-    } catch (error) {
-      console.error('Error fetching leads table:', error);
-    } finally {
-      setTableLoading(false);
-    }
-  };
-
+  const leadsQuery = useApiQuery<{ leads?: LeadData[]; pagination?: { total?: number; pages?: number } }>(
+    withParams('/api/leads', { page: pager.page, limit: pager.limit, ...leadFilterParams }),
+    { keepPrevious: true },
+  );
+  const leads = useMemo(() => leadsQuery.data?.leads ?? [], [leadsQuery.data]);
+  const pagination = { ...pager, total: leadsQuery.data?.pagination?.total ?? 0, pages: leadsQuery.data?.pagination?.pages ?? 0 };
+  const tableLoading = leadsQuery.isFetching;
 
   const { sorted: sortedLeads, sortKey: leadSortKey, sortDirection: leadSortDirection, toggleSort: toggleLeadSort } = useSortableData(
     leads,
@@ -160,15 +121,8 @@ function AllLeadsReport() {
     // always-loaded 10,000-row array just in case the button gets clicked.
     setExporting(true);
     try {
-      const params = new URLSearchParams({ limit: '10000' });
-      if (debouncedSearchTerm) params.set('search', debouncedSearchTerm);
-      if (filters.status) params.set('status', filters.status);
-      if (filters.priority) params.set('priority', filters.priority);
-      if (filters.country) params.set('countryInterest', filters.country);
-      if (filters.service) params.set('serviceInterest', filters.service);
-      if (filters.dateFrom) params.set('dateFrom', filters.dateFrom);
-      if (filters.dateTo) params.set('dateTo', filters.dateTo);
-
+      const params = new URLSearchParams();
+      for (const [k, v] of Object.entries({ limit: '10000', ...leadFilterParams })) if (v) params.set(k, v);
       const res = await fetch(`/api/leads?${params}`);
       const data = res.ok ? await res.json() : { leads: [] };
       const exportLeads: LeadData[] = data.leads || [];
@@ -204,14 +158,7 @@ function AllLeadsReport() {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-[60vh]">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-          <p className="text-gray-600">Loading report...</p>
-        </div>
-      </div>
-    );
+    return <PageSkeleton variant="dashboard" label="Loading report" />;
   }
 
   return (
@@ -433,7 +380,7 @@ function AllLeadsReport() {
                 <ChevronLeft className="w-4 h-4" /> Previous
               </button>
               <button
-                onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(prev.pages || prev.page, prev.page + 1) }))}
+                onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(pagination.pages || prev.page, prev.page + 1) }))}
                 disabled={pagination.page >= pagination.pages || tableLoading}
                 className="inline-flex items-center gap-1 px-3 py-1.5 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
               >

@@ -1,7 +1,10 @@
 'use client';
 
 import ReportLoadError from '@/components/reports/ReportLoadError';
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useApiQuery, withParams, errorMessage } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
+
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { Clock3 } from 'lucide-react';
@@ -9,45 +12,29 @@ import { Clock3 } from 'lucide-react';
 type LeadRow = { id: number; fname?: string; lname?: string; created?: string; regdate?: string; status?: string; assigned_to_name?: string };
 
 export default function LeadAgingReportPage() {
-  const [buckets, setBuckets] = useState<Record<string, number>>({});
-  const [oldLeads, setOldLeads] = useState<Array<LeadRow & { age: number }>>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   // Custom created-date window (blank = all leads). Aging itself is always measured to today.
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  // A custom range needs both ends; until then keep showing the current view.
+  const [range, setRange] = useState<{ from: string; to: string }>({ from: '', to: '' });
+  const rangeError = from && to && from > to ? 'The start date must be on or before the end date.' : '';
+  const complete = (!from && !to) || (from && to && !rangeError);
+  if (complete && (range.from !== from || range.to !== to)) setRange({ from, to });
 
-  useEffect(() => {
-    const load = async () => {
-      try {
-        setLoading(true);
-        // Used to fetch up to 500 raw lead rows and compute age buckets +
-        // the "20 oldest" list client-side from that same capped set - both
-        // silently wrong (missing older leads past the first 500) once the
-        // table grew. Real SQL aggregate + ORDER BY instead.
-        const params = new URLSearchParams({ type: 'aging' });
-        if (from && to) {
-          params.set('startDate', `${from} 00:00:00`);
-          params.set('endDate', `${to} 23:59:59`);
-        }
-        const response = await fetch(`/api/reports?${params}`);
-        if (!response.ok) throw new Error(`Server returned ${response.status}`);
-        const json = await response.json();
-        setError('');
-        setBuckets(json.data?.buckets || {});
-        setOldLeads(json.data?.oldLeads || []);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Request failed');
-      } finally {
-        setLoading(false);
-      }
-    };
-    // A custom range needs both ends; until then keep showing the current view.
-    if ((from && !to) || (!from && to)) return;
-    if (from && to && from > to) { setError('The start date must be on or before the end date.'); return; }
-    load();
-  }, [from, to]);
-
+  // Real SQL aggregate + ORDER BY on the server (the old client-side
+  // computation over the first 500 leads silently missed older leads).
+  const agingQuery = useApiQuery<{ data?: { buckets?: Record<string, number>; oldLeads?: Array<LeadRow & { age: number }> } }>(
+    withParams('/api/reports', {
+      type: 'aging',
+      startDate: range.from && range.to ? `${range.from} 00:00:00` : undefined,
+      endDate: range.from && range.to ? `${range.to} 23:59:59` : undefined,
+    }),
+    { keepPrevious: true },
+  );
+  const buckets = useMemo(() => agingQuery.data?.data?.buckets ?? {}, [agingQuery.data]);
+  const oldLeads = useMemo(() => agingQuery.data?.data?.oldLeads ?? [], [agingQuery.data]);
+  const loading = agingQuery.isFetching;
+  const error = rangeError || (agingQuery.error ? errorMessage(agingQuery.error, 'Request failed') : '');
   const { sorted: sortedOldLeads, sortKey: oldLeadSortKey, sortDirection: oldLeadSortDirection, toggleSort: toggleOldLeadSort } = useSortableData(
     oldLeads,
     {
@@ -58,7 +45,7 @@ export default function LeadAgingReportPage() {
     },
   );
 
-  if (loading && oldLeads.length === 0 && Object.keys(buckets).length === 0) return <div className="p-6 text-gray-600">Loading lead aging...</div>;
+  if (agingQuery.isPending) return <PageSkeleton variant="dashboard" label="Loading lead aging" />;
 
   return (
     <div className="space-y-6">

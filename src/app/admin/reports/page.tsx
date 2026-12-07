@@ -1,14 +1,16 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useApiQuery, withParams } from '@/lib/apiQuery';
+import { SkeletonText } from '@/components/ui/skeleton';
 import {
   BarChart3, Download, Filter, Search, Calendar,
   FileText, TrendingUp, Users, DollarSign, Eye
 } from 'lucide-react';
 
 export default function ReportsPage() {
-  const [summary, setSummary] = useState({
+  const emptySummary = {
     totalLeads: 0,
     newLeads: 0,
     activeLeads: 0,
@@ -17,8 +19,7 @@ export default function ReportsPage() {
     pendingRevenue: 0,
     conversionRate: 0,
     generatedAt: ''
-  });
-  const [loading, setLoading] = useState(true);
+  };
   const [reports] = useState([
     {
       id: 1,
@@ -58,10 +59,6 @@ export default function ReportsPage() {
   const [dateRange, setDateRange] = useState('month');
   const [searchTerm, setSearchTerm] = useState('');
 
-  useEffect(() => {
-    fetchLiveSummary();
-  }, [dateRange]);
-
   const getDateRange = () => {
     const end = new Date();
     const start = new Date(end);
@@ -75,33 +72,12 @@ export default function ReportsPage() {
     };
   };
 
-  const fetchLiveSummary = async () => {
-    try {
-      setLoading(true);
-      const { startDate, endDate } = getDateRange();
-      const response = await fetch(`/api/reports?type=leads&startDate=${startDate}&endDate=${endDate}`);
-      if (!response.ok) throw new Error('Failed to fetch live report summary');
-      const result = await response.json();
-      setSummary({
-        ...result.data,
-        generatedAt: result.generatedAt
-      });
-    } catch (error) {
-      console.error('Error loading live reports summary:', error);
-      setSummary({
-        totalLeads: 0,
-        newLeads: 0,
-        activeLeads: 0,
-        convertedLeads: 0,
-        totalRevenue: 0,
-        pendingRevenue: 0,
-        conversionRate: 0,
-        generatedAt: ''
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
+  const summaryQuery = useApiQuery<{ data: Omit<typeof emptySummary, 'generatedAt'>; generatedAt: string }>(
+    withParams('/api/reports', { type: 'leads', ...getDateRange() }),
+  );
+  const summary = summaryQuery.data ? { ...summaryQuery.data.data, generatedAt: summaryQuery.data.generatedAt } : emptySummary;
+  const loading = summaryQuery.isFetching;
+  const fetchLiveSummary = () => summaryQuery.refetch();
 
   const filteredReports = reports.filter(report =>
     report.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -219,7 +195,7 @@ export default function ReportsPage() {
             </div>
             <div className="ml-4">
               <p className="text-sm font-medium text-gray-600">Live Leads</p>
-              <p className="text-2xl font-bold text-gray-900">{loading ? '...' : summary.totalLeads}</p>
+              <p className="text-2xl font-bold text-gray-900">{loading ? <SkeletonText className="h-7 w-16" /> : summary.totalLeads}</p>
             </div>
           </div>
         </div>
@@ -231,7 +207,7 @@ export default function ReportsPage() {
             </div>
             <div className="ml-4">
               <p className="text-sm font-medium text-gray-600">Converted</p>
-              <p className="text-2xl font-bold text-gray-900">{loading ? '...' : summary.convertedLeads}</p>
+              <p className="text-2xl font-bold text-gray-900">{loading ? <SkeletonText className="h-7 w-16" /> : summary.convertedLeads}</p>
             </div>
           </div>
         </div>
@@ -243,7 +219,7 @@ export default function ReportsPage() {
             </div>
             <div className="ml-4">
               <p className="text-sm font-medium text-gray-600">Conversion</p>
-              <p className="text-2xl font-bold text-gray-900">{loading ? '...' : `${summary.conversionRate}%`}</p>
+              <p className="text-2xl font-bold text-gray-900">{loading ? <SkeletonText className="h-7 w-16" /> : `${summary.conversionRate}%`}</p>
             </div>
           </div>
         </div>

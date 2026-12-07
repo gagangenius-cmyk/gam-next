@@ -1,7 +1,9 @@
 'use client';
 
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useMemo } from 'react';
+import { useApiQuery, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import {
@@ -55,7 +57,36 @@ function pctPaid(paid: number, total: number) {
 }
 
 export default function RecoveryReportPage() {
-  const [rows, setRows] = useState<RecoveryRow[]>([]);
+  const [search, setSearch]       = useState('');
+  const [branchId, setBranchId]   = useState('');
+  const [counselorId, setCounselorId] = useState('');
+  const [dateFrom, setDateFrom]   = useState('');
+  const [dateTo, setDateTo]       = useState('');
+  const [minBalance, setMinBalance] = useState('');
+  const debouncedSearch = useDebounce(search, 350);
+  const [page, setPage] = usePageReset([debouncedSearch, branchId, counselorId, dateFrom, dateTo, minBalance]);
+
+  const reportQuery = useApiQuery<{
+    data?: RecoveryRow[];
+    summary?: Summary;
+    pagination?: { page: number; limit: number; total: number; totalPages: number };
+    branches?: Branch[];
+    counselors?: Employee[];
+  }>(
+    withParams('/api/admin/recovery-report', { page, limit: 50, search: debouncedSearch, branch: branchId, counselor: counselorId, dateFrom, dateTo, minBalance }),
+    { keepPrevious: true },
+  );
+  const rows = useMemo(() => reportQuery.data?.data ?? [], [reportQuery.data]);
+  const summary = reportQuery.data?.summary ?? { totalClients: 0, totalFees: 0, totalPaid: 0, totalBalance: 0 };
+  const pagination = reportQuery.data?.pagination ?? { page: 1, limit: 50, total: 0, totalPages: 1 };
+  // Filter options only come back with some responses; keep the last non-empty list.
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [counselors, setCounselors] = useState<Employee[]>([]);
+  const responseBranches = reportQuery.data?.branches;
+  const responseCounselors = reportQuery.data?.counselors;
+  if (responseBranches?.length && responseBranches !== branches) setBranches(responseBranches);
+  if (responseCounselors?.length && responseCounselors !== counselors) setCounselors(responseCounselors);
+  const loading = reportQuery.isFetching;
   const { sorted: sortedRows, sortKey: recoverySortKey, sortDirection: recoverySortDirection, toggleSort: toggleRecoverySort } = useSortableData(
     rows,
     {
@@ -70,50 +101,11 @@ export default function RecoveryReportPage() {
       lastPayment: (row) => row.lastPaymentDate,
     },
   );
-  const [summary, setSummary] = useState<Summary>({ totalClients: 0, totalFees: 0, totalPaid: 0, totalBalance: 0 });
-  const [branches, setBranches] = useState<Branch[]>([]);
-  const [counselors, setCounselors] = useState<Employee[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [pagination, setPagination] = useState({ page: 1, limit: 50, total: 0, totalPages: 1 });
-
-  const [search, setSearch]       = useState('');
-  const [branchId, setBranchId]   = useState('');
-  const [counselorId, setCounselorId] = useState('');
-  const [dateFrom, setDateFrom]   = useState('');
-  const [dateTo, setDateTo]       = useState('');
-  const [minBalance, setMinBalance] = useState('');
-  const [page, setPage]           = useState(1);
-
-  const load = useCallback(async (p = 1) => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({ page: String(p), limit: '50' });
-      if (search) params.set('search', search);
-      if (branchId) params.set('branch', branchId);
-      if (counselorId) params.set('counselor', counselorId);
-      if (dateFrom) params.set('dateFrom', dateFrom);
-      if (dateTo) params.set('dateTo', dateTo);
-      if (minBalance) params.set('minBalance', minBalance);
-
-      const res = await fetch(`/api/admin/recovery-report?${params}`);
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to load');
-
-      setRows(json.data || []);
-      setSummary(json.summary || { totalClients: 0, totalFees: 0, totalPaid: 0, totalBalance: 0 });
-      setPagination(json.pagination || { page: 1, limit: 50, total: 0, totalPages: 1 });
-      if (json.branches?.length) setBranches(json.branches);
-      if (json.counselors?.length) setCounselors(json.counselors);
-    } catch (e: any) {
-      setError(e.message || 'Failed to load');
-    } finally {
-      setLoading(false);
-    }
-  }, [search, branchId, counselorId, dateFrom, dateTo, minBalance]);
-
-  useEffect(() => { load(1); setPage(1); }, [load]);
+  const error = reportQuery.error ? errorMessage(reportQuery.error, 'Failed to load') : '';
+  const load = (p: number) => {
+    if (p !== page) setPage(p);
+    else reportQuery.refetch();
+  };
 
   const reset = () => {
     setSearch(''); setBranchId(''); setCounselorId('');
@@ -125,7 +117,7 @@ export default function RecoveryReportPage() {
     window.print();
   };
 
-  const goPage = (p: number) => { setPage(p); load(p); };
+  const goPage = (p: number) => setPage(p);
 
   const totalBalancePct = summary.totalFees > 0
     ? Math.round((summary.totalBalance / summary.totalFees) * 100)

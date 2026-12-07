@@ -1,7 +1,10 @@
 'use client';
 
 import ReportLoadError from '@/components/reports/ReportLoadError';
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
+import { useApiQuery, errorMessage } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
+
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { TrendingUp } from 'lucide-react';
@@ -14,28 +17,13 @@ type SourceRow = {
 };
 
 export default function LeadSourceAnalyticsPage() {
-  const [sources, setSources] = useState<SourceRow[]>([]);
-  const [summary, setSummary] = useState({ totalLeads: 0, totalConverted: 0, overallConversionRate: 0 });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    const load = async () => {
-      try {
-        setLoading(true);
-        const response = await fetch('/api/reports/lead-source-analytics?timeRange=6months');
-        if (!response.ok) throw new Error(`Server returned ${response.status}`);
-        const data = await response.json();
-        setSources(data.sources || []);
-        setSummary(data.summary || { totalLeads: 0, totalConverted: 0, overallConversionRate: 0 });
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Request failed');
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
-  }, []);
+  const sourcesQuery = useApiQuery<{ sources?: SourceRow[]; summary?: { totalLeads: number; totalConverted: number; overallConversionRate: number } }>(
+    '/api/reports/lead-source-analytics?timeRange=6months',
+  );
+  const sources = useMemo(() => sourcesQuery.data?.sources ?? [], [sourcesQuery.data]);
+  const summary = sourcesQuery.data?.summary ?? { totalLeads: 0, totalConverted: 0, overallConversionRate: 0 };
+  const loading = sourcesQuery.isPending;
+  const error = sourcesQuery.error ? errorMessage(sourcesQuery.error, 'Request failed') : '';
 
   const { sorted: sortedSources, sortKey: sourceSortKey, sortDirection: sourceSortDirection, toggleSort: toggleSourceSort } = useSortableData(
     sources,
@@ -47,7 +35,7 @@ export default function LeadSourceAnalyticsPage() {
     },
   );
 
-  if (loading) return <div className="p-6 text-gray-600">Loading lead source analytics...</div>;
+  if (loading) return <PageSkeleton variant="table" label="Loading lead source analytics" />;
 
   return (
     <div className="space-y-6">

@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useApiQuery, withParams, errorMessage } from '@/lib/apiQuery';
+import { ChartSkeleton, StatCardsSkeleton } from '@/components/ui/skeleton';
 import { TrendingUp, TrendingDown, Minus, Users, Target, DollarSign, Award, Filter as FilterIcon } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { SearchableSelect } from '@/components/ui/searchable-select';
@@ -186,45 +188,30 @@ export default function SalesPerformanceReportPage() {
   const [months, setMonths] = useState(3);
   const [branchId, setBranchId] = useState('');
   const [counselorId, setCounselorId] = useState('');
-  const [trend, setTrend] = useState<MonthlyPoint[]>([]);
-  const [momComparison, setMomComparison] = useState<MomComparison | null>(null);
-  const [branchPerformance, setBranchPerformance] = useState<EntityRow[]>([]);
-  const [counselorPerformance, setCounselorPerformance] = useState<EntityRow[]>([]);
-  const [leadStatusBreakdown, setLeadStatusBreakdown] = useState<BreakdownRow[]>([]);
-  const [leadSourceBreakdown, setLeadSourceBreakdown] = useState<BreakdownRow[]>([]);
-  const [sourcePerformance, setSourcePerformance] = useState<SourcePerformanceRow[]>([]);
-  const [filterOptions, setFilterOptions] = useState<{ branches: { id: number; name: string }[]; counselors: { id: number; name: string }[] }>({ branches: [], counselors: [] });
-  const [scope, setScope] = useState<'full' | 'branch' | 'self'>('full');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const params = new URLSearchParams({ months: String(months) });
-      if (branchId) params.set('branchId', branchId);
-      if (counselorId) params.set('counselorId', counselorId);
-      const res = await fetch(`/api/admin/reports/sales-performance?${params.toString()}`);
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.error || 'Failed to load sales performance report');
-      setTrend(result.trend || []);
-      setMomComparison(result.momComparison || null);
-      setBranchPerformance(result.branchPerformance || []);
-      setCounselorPerformance(result.counselorPerformance || []);
-      setLeadStatusBreakdown(result.leadStatusBreakdown || []);
-      setLeadSourceBreakdown(result.leadSourceBreakdown || []);
-      setSourcePerformance(result.sourcePerformance || []);
-      setFilterOptions(result.filters || { branches: [], counselors: [] });
-      setScope(result.scope || 'full');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load sales performance report');
-    } finally {
-      setLoading(false);
-    }
-  }, [months, branchId, counselorId]);
-
-  useEffect(() => { load(); }, [load]);
+  const reportQuery = useApiQuery<{
+    trend?: MonthlyPoint[];
+    momComparison?: MomComparison | null;
+    branchPerformance?: EntityRow[];
+    counselorPerformance?: EntityRow[];
+    leadStatusBreakdown?: BreakdownRow[];
+    leadSourceBreakdown?: BreakdownRow[];
+    sourcePerformance?: SourcePerformanceRow[];
+    filters?: { branches: { id: number; name: string }[]; counselors: { id: number; name: string }[] };
+    scope?: 'full' | 'branch' | 'self';
+  }>(withParams('/api/admin/reports/sales-performance', { months, branchId, counselorId }), { keepPrevious: true });
+  const report = reportQuery.data;
+  const trend = useMemo(() => report?.trend ?? [], [report]);
+  const momComparison = report?.momComparison ?? null;
+  const branchPerformance = useMemo(() => report?.branchPerformance ?? [], [report]);
+  const counselorPerformance = useMemo(() => report?.counselorPerformance ?? [], [report]);
+  const leadStatusBreakdown = useMemo(() => report?.leadStatusBreakdown ?? [], [report]);
+  const leadSourceBreakdown = useMemo(() => report?.leadSourceBreakdown ?? [], [report]);
+  const sourcePerformance = useMemo(() => report?.sourcePerformance ?? [], [report]);
+  const filterOptions = report?.filters ?? { branches: [], counselors: [] };
+  const scope = report?.scope ?? 'full';
+  const loading = reportQuery.isPending;
+  const error = reportQuery.error ? errorMessage(reportQuery.error, 'Failed to load sales performance report') : '';
+  const load = () => reportQuery.refetch();
 
   // Counselor list is branch-scoped server-side — switching branch can drop
   // the currently selected counselor, so reset it rather than filter silently.
@@ -317,8 +304,9 @@ export default function SalesPerformanceReportPage() {
       {error && <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">{error}</div>}
 
       {loading ? (
-        <div className="flex justify-center py-16">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600" />
+        <div className="space-y-6">
+          <StatCardsSkeleton />
+          <ChartSkeleton label="Loading sales performance" />
         </div>
       ) : (
         <>

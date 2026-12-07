@@ -2,7 +2,10 @@
 
 import ReportLoadError from '@/components/reports/ReportLoadError';
 import { toLocalDateString } from '@/lib/dubaiDate';
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { apiSend, errorMessage } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
@@ -29,48 +32,33 @@ export default function LeadPerformanceReportPage() {
       return `${currencyCode} ${Number(value || 0).toLocaleString()}`;
     }
   };
-  const [rows, setRows] = useState<PerformanceRow[]>([]);
-  const [summary, setSummary] = useState(emptySummary);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    const load = async () => {
-      try {
-        setLoading(true);
-        const end = new Date();
-        const start = new Date(end);
-        start.setMonth(start.getMonth() - 6);
-        const response = await fetch(`/api/reports/generate`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            config: {
-              name: 'Lead Performance',
-              period: 'custom',
-              startDate: toLocalDateString(start),
-              endDate: toLocalDateString(end),
-              counselors: [],
-              includeCharts: false,
-              includeDetails: true,
-              includeTrends: true,
-              format: 'json',
-              sections: { summary: true, performance: true, activities: false, revenue: false, issues: false, trends: false, recommendations: false }
-            }
-          })
-        });
-        if (!response.ok) throw new Error(`Server returned ${response.status}`);
-        const data = await response.json();
-        setRows(data.data?.performance || []);
-        setSummary(data.data?.summary || emptySummary);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Request failed');
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
-  }, []);
+  // Read-only report; the generator endpoint takes its config as a POST body.
+  const performanceQuery = useQuery({
+    queryKey: ['reports', 'lead-performance', 'last-6-months'],
+    queryFn: () => {
+      const end = new Date();
+      const start = new Date(end);
+      start.setMonth(start.getMonth() - 6);
+      return apiSend<{ data?: { performance?: PerformanceRow[]; summary?: typeof emptySummary } }>('/api/reports/generate', 'POST', {
+        config: {
+          name: 'Lead Performance',
+          period: 'custom',
+          startDate: toLocalDateString(start),
+          endDate: toLocalDateString(end),
+          counselors: [],
+          includeCharts: false,
+          includeDetails: true,
+          includeTrends: true,
+          format: 'json',
+          sections: { summary: true, performance: true, activities: false, revenue: false, issues: false, trends: false, recommendations: false }
+        }
+      });
+    },
+  });
+  const rows = useMemo(() => performanceQuery.data?.data?.performance ?? [], [performanceQuery.data]);
+  const summary = performanceQuery.data?.data?.summary ?? emptySummary;
+  const loading = performanceQuery.isPending;
+  const error = performanceQuery.error ? errorMessage(performanceQuery.error, 'Request failed') : '';
 
   const { sorted: sortedRows, sortKey: rowSortKey, sortDirection: rowSortDirection, toggleSort: toggleRowSort } = useSortableData(
     rows,
@@ -84,7 +72,7 @@ export default function LeadPerformanceReportPage() {
     },
   );
 
-  if (loading) return <div className="p-6 text-gray-600">Loading lead performance...</div>;
+  if (loading) return <PageSkeleton variant="table" label="Loading lead performance" />;
 
   return (
     <div className="space-y-6">

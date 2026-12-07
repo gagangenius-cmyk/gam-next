@@ -14,6 +14,11 @@ export function Skeleton({ className, ...props }: HTMLAttributes<HTMLDivElement>
   return <div aria-hidden className={cx('animate-pulse rounded-md bg-gray-200/80', className)} {...props} />;
 }
 
+/** Inline placeholder (a <span>), safe inside <p>, headings and table cells. */
+export function SkeletonText({ className }: { className?: string }) {
+  return <span aria-hidden className={cx('inline-block h-4 w-16 animate-pulse rounded bg-gray-200/80 align-middle', className)} />;
+}
+
 function LoadingRegion({ label = 'Loading', className, children }: { label?: string; className?: string; children: React.ReactNode }) {
   return (
     <div role="status" aria-live="polite" aria-busy="true" className={className}>

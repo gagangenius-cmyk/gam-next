@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { apiSend, useInvalidateApi } from '@/lib/apiQuery';
 import { Drawer } from '@/components/ui/drawer';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Loader2 } from 'lucide-react';
@@ -29,6 +30,7 @@ export function EditThirdPartyPaymentDrawer({
   onSaved: () => void;
 }) {
   const [form, setForm] = useState({ amount: '', Tax: '', payMethod: 'Cash', trans_or_ref_number: '', remarks: '' });
+  const invalidate = useInvalidateApi();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -59,23 +61,16 @@ export function EditThirdPartyPaymentDrawer({
 
     setSaving(true);
     try {
-      const res = await fetch('/api/admin/payments', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: payment.id,
-          type: 'thirdparty',
-          amount,
-          Tax: Number(form.Tax) || 0,
-          payMethod: form.payMethod,
-          trans_or_ref_number: form.trans_or_ref_number,
-          remarks: form.remarks,
-        }),
+      await apiSend('/api/admin/payments', 'PUT', {
+        id: payment.id,
+        type: 'thirdparty',
+        amount,
+        Tax: Number(form.Tax) || 0,
+        payMethod: form.payMethod,
+        trans_or_ref_number: form.trans_or_ref_number,
+        remarks: form.remarks,
       });
-      if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        throw new Error(j.error || 'Failed to update payment');
-      }
+      void invalidate('/api/admin/payments');
 
       window.toast.success('Payment updated');
       onSaved();

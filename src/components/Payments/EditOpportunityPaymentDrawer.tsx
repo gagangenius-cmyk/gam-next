@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { apiSend, useInvalidateApi } from '@/lib/apiQuery';
 import { Drawer } from '@/components/ui/drawer';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Loader2, ExternalLink, Upload, X } from 'lucide-react';
@@ -74,6 +75,7 @@ export function EditOpportunityPaymentDrawer({
   onSaved: () => void;
 }) {
   const [form, setForm] = useState<Record<string, string | boolean>>({});
+  const invalidate = useInvalidateApi();
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
@@ -137,38 +139,31 @@ export function EditOpportunityPaymentDrawer({
         }
       }
 
-      const res = await fetch(`/api/opportunity-payments/${payment.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          paymentDate: form.paymentDate || null,
-          clientName: form.clientName,
-          clientEmail: form.clientEmail,
-          clientPhone: form.clientPhone,
-          serviceName: form.serviceName,
-          // consultantName is deliberately omitted — read-only, the API
-          // always keeps the counselor recorded at creation time.
-          paymentMethod: form.paymentMethod,
-          transactionId: form.transactionId,
-          currency: form.currency,
-          totalAmount,
-          paidAmount,
-          remainingBalance: Math.max(totalAmount - paidAmount, 0),
-          taxAmount: Number(form.taxAmount) || 0,
-          discountAmount: Number(form.discountAmount) || 0,
-          notes: form.notes,
-          description: form.description,
-          remark: form.remark || null,
-          adminFeeIncluded: Boolean(form.adminFeeIncluded),
-          includeVat: form.includeVat !== false,
-          adminFeeAmount: Number(form.adminFeeAmount) || 0,
-          ...(newReceiptUrl ? { receiptUrl: newReceiptUrl } : {}),
-        }),
+      await apiSend(`/api/opportunity-payments/${payment.id}`, 'PUT', {
+        paymentDate: form.paymentDate || null,
+        clientName: form.clientName,
+        clientEmail: form.clientEmail,
+        clientPhone: form.clientPhone,
+        serviceName: form.serviceName,
+        // consultantName is deliberately omitted — read-only, the API
+        // always keeps the counselor recorded at creation time.
+        paymentMethod: form.paymentMethod,
+        transactionId: form.transactionId,
+        currency: form.currency,
+        totalAmount,
+        paidAmount,
+        remainingBalance: Math.max(totalAmount - paidAmount, 0),
+        taxAmount: Number(form.taxAmount) || 0,
+        discountAmount: Number(form.discountAmount) || 0,
+        notes: form.notes,
+        description: form.description,
+        remark: form.remark || null,
+        adminFeeIncluded: Boolean(form.adminFeeIncluded),
+        includeVat: form.includeVat !== false,
+        adminFeeAmount: Number(form.adminFeeAmount) || 0,
+        ...(newReceiptUrl ? { receiptUrl: newReceiptUrl } : {}),
       });
-      if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        throw new Error(j.error || 'Failed to update payment');
-      }
+      void invalidate('/api/opportunity-payments', '/api/admin/opportunity-payments', '/api/admin/payment-verification', '/api/leads');
 
       window.toast.success('Receipt updated');
       onSaved();

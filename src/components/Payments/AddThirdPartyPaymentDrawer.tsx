@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { apiSend, useApiQuery, useInvalidateApi } from '@/lib/apiQuery';
+import { useDebounce } from '@/hooks/useDebounce';
 import { Drawer } from '@/components/ui/drawer';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Loader2 } from 'lucide-react';
@@ -77,6 +79,8 @@ const emptyForm = {
   remarks: '',
 };
 
+const EMPTY_CURRENCIES: CurrencyOption[] = [];
+
 export function AddThirdPartyPaymentDrawer({
   open,
   onClose,
@@ -88,59 +92,42 @@ export function AddThirdPartyPaymentDrawer({
 }) {
   const [form, setForm] = useState(emptyForm);
   const [file, setFile] = useState<File | null>(null);
-  const [currencies, setCurrencies] = useState<CurrencyOption[]>([]);
-  const [lead, setLead] = useState<LeadLookup | null>(null);
-  const [leadLookupState, setLeadLookupState] = useState<'idle' | 'loading' | 'notfound'>('idle');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const invalidate = useInvalidateApi();
 
   useEffect(() => {
     if (!open) return;
     setForm(emptyForm);
     setFile(null);
-    setLead(null);
-    setLeadLookupState('idle');
     setError('');
-    fetch('/api/currencies')
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data) => setCurrencies(Array.isArray(data) ? data : []))
-      .catch(() => setCurrencies([]));
   }, [open]);
+
+  const currenciesQuery = useApiQuery<CurrencyOption[]>(open ? '/api/currencies' : null);
+  const currencies = Array.isArray(currenciesQuery.data) ? currenciesQuery.data : EMPTY_CURRENCIES;
 
   // Confirms the lead exists (and shows the client's name + region) as the
   // id is typed, debounced — the legacy form skipped this because it was
   // always opened from an already-selected lead's own page; this one is
   // opened from the standalone Payments list, so the id is free-typed.
-  useEffect(() => {
-    const id = Number(form.leadId);
-    if (!id) {
-      setLead(null);
-      setLeadLookupState('idle');
-      return;
-    }
-    setLeadLookupState('loading');
-    const handle = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/leads/${id}`);
-        if (!res.ok) {
-          setLead(null);
-          setLeadLookupState('notfound');
-          return;
-        }
-        const data = await res.json();
-        setLead({
-          id,
-          name: `${data.fname || ''} ${data.lname || ''}`.trim() || `Lead #${id}`,
-          region: data.dmRegion?.name || null,
-        });
-        setLeadLookupState('idle');
-      } catch {
-        setLead(null);
-        setLeadLookupState('notfound');
+  const typedLeadId = Number(form.leadId) || 0;
+  const debouncedLeadId = useDebounce(typedLeadId, 400);
+  const leadQuery = useApiQuery<{ fname?: string; lname?: string; dmRegion?: { name?: string } | null }>(
+    debouncedLeadId ? `/api/leads/${debouncedLeadId}` : null,
+    { retry: false },
+  );
+  const lead: LeadLookup | null = typedLeadId && debouncedLeadId === typedLeadId && leadQuery.data
+    ? {
+        id: typedLeadId,
+        name: `${leadQuery.data.fname || ''} ${leadQuery.data.lname || ''}`.trim() || `Lead #${typedLeadId}`,
+        region: leadQuery.data.dmRegion?.name || null,
       }
-    }, 400);
-    return () => clearTimeout(handle);
-  }, [form.leadId]);
+    : null;
+  const leadLookupState: 'idle' | 'loading' | 'notfound' =
+    !typedLeadId ? 'idle'
+    : debouncedLeadId !== typedLeadId || leadQuery.isPending ? 'loading'
+    : leadQuery.isError ? 'notfound'
+    : 'idle';
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
@@ -171,26 +158,19 @@ export function AddThirdPartyPaymentDrawer({
       const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
       const blob = await uploadFileToBlob(file, `third-party-receipts/${leadId}/${Date.now()}_${safeName}`);
 
-      const res = await fetch('/api/admin/payments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type: 'thirdparty',
-          leadId,
-          particular: form.particular,
-          amount,
-          payMethod: form.payMethod,
-          payoption: form.payMethod === 'Net Banking' || form.payMethod === 'Cheque' ? form.payoption : '',
-          paycardoption: form.payMethod === 'Debit/Credit Card' ? form.paycardoption : '',
-          currency_id: form.currency_id || null,
-          remarks: form.remarks,
-          counselor_receipt: blob.url,
-        }),
+      await apiSend('/api/admin/payments', 'POST', {
+        type: 'thirdparty',
+        leadId,
+        particular: form.particular,
+        amount,
+        payMethod: form.payMethod,
+        payoption: form.payMethod === 'Net Banking' || form.payMethod === 'Cheque' ? form.payoption : '',
+        paycardoption: form.payMethod === 'Debit/Credit Card' ? form.paycardoption : '',
+        currency_id: form.currency_id || null,
+        remarks: form.remarks,
+        counselor_receipt: blob.url,
       });
-      if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        throw new Error(j.error || 'Failed to create third-party payment');
-      }
+      void invalidate('/api/admin/payments');
 
       window.toast.success('Third-party payment recorded');
       onCreated();

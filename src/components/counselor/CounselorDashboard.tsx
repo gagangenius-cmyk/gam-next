@@ -1,7 +1,8 @@
 'use client';
 
 import { appointmentStatus, formatAppointmentTime, toneClasses } from '@/lib/appointmentDisplay';
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
+import { useApiQuery, withParams } from '@/lib/apiQuery';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import {
   Calendar,
@@ -132,13 +133,50 @@ function Delta({ current, previous }: { current: number; previous: number }) {
   );
 }
 
+const EMPTY_APPOINTMENTS: AppointmentRow[] = [];
+const EMPTY_FOLLOW_UPS: FollowUpRow[] = [];
+const EMPTY_RECOVERY: RecoveryRow[] = [];
+
 export default function CounselorDashboard() {
   const { user, currencyCode } = useAuth();
   // Shows the logged-in user's own branch currency (AED, QAR, etc.), not a
   // hardcoded "$" - branches span multiple countries/currencies.
   const money = (v: number) => `${currencyCode} ${(v || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
-  const [stats, setStats] = useState<DashboardStats>(emptyStats);
-  const [todayAppointments, setTodayAppointments] = useState<AppointmentRow[]>([]);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const dashboardQuery = useApiQuery<any>('/api/admin/dashboard');
+  const recoveryQuery = useApiQuery<{ data?: RecoveryRow[]; summary?: { totalBalance?: number } }>(
+    user?.id ? withParams('/api/admin/recovery-report', { counselor: user.id, limit: 8 }) : null,
+  );
+
+  const stats = useMemo<DashboardStats>(() => {
+    const json = dashboardQuery.data;
+    const s = json && (json.success && json.data ? json.data.stats : json);
+    if (!s) return emptyStats;
+    return {
+      totalLeads: s.totalLeads || 0,
+      convertedLeads: s.convertedLeads || 0,
+      conversionRate: parseFloat(s.conversionRate || 0) || 0,
+      pendingFollowups: s.pendingFollowups || 0,
+      totalAppointments: s.totalAppointments || 0,
+      todayAppointments: s.todayAppointments || 0,
+      pendingAppointments: s.pendingAppointments || 0,
+      upcomingAppointments: s.upcomingAppointments || 0,
+      totalRevenue: s.totalRevenue || 0,
+      totalPaidAmount: s.totalPaidAmount || 0,
+      totalBalance: s.totalBalance || 0,
+      monthTrend: s.monthTrend || emptyStats.monthTrend,
+    };
+  }, [dashboardQuery.data]);
+  const todayAppointments: AppointmentRow[] = dashboardQuery.data?.data?.todayAppointments || EMPTY_APPOINTMENTS;
+  const todayFollowUps: FollowUpRow[] = dashboardQuery.data?.data?.todayFollowUps || EMPTY_FOLLOW_UPS;
+  const recovery = recoveryQuery.data?.data ?? EMPTY_RECOVERY;
+  const recoveryTotal = recoveryQuery.data?.summary?.totalBalance || 0;
+  const isLoading = dashboardQuery.isFetching || recoveryQuery.isFetching;
+  const load = () => {
+    void dashboardQuery.refetch();
+    if (user?.id) void recoveryQuery.refetch();
+  };
+
   const { sorted: sortedTodayAppointments, sortKey: appointmentSortKey, sortDirection: appointmentSortDirection, toggleSort: toggleAppointmentSort } = useSortableData(
     todayAppointments,
     {
@@ -148,61 +186,6 @@ export default function CounselorDashboard() {
       status: (a) => appointmentStatus(a).label,
     },
   );
-  const [todayFollowUps, setTodayFollowUps] = useState<FollowUpRow[]>([]);
-  const [recovery, setRecovery] = useState<RecoveryRow[]>([]);
-  const [recoveryTotal, setRecoveryTotal] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
-  const [lastUpdated, setLastUpdated] = useState('');
-
-  const load = async () => {
-    setIsLoading(true);
-    try {
-      const [dashRes, recoveryRes] = await Promise.all([
-        fetch('/api/admin/dashboard'),
-        user?.id ? fetch(`/api/admin/recovery-report?counselor=${user.id}&limit=8`) : Promise.resolve(null),
-      ]);
-
-      if (dashRes.ok) {
-        const json = await dashRes.json();
-        const s = json.success && json.data ? json.data.stats : json;
-        if (s) {
-          setStats({
-            totalLeads: s.totalLeads || 0,
-            convertedLeads: s.convertedLeads || 0,
-            conversionRate: parseFloat(s.conversionRate || 0) || 0,
-            pendingFollowups: s.pendingFollowups || 0,
-            totalAppointments: s.totalAppointments || 0,
-            todayAppointments: s.todayAppointments || 0,
-            pendingAppointments: s.pendingAppointments || 0,
-            upcomingAppointments: s.upcomingAppointments || 0,
-            totalRevenue: s.totalRevenue || 0,
-            totalPaidAmount: s.totalPaidAmount || 0,
-            totalBalance: s.totalBalance || 0,
-            monthTrend: s.monthTrend || emptyStats.monthTrend,
-          });
-        }
-        setTodayAppointments(json.data?.todayAppointments || []);
-        setTodayFollowUps(json.data?.todayFollowUps || []);
-      }
-
-      if (recoveryRes && recoveryRes.ok) {
-        const rjson = await recoveryRes.json();
-        setRecovery(rjson.data || []);
-        setRecoveryTotal(rjson.summary?.totalBalance || 0);
-      }
-
-      setLastUpdated(new Date().toLocaleString());
-    } catch (error) {
-      console.error('Counselor dashboard load error:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
 
   const trendData = [
     { name: 'Leads', 'Last Month': stats.monthTrend.lastMonthLeads, 'This Month': stats.monthTrend.thisMonthLeads },

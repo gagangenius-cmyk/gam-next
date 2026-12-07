@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useMemo } from 'react';
+import { errorMessage, useApiQuery, withParams } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import {
   Users, TrendingUp, Target, DollarSign, Calendar, Award,
@@ -149,29 +151,21 @@ export default function PerformanceAnalytics() {
       return `${currencyCode} ${fmt(n)}`;
     }
   };
-  const [data, setData] = useState<AnalyticsData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [range, setRange] = useState('month');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
   const [activeTab, setActiveTab] = useState<'counselors' | 'branches'>('counselors');
 
-  const load = useCallback(async (r: string) => {
-    setLoading(true);
-    setError('');
-    try {
-      const res = await fetch(r === 'custom' ? `/api/analytics?range=custom&from=${customFrom}&to=${customTo}` : `/api/analytics?range=${r}`);
-      if (!res.ok) throw new Error(await res.text());
-      setData(await res.json());
-    } catch (e: any) {
-      setError(e.message || 'Failed to load analytics');
-    } finally {
-      setLoading(false);
-    }
-  }, [customFrom, customTo]);
-
-  useEffect(() => { load(range); }, [range, load]);
+  const analyticsQuery = useApiQuery<AnalyticsData>(
+    range === 'custom'
+      ? withParams('/api/analytics', { range: 'custom', from: customFrom, to: customTo })
+      : withParams('/api/analytics', { range }),
+    { keepPrevious: true },
+  );
+  const data = analyticsQuery.data ?? null;
+  const loading = analyticsQuery.isPending && !analyticsQuery.isError;
+  const error = analyticsQuery.error ? errorMessage(analyticsQuery.error, 'Failed to load analytics') : '';
+  const load = (_range?: string) => analyticsQuery.refetch();
 
   const { sorted: sortedCounselorPerformance, sortKey: counselorSortKey, sortDirection: counselorSortDirection, toggleSort: toggleCounselorSort } = useSortableData(
     data?.counselorPerformance || [],
@@ -218,10 +212,7 @@ export default function PerformanceAnalytics() {
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-100 gap-3 text-gray-500">
-        <RefreshCw className="w-8 h-8 animate-spin text-[#9A6A2B]" />
-        <span>Loading live data…</span>
-      </div>
+      <PageSkeleton variant="dashboard" label="Loading live data" />
     );
   }
 
@@ -294,7 +285,7 @@ export default function PerformanceAnalytics() {
             className="p-2 rounded-lg border border-gray-200 hover:bg-gray-50 text-gray-500"
             title="Refresh"
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw className={`w-4 h-4 ${analyticsQuery.isFetching ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>

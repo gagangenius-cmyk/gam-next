@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useMemo } from 'react';
+import { useApiQuery, withParams } from '@/lib/apiQuery';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import {
   Users,
@@ -112,11 +113,53 @@ function Delta({ current, previous }: { current: number; previous: number }) {
   );
 }
 
+const EMPTY_TEAM: CounselorRow[] = [];
+const EMPTY_RECOVERY: RecoveryRow[] = [];
+
 export default function BranchManagerDashboard() {
   const { user, currencyCode } = useAuth();
   const money = (v: number) => `${currencyCode} ${(v || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
-  const [stats, setStats] = useState<DashboardStats>(emptyStats);
-  const [team, setTeam] = useState<CounselorRow[]>([]);
+  const branchId = user?.branch;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const dashboardQuery = useApiQuery<any>('/api/admin/dashboard');
+  const teamQuery = useApiQuery<{ counselors?: CounselorRow[]; summary?: { total: number; active: number; avgConversion: number } }>(
+    branchId ? withParams('/api/admin/counselors', { branch: branchId }) : null,
+  );
+  const recoveryQuery = useApiQuery<{ data?: RecoveryRow[]; summary?: { totalBalance?: number } }>(
+    branchId ? withParams('/api/admin/recovery-report', { branch: branchId, limit: 8 }) : null,
+  );
+
+  const stats = useMemo<DashboardStats>(() => {
+    const json = dashboardQuery.data;
+    const s = json && (json.success && json.data ? json.data.stats : json);
+    if (!s) return emptyStats;
+    return {
+      totalLeads: s.totalLeads || 0,
+      convertedLeads: s.convertedLeads || 0,
+      conversionRate: parseFloat(s.conversionRate || 0) || 0,
+      pendingFollowups: s.pendingFollowups || 0,
+      totalAppointments: s.totalAppointments || 0,
+      todayAppointments: s.todayAppointments || 0,
+      totalBalance: s.totalBalance || 0,
+      totalPaidAmount: s.totalPaidAmount || 0,
+      totalEmployees: s.totalEmployees || 0,
+      monthTrend: s.monthTrend || emptyStats.monthTrend,
+    };
+  }, [dashboardQuery.data]);
+  const team = teamQuery.data?.counselors ?? EMPTY_TEAM;
+  const teamSummary = teamQuery.data?.summary || { total: 0, active: 0, avgConversion: 0 };
+  const branchName = team[0]?.branch || 'Your Branch';
+  const recovery = recoveryQuery.data?.data ?? EMPTY_RECOVERY;
+  const recoveryTotal = recoveryQuery.data?.summary?.totalBalance || 0;
+  const isLoading = dashboardQuery.isFetching || teamQuery.isFetching || recoveryQuery.isFetching;
+  const load = () => {
+    void dashboardQuery.refetch();
+    if (branchId) {
+      void teamQuery.refetch();
+      void recoveryQuery.refetch();
+    }
+  };
+
   const { sorted: sortedTeam, sortKey: teamSortKey, sortDirection: teamSortDirection, toggleSort: toggleTeamSort } = useSortableData(
     team,
     {
@@ -128,64 +171,6 @@ export default function BranchManagerDashboard() {
       pendingFollowups: (c) => c.pendingFollowups,
     },
   );
-  const [teamSummary, setTeamSummary] = useState({ total: 0, active: 0, avgConversion: 0 });
-  const [recovery, setRecovery] = useState<RecoveryRow[]>([]);
-  const [recoveryTotal, setRecoveryTotal] = useState(0);
-  const [branchName, setBranchName] = useState('Your Branch');
-  const [isLoading, setIsLoading] = useState(true);
-
-  const load = async () => {
-    setIsLoading(true);
-    try {
-      const branchId = user?.branch;
-      const [dashRes, teamRes, recoveryRes] = await Promise.all([
-        fetch('/api/admin/dashboard'),
-        branchId ? fetch(`/api/admin/counselors?branch=${branchId}`) : Promise.resolve(null),
-        branchId ? fetch(`/api/admin/recovery-report?branch=${branchId}&limit=8`) : Promise.resolve(null),
-      ]);
-
-      if (dashRes.ok) {
-        const json = await dashRes.json();
-        const s = json.success && json.data ? json.data.stats : json;
-        if (s) {
-          setStats({
-            totalLeads: s.totalLeads || 0,
-            convertedLeads: s.convertedLeads || 0,
-            conversionRate: parseFloat(s.conversionRate || 0) || 0,
-            pendingFollowups: s.pendingFollowups || 0,
-            totalAppointments: s.totalAppointments || 0,
-            todayAppointments: s.todayAppointments || 0,
-            totalBalance: s.totalBalance || 0,
-            totalPaidAmount: s.totalPaidAmount || 0,
-            totalEmployees: s.totalEmployees || 0,
-            monthTrend: s.monthTrend || emptyStats.monthTrend,
-          });
-        }
-      }
-
-      if (teamRes && teamRes.ok) {
-        const tjson = await teamRes.json();
-        setTeam(tjson.counselors || []);
-        setTeamSummary(tjson.summary || { total: 0, active: 0, avgConversion: 0 });
-        if (tjson.counselors?.[0]?.branch) setBranchName(tjson.counselors[0].branch);
-      }
-
-      if (recoveryRes && recoveryRes.ok) {
-        const rjson = await recoveryRes.json();
-        setRecovery(rjson.data || []);
-        setRecoveryTotal(rjson.summary?.totalBalance || 0);
-      }
-    } catch (error) {
-      console.error('Branch manager dashboard load error:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.branch]);
 
   const trendData = [
     { name: 'Leads', 'Last Month': stats.monthTrend.lastMonthLeads, 'This Month': stats.monthTrend.thisMonthLeads },

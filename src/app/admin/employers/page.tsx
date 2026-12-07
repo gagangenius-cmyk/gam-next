@@ -1,7 +1,10 @@
 'use client';
 
+import { PageSkeleton } from '@/components/ui/skeleton';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend } from '@/lib/apiQuery';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import type { CrmEmployerAttributes } from '@/models';
@@ -9,11 +12,24 @@ import { useAuth } from '@/contexts/AuthContext';
 import { isCeo } from '@/lib/roleChecks';
 import { Eye, Pencil, Trash2, Briefcase, Mail } from 'lucide-react';
 
+const normalizeEmployer = (employer: CrmEmployerAttributes): CrmEmployerAttributes => ({
+  ...employer,
+  name: employer.name || '',
+  email: employer.email || '',
+  mobile: employer.mobile || '',
+  website: employer.website || '',
+  company_name: employer.company_name || '',
+  created: employer.created ? new Date(employer.created) : new Date(),
+});
+
 export default function EmployersManagement() {
   const { user } = useAuth();
   const canDelete = isCeo(user as any);
-  const [employers, setEmployers] = useState<CrmEmployerAttributes[]>([]);
-  const [loading, setLoading] = useState(true);
+  const employersQuery = useApiQuery<{ data?: CrmEmployerAttributes[] }>('/api/admin/employers?limit=100');
+  const employers = useMemo(() => (employersQuery.data?.data ?? []).map(normalizeEmployer), [employersQuery.data]);
+  const loading = employersQuery.isPending && !employersQuery.isError;
+  const invalidate = useInvalidateApi();
+  const fetchEmployers = () => invalidate('/api/admin/employers');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedEmployer, setSelectedEmployer] = useState<CrmEmployerAttributes | null>(null);
   const [showModal, setShowModal] = useState(false);
@@ -29,37 +45,6 @@ export default function EmployersManagement() {
     company_name: '',
     created_by: 1,
   });
-
-  useEffect(() => {
-    fetchEmployers();
-  }, []);
-
-  const normalizeEmployer = (employer: CrmEmployerAttributes): CrmEmployerAttributes => ({
-    ...employer,
-    name: employer.name || '',
-    email: employer.email || '',
-    mobile: employer.mobile || '',
-    website: employer.website || '',
-    company_name: employer.company_name || '',
-    created: employer.created ? new Date(employer.created) : new Date(),
-  });
-
-  const fetchEmployers = async () => {
-    try {
-      setLoading(true);
-      const response = await fetch('/api/admin/employers?limit=100');
-      if (!response.ok) {
-        throw new Error('Failed to fetch employers');
-      }
-      const result = await response.json();
-      setEmployers((result.data || []).map(normalizeEmployer));
-    } catch (error) {
-      console.error('Failed to load employers:', error);
-      setEmployers([]);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const filteredEmployers = employers.filter(employer =>
     (employer.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -85,53 +70,65 @@ export default function EmployersManagement() {
     setShowModal(true);
   };
 
+  const emptyEmployer = {
+    name: '',
+    email: '',
+    mobile: '',
+    paddress: '',
+    vendor_id: 1,
+    status: 1,
+    website: '',
+    company_name: '',
+    created_by: 1,
+  };
+
+  const addMutation = useMutation({
+    mutationFn: (employer: typeof emptyEmployer) =>
+      apiSend('/api/admin/employers', 'POST', {
+        ...employer,
+        name: employer.name.trim(),
+        email: employer.email.trim(),
+        mobile: employer.mobile.trim(),
+        paddress: employer.paddress.trim(),
+        website: employer.website.trim(),
+        company_name: employer.company_name.trim(),
+      }),
+    onSettled: async () => {
+      await fetchEmployers();
+      setNewEmployer(emptyEmployer);
+      setShowAddModal(false);
+    },
+  });
+
   const handleAddEmployer = async () => {
     if (newEmployer.name && newEmployer.company_name) {
-      await fetch('/api/admin/employers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...newEmployer,
-          name: newEmployer.name.trim(),
-          email: newEmployer.email.trim(),
-          mobile: newEmployer.mobile.trim(),
-          paddress: newEmployer.paddress.trim(),
-          website: newEmployer.website.trim(),
-          company_name: newEmployer.company_name.trim(),
-        }),
-      });
-      await fetchEmployers();
-      setNewEmployer({
-        name: '',
-        email: '',
-        mobile: '',
-        paddress: '',
-        vendor_id: 1,
-        status: 1,
-        website: '',
-        company_name: '',
-        created_by: 1,
-      });
-      setShowAddModal(false);
+      await addMutation.mutateAsync(newEmployer).catch(() => undefined);
     }
   };
 
-  const handleEditEmployer = async (id: number, updatedEmployer: Partial<CrmEmployerAttributes>) => {
-    await fetch('/api/admin/employers', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, ...updatedEmployer }),
-    });
+  const closeDetail = async () => {
     await fetchEmployers();
     setShowModal(false);
     setSelectedEmployer(null);
   };
 
+  const editMutation = useMutation({
+    mutationFn: ({ id, updatedEmployer }: { id: number; updatedEmployer: Partial<CrmEmployerAttributes> }) =>
+      apiSend('/api/admin/employers', 'PUT', { id, ...updatedEmployer }),
+    onSettled: closeDetail,
+  });
+
+  const handleEditEmployer = async (id: number, updatedEmployer: Partial<CrmEmployerAttributes>) => {
+    await editMutation.mutateAsync({ id, updatedEmployer }).catch(() => undefined);
+  };
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/admin/employers?id=${id}`, 'DELETE'),
+    onSettled: closeDetail,
+  });
+
   const handleDeleteEmployer = async (id: number) => {
-    await fetch(`/api/admin/employers?id=${id}`, { method: 'DELETE' });
-    await fetchEmployers();
-    setShowModal(false);
-    setSelectedEmployer(null);
+    await deleteMutation.mutateAsync(id).catch(() => undefined);
   };
 
   const getStatusColor = (status: number) => {
@@ -143,11 +140,7 @@ export default function EmployersManagement() {
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading employers" />;
   }
 
   return (

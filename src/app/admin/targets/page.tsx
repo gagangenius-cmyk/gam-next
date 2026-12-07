@@ -2,6 +2,9 @@
 
 import { localToday } from '@/lib/dubaiDate';
 import { useEffect, useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, ensureSuccess, errorMessage } from '@/lib/apiQuery';
+import { ListSkeleton } from '@/components/ui/skeleton';
 import { Target, TrendingUp, Wallet, ChevronRight, X, Trash2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -58,39 +61,25 @@ function ProgressBar({ actual, target, label }: { actual: number; target: number
 
 export default function TargetsPage() {
   const { user } = useAuth();
-  const [employees, setEmployees] = useState<OrgEmployee[]>([]);
-  const [targets, setTargets] = useState<EmployeeTarget[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [actionError, setError] = useState('');
   const [notice, setNotice] = useState('');
-
   // Cascading drill-down path: an array of selected employee ids, root to leaf.
   const [path, setPath] = useState<number[]>([]);
   const [month, setMonth] = useState(thisMonth());
   const [targetType, setTargetType] = useState<TargetType>('new_leads');
   const [form, setForm] = useState({ meetings: '', appointments: '', salesRevenue: '', collection: '', notes: '' });
-  const [saving, setSaving] = useState(false);
-  const [progress, setProgress] = useState<TargetProgress | null>(null);
+  const invalidate = useInvalidateApi();
 
-  const load = async () => {
-    setLoading(true); setError('');
-    try {
-      const [hierarchyRes, targetsRes] = await Promise.all([
-        fetch('/api/targets/hierarchy'),
-        fetch(`/api/targets?month=${month}`),
-      ]);
-      const hierarchyJson = await hierarchyRes.json();
-      const targetsJson = await targetsRes.json();
-      if (!hierarchyRes.ok || !hierarchyJson.success) throw new Error(hierarchyJson.error || 'Failed to load org hierarchy');
-      if (!targetsRes.ok || !targetsJson.success) throw new Error(targetsJson.error || 'Failed to load targets');
-      setEmployees(hierarchyJson.employees || []);
-      setTargets(targetsJson.targets || []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load');
-    } finally { setLoading(false); }
-  };
-
-  useEffect(() => { load();   }, [month]);
+  const hierarchyQuery = useApiQuery<{ success?: boolean; employees?: OrgEmployee[] }>('/api/targets/hierarchy', { checkSuccess: true });
+  const targetsQuery = useApiQuery<{ success?: boolean; targets?: EmployeeTarget[] }>(`/api/targets?month=${month}`, { checkSuccess: true, keepPrevious: true });
+  const employees = useMemo(() => hierarchyQuery.data?.employees ?? [], [hierarchyQuery.data]);
+  const targets = useMemo(() => targetsQuery.data?.targets ?? [], [targetsQuery.data]);
+  const loading = (hierarchyQuery.isPending && !hierarchyQuery.isError) || (targetsQuery.isPending && !targetsQuery.isError);
+  const loadError = hierarchyQuery.error
+    ? errorMessage(hierarchyQuery.error, 'Failed to load org hierarchy')
+    : targetsQuery.error ? errorMessage(targetsQuery.error, 'Failed to load targets') : '';
+  const error = actionError || loadError;
+  const load = () => invalidate('/api/targets');
 
   const topLevel = useMemo(() => employees.filter((e) => e.managerId === null), [employees]);
   const childrenOf = (id: number) => employees.filter((e) => e.managerId === id);
@@ -112,54 +101,50 @@ export default function TargetsPage() {
     });
   }, [existingTarget?.id, targetType, selectedEmployee?.id]);
 
-  useEffect(() => {
-    if (!selectedEmployee) { setProgress(null); return; }
-    fetch(`/api/targets/progress?employeeId=${selectedEmployee.id}&month=${month}`)
-      .then((r) => r.json())
-      .then((j) => setProgress(j.success ? j.progress : null))
-      .catch(() => setProgress(null));
-  }, [selectedEmployee?.id, month]);
+  const progressQuery = useApiQuery<{ success?: boolean; progress?: TargetProgress }>(
+    selectedEmployee ? `/api/targets/progress?employeeId=${selectedEmployee.id}&month=${month}` : null,
+  );
+  const progress = selectedEmployee && progressQuery.data?.success ? progressQuery.data.progress ?? null : null;
 
   const pickAt = (level: number, id: number) => {
     setPath((current) => [...current.slice(0, level), id]);
   };
 
-  const save = async () => {
+  const saveMutation = useMutation({
+    mutationFn: (employee: OrgEmployee) =>
+      apiSend('/api/targets', 'POST', {
+        employeeId: employee.id,
+        targetMonth: month,
+        targetType,
+        meetingsTarget: targetType === 'new_leads' && form.meetings ? Number(form.meetings) : null,
+        appointmentsTarget: targetType === 'new_leads' && form.appointments ? Number(form.appointments) : null,
+        salesRevenueTarget: targetType === 'new_leads' && form.salesRevenue ? Number(form.salesRevenue) : null,
+        collectionTarget: targetType === 'collection' && form.collection ? Number(form.collection) : null,
+        notes: form.notes || null,
+      }).then((r) => ensureSuccess(r, 'Failed to save target')),
+    onMutate: () => setError(''),
+    onSuccess: (_r, employee) => {
+      setNotice(`Target saved for ${employee.name}`);
+      return load();
+    },
+    onError: (err) => setError(errorMessage(err, 'Failed to save target')),
+  });
+  const saving = saveMutation.isPending;
+
+  const save = () => {
     if (!selectedEmployee) return;
-    setSaving(true); setError('');
-    try {
-      const res = await fetch('/api/targets', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          employeeId: selectedEmployee.id,
-          targetMonth: month,
-          targetType,
-          meetingsTarget: targetType === 'new_leads' && form.meetings ? Number(form.meetings) : null,
-          appointmentsTarget: targetType === 'new_leads' && form.appointments ? Number(form.appointments) : null,
-          salesRevenueTarget: targetType === 'new_leads' && form.salesRevenue ? Number(form.salesRevenue) : null,
-          collectionTarget: targetType === 'collection' && form.collection ? Number(form.collection) : null,
-          notes: form.notes || null,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to save target');
-      setNotice(`Target saved for ${selectedEmployee.name}`);
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save target');
-    } finally { setSaving(false); }
+    saveMutation.mutate(selectedEmployee);
   };
 
-  const removeTarget = async (id: number) => {
+  const deleteMutation = useMutation({
+    mutationFn: (id: number) => apiSend(`/api/targets/${id}`, 'DELETE').then((r) => ensureSuccess(r, 'Failed to delete')),
+    onSuccess: () => load(),
+    onError: (err) => setError(errorMessage(err, 'Failed to delete target')),
+  });
+
+  const removeTarget = (id: number) => {
     if (!confirm('Delete this target?')) return;
-    try {
-      const res = await fetch(`/api/targets/${id}`, { method: 'DELETE' });
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.error || 'Failed to delete');
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete target');
-    }
+    deleteMutation.mutate(id);
   };
 
   const levels: OrgEmployee[][] = [topLevel];
@@ -192,7 +177,7 @@ export default function TargetsPage() {
 
         <section className="rounded-2xl border border-[var(--dmc-border)] bg-white p-5 shadow-sm">
           <h2 className="mb-3 font-semibold text-[var(--dmc-ink)]">Select who this target is for</h2>
-          {loading ? <p className="text-sm text-[var(--dmc-muted)]">Loading org chart…</p> : (
+          {loading ? <ListSkeleton rows={4} label="Loading org chart" /> : (
             <div className="space-y-3">
               {levels.map((level, levelIndex) => (
                 <div key={levelIndex} className="flex flex-wrap items-center gap-2">

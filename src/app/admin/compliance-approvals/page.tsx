@@ -3,7 +3,11 @@
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
-import { useState, useEffect, useCallback } from 'react';
+import { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { ApiRequestError } from '@/lib/apiClient';
+import { useApiQuery, useInvalidateApi, apiSend, ensureSuccess, withParams, errorMessage } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 import {
   CheckCircle, XCircle, Clock, FileCheck, User,
   Search, RefreshCw, ChevronDown, ChevronUp,
@@ -64,14 +68,12 @@ const STATUS_ICONS: Record<string, React.ReactNode> = {
 export default function ComplianceApprovalsPage() {
   const { user } = useAuth();
   const canReview = isBranchManagerOrCeo(user);
-  const [approvals, setApprovals] = useState<ComplianceApproval[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [actionLoading, setActionLoading] = useState<number | null>(null);
-  const [error, setError] = useState('');
+  const [actionError, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [statusFilter, setStatusFilter] = useState('pending');
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  const invalidate = useInvalidateApi();
 
   // Modal state
   const [modal, setModal] = useState<{
@@ -81,90 +83,61 @@ export default function ComplianceApprovalsPage() {
   const [reviewNotes, setReviewNotes] = useState('');
   const [reviewerName, setReviewerName] = useState('');
   const [aiReview, setAiReview] = useState('');
-  const [aiReviewing, setAiReviewing] = useState(false);
 
-  const handleAiReview = async (approvalId: number) => {
-    setAiReviewing(true);
-    setAiReview('');
-    try {
-      const response = await fetch(`/api/opportunity-compliance-approvals/${approvalId}/ai-review`, { method: 'POST' });
-      const result = await response.json().catch(() => ({}));
-      if (response.ok && result.review) {
-        setAiReview(result.review);
-      } else {
-        setAiReview(result.error || 'Failed to generate a review.');
-      }
-    } catch (error) {
-      console.error('Error running AI compliance review:', error);
-      setAiReview('Failed to generate a review.');
-    } finally {
-      setAiReviewing(false);
-    }
-  };
+  const aiReviewMutation = useMutation({
+    mutationFn: (approvalId: number) =>
+      apiSend<{ review?: string; error?: string }>(`/api/opportunity-compliance-approvals/${approvalId}/ai-review`, 'POST'),
+    onMutate: () => setAiReview(''),
+    onSuccess: (result) => setAiReview(result.review || result.error || 'Failed to generate a review.'),
+    onError: (err) => setAiReview(err instanceof ApiRequestError && err.message !== 'Request failed' ? err.message : 'Failed to generate a review.'),
+  });
+  const aiReviewing = aiReviewMutation.isPending;
+  const handleAiReview = (approvalId: number) => aiReviewMutation.mutate(approvalId);
 
-  const fetchApprovals = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError('');
-      const params = new URLSearchParams();
-      if (statusFilter) params.set('status', statusFilter);
-      const res = await fetch(`/api/opportunity-compliance-approvals?${params}`);
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load');
-      setApprovals(Array.isArray(data.data) ? data.data : []);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load compliance approvals');
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter]);
+  const approvalsQuery = useApiQuery<{ success?: boolean; data?: ComplianceApproval[] }>(
+    withParams('/api/opportunity-compliance-approvals', { status: statusFilter }),
+    { keepPrevious: true, checkSuccess: true },
+  );
+  const approvals = useMemo(() => (Array.isArray(approvalsQuery.data?.data) ? approvalsQuery.data.data : []), [approvalsQuery.data]);
+  const loading = approvalsQuery.isPending && !approvalsQuery.isError;
+  const error = actionError || (approvalsQuery.error ? errorMessage(approvalsQuery.error, 'Failed to load compliance approvals') : '');
+  const fetchApprovals = () => invalidate('/api/opportunity-compliance-approvals');
 
-  useEffect(() => { fetchApprovals(); }, [fetchApprovals]);
-
-  const handleAction = async () => {
-    if (!modal) return;
-    try {
-      setError('');
-      setActionLoading(modal.id);
-
-      const statusMap = {
-        approve:      'approved',
-        reject:       'rejected',
-        under_review: 'under_review',
-      } as const;
-
-      const body: any = {
-        status:       statusMap[modal.action],
+  const statusMap = {
+    approve:      'approved',
+    reject:       'rejected',
+    under_review: 'under_review',
+  } as const;
+  const actionMutation = useMutation({
+    mutationFn: ({ id, action }: { id: number; action: 'approve' | 'reject' | 'under_review' }) =>
+      apiSend(`/api/opportunity-compliance-approvals?id=${id}`, 'PUT', {
+        status:       statusMap[action],
         reviewedBy:   reviewerName || 'Compliance Officer',
         reviewerRole: 'compliance_officer',
         reviewNotes:  reviewNotes || null,
         reviewedAt:   new Date().toISOString(),
-      };
-
-      const res = await fetch(`/api/opportunity-compliance-approvals?id=${modal.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Action failed');
-
+      }).then((r) => ensureSuccess(r, 'Action failed')),
+    onMutate: () => setError(''),
+    onSuccess: (_r, { action }) => {
       const msgs: Record<string, string> = {
         approve:      'Compliance approved — agreement is now active',
         reject:       'Compliance rejected — counselor will be notified',
         under_review: 'Marked as under review',
       };
-      setSuccess(msgs[modal.action]);
+      setSuccess(msgs[action]);
       setTimeout(() => setSuccess(''), 4000);
       setModal(null);
       setReviewNotes('');
       setReviewerName('');
-      await fetchApprovals();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Action failed');
-    } finally {
-      setActionLoading(null);
-    }
+      return invalidate('/api/opportunity-compliance-approvals', '/api/leads');
+    },
+    onError: (err) => setError(errorMessage(err, 'Action failed')),
+  });
+  const actionLoading = actionMutation.isPending ? actionMutation.variables?.id ?? null : null;
+
+  const handleAction = () => {
+    if (!modal) return;
+    actionMutation.mutate({ id: modal.id, action: modal.action });
   };
 
   const summary = {
@@ -200,11 +173,7 @@ export default function ComplianceApprovalsPage() {
 
   const activeModalApproval = modal ? approvals.find(a => a.id === modal.id) : null;
 
-  if (loading) return (
-    <div className="flex items-center justify-center h-64">
-      <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600" />
-    </div>
-  );
+  if (loading) return <PageSkeleton variant="table" label="Loading compliance approvals" />;
 
   return (
     <div className="space-y-6 p-6">

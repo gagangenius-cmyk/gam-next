@@ -3,7 +3,10 @@
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
-import { useState, useEffect, useCallback } from 'react';
+import { useMemo, useState } from 'react';
+import { PageSkeleton } from '@/components/ui/skeleton';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useApiQuery, useInvalidateApi, apiSend, apiQueryKey, ensureSuccess, withParams, errorMessage } from '@/lib/apiQuery';
 import { useAuth } from '@/contexts/AuthContext';
 import { isCeo, isBranchManagerOrCeo } from '@/lib/roleChecks';
 import { getDiscountTier, canApproveDiscountTier, discountTierLabel, DEFAULT_DISCOUNT_TIER_THRESHOLDS, type DiscountTierThresholds } from '@/lib/discountApproval';
@@ -56,141 +59,108 @@ const TYPE_COLORS: Record<string, string> = {
 
 export default function DiscountApprovalsPage() {
   const { user, token } = useAuth();
-  const [approvals, setApprovals] = useState<DiscountApproval[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [actionLoading, setActionLoading] = useState<number | null>(null);
-  const [error, setError] = useState('');
+  const [actionError, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [statusFilter, setStatusFilter] = useState('pending');
   const [searchTerm, setSearchTerm] = useState('');
   const [expandedId, setExpandedId] = useState<number | null>(null);
-  const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 0 });
-  const [summary, setSummary] = useState({ total: 0, pending: 0, approved: 0, rejected: 0 });
+  const [pager, setPagination] = useState({ page: 1, limit: 20 });
   const debouncedSearchTerm = useDebounce(searchTerm, 350);
+  const queryClient = useQueryClient();
+  const invalidate = useInvalidateApi();
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
   // Approval/rejection modal state
   const [modal, setModal] = useState<{ id: number; action: 'approve' | 'reject' } | null>(null);
   const [reviewNotes, setReviewNotes] = useState('');
+
   // Tiered policy thresholds, staff-editable (see the Tier Settings panel
   // below, CEO only) rather than fixed in code — fetched once and reused for
   // every row, since a single list can mix requests across all three tiers.
   // The backend enforces this too (see /api/discount-approvals[/id] PUT);
-  // this just controls button visibility.
-  const [thresholds, setThresholds] = useState<DiscountTierThresholds>(DEFAULT_DISCOUNT_TIER_THRESHOLDS);
+  // this just controls button visibility. If loading fails the defaults stay,
+  // the same fallback the backend uses.
+  const thresholdsUrl = '/api/discount-approvals/tier-config';
+  const thresholdsQuery = useApiQuery<{ success?: boolean; data: DiscountTierThresholds }>(thresholdsUrl);
+  const thresholds = thresholdsQuery.data?.success ? thresholdsQuery.data.data : DEFAULT_DISCOUNT_TIER_THRESHOLDS;
   const [thresholdsDraft, setThresholdsDraft] = useState<{ autoMaxPercent: string; bmCeoMaxPercent: string } | null>(null);
-  const [savingThresholds, setSavingThresholds] = useState(false);
-
-  const fetchThresholds = useCallback(async () => {
-    try {
-      const res = await fetch('/api/discount-approvals/tier-config');
-      const data = await res.json();
-      if (res.ok && data.success) setThresholds(data.data);
-    } catch {
-      // Keep the default thresholds if this fails — same fallback the
-      // backend uses, so button visibility stays consistent with enforcement.
-    }
-  }, []);
-
-  useEffect(() => { fetchThresholds(); }, [fetchThresholds]);
 
   const canApprove = (a: DiscountApproval) =>
     canApproveDiscountTier(getDiscountTier(Number(a.discountAmount), Number(a.originalAmount), thresholds), user as any);
 
-  const saveThresholds = async () => {
-    if (!thresholdsDraft) return;
-    setSavingThresholds(true);
-    setError('');
-    try {
-      const res = await fetch('/api/discount-approvals/tier-config', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          autoMaxPercent: Number(thresholdsDraft.autoMaxPercent),
-          bmCeoMaxPercent: Number(thresholdsDraft.bmCeoMaxPercent),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to update thresholds');
-      setThresholds(data.data);
+  const thresholdsMutation = useMutation({
+    mutationFn: (draft: { autoMaxPercent: string; bmCeoMaxPercent: string }) =>
+      apiSend<{ success?: boolean; data: DiscountTierThresholds }>(thresholdsUrl, 'PUT', {
+        autoMaxPercent: Number(draft.autoMaxPercent),
+        bmCeoMaxPercent: Number(draft.bmCeoMaxPercent),
+      }, { headers: authHeaders }).then((r) => ensureSuccess(r, 'Failed to update thresholds')),
+    onMutate: () => setError(''),
+    onSuccess: (data) => {
+      queryClient.setQueryData(apiQueryKey(thresholdsUrl), data);
       setThresholdsDraft(null);
       setSuccess('Discount approval thresholds updated');
       setTimeout(() => setSuccess(''), 3000);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update thresholds');
-    } finally {
-      setSavingThresholds(false);
-    }
+    },
+    onError: (err) => setError(errorMessage(err, 'Failed to update thresholds')),
+  });
+  const savingThresholds = thresholdsMutation.isPending;
+
+  const saveThresholds = () => {
+    if (!thresholdsDraft) return;
+    thresholdsMutation.mutate(thresholdsDraft);
   };
 
-  const fetchApprovals = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError('');
-      const params = new URLSearchParams({
-        page: String(pagination.page),
-        limit: String(pagination.limit),
-      });
-      if (statusFilter) params.set('status', statusFilter);
-      if (debouncedSearchTerm) params.set('search', debouncedSearchTerm);
-      const res = await fetch(`/api/discount-approvals?${params}`);
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Failed to load');
-      setApprovals(Array.isArray(data.data) ? data.data : []);
-      setPagination((prev) => ({ ...prev, total: data.pagination?.total ?? 0, totalPages: data.pagination?.totalPages ?? 0 }));
-      if (data.summary) setSummary(data.summary);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load discount approvals');
-    } finally {
-      setLoading(false);
-    }
-  }, [pagination.page, pagination.limit, statusFilter, debouncedSearchTerm]);
+  const approvalsQuery = useApiQuery<{
+    success?: boolean;
+    data?: DiscountApproval[];
+    pagination?: { total?: number; totalPages?: number };
+    summary?: { total: number; pending: number; approved: number; rejected: number };
+  }>(
+    withParams('/api/discount-approvals', { page: pager.page, limit: pager.limit, status: statusFilter, search: debouncedSearchTerm }),
+    { keepPrevious: true, checkSuccess: true },
+  );
+  const approvals = useMemo(() => (Array.isArray(approvalsQuery.data?.data) ? approvalsQuery.data.data : []), [approvalsQuery.data]);
+  const pagination = { ...pager, total: approvalsQuery.data?.pagination?.total ?? 0, totalPages: approvalsQuery.data?.pagination?.totalPages ?? 0 };
+  // Keep the last summary when a response comes without one.
+  const [summary, setSummary] = useState({ total: 0, pending: 0, approved: 0, rejected: 0 });
+  if (approvalsQuery.data?.summary && approvalsQuery.data.summary !== summary) setSummary(approvalsQuery.data.summary);
+  const loading = approvalsQuery.isPending && !approvalsQuery.isError;
+  const error = actionError || (approvalsQuery.error ? errorMessage(approvalsQuery.error, 'Failed to load discount approvals') : '');
+  const fetchApprovals = () => invalidate('/api/discount-approvals');
 
-  useEffect(() => { fetchApprovals(); }, [fetchApprovals]);
-
-  const handleAction = async () => {
-    if (!modal) return;
-    try {
-      setActionLoading(modal.id);
-      const body: any = {
-        status: modal.action === 'approve' ? 'approved' : 'rejected',
-        approverRole: 'ceo',
-        approvedBy: user?.id || 1,
-      };
-      // Rejecting an already-approved request is a CEO "revoke" that restores the pre-discount amounts.
-      if (modal.action === 'reject' && approvals.find((x) => x.id === modal.id)?.status === 'approved') {
-        body.revoke = true;
-        body.reviewNotes = reviewNotes;
-      } else if (modal.action === 'approve') {
-        body.approvedAt = new Date().toISOString();
-      } else {
-        body.rejectedDate = new Date().toISOString();
-        body.reviewNotes = reviewNotes;
-      }
-
-      const res = await fetch(`/api/discount-approvals/${modal.id}`, {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) throw new Error(data.error || 'Action failed');
-
-      setSuccess(`Discount ${modal.action === 'approve' ? 'approved' : 'rejected'} successfully`);
+  const actionMutation = useMutation({
+    mutationFn: ({ id, body }: { id: number; action: 'approve' | 'reject'; body: Record<string, unknown> }) =>
+      apiSend(`/api/discount-approvals/${id}`, 'PUT', body, { headers: authHeaders }).then((r) => ensureSuccess(r, 'Action failed')),
+    onSuccess: (_r, { action }) => {
+      setSuccess(`Discount ${action === 'approve' ? 'approved' : 'rejected'} successfully`);
       setTimeout(() => setSuccess(''), 3000);
       setModal(null);
       setReviewNotes('');
-      await fetchApprovals();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Action failed');
-    } finally {
-      setActionLoading(null);
+      // Approving/rejecting changes opportunity amounts shown elsewhere.
+      return invalidate('/api/discount-approvals', '/api/leads', '/api/opportunities');
+    },
+    onError: (err) => setError(errorMessage(err, 'Action failed')),
+  });
+  const actionLoading = actionMutation.isPending ? actionMutation.variables?.id ?? null : null;
+
+  const handleAction = () => {
+    if (!modal) return;
+    const body: Record<string, unknown> = {
+      status: modal.action === 'approve' ? 'approved' : 'rejected',
+      approverRole: 'ceo',
+      approvedBy: user?.id || 1,
+    };
+    // Rejecting an already-approved request is a CEO "revoke" that restores the pre-discount amounts.
+    if (modal.action === 'reject' && approvals.find((x) => x.id === modal.id)?.status === 'approved') {
+      body.revoke = true;
+      body.reviewNotes = reviewNotes;
+    } else if (modal.action === 'approve') {
+      body.approvedAt = new Date().toISOString();
+    } else {
+      body.rejectedDate = new Date().toISOString();
+      body.reviewNotes = reviewNotes;
     }
+    actionMutation.mutate({ id: modal.id, action: modal.action, body });
   };
 
   const pct = (d: DiscountApproval) =>
@@ -211,11 +181,7 @@ export default function DiscountApprovalsPage() {
     },
   );
 
-  if (loading) return (
-    <div className="flex items-center justify-center h-64">
-      <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600" />
-    </div>
-  );
+  if (loading) return <PageSkeleton variant="table" label="Loading discount approvals" />;
 
   return (
     <div className="space-y-6 p-6">
@@ -408,7 +374,7 @@ export default function DiscountApprovalsPage() {
               <ChevronLeft className="w-3.5 h-3.5" /> Previous
             </button>
             <button
-              onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(prev.totalPages || prev.page, prev.page + 1) }))}
+              onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(pagination.totalPages || prev.page, prev.page + 1) }))}
               disabled={pagination.page >= pagination.totalPages}
               className="inline-flex items-center gap-1 px-2.5 py-1 text-xs border border-gray-300 rounded-md hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
             >

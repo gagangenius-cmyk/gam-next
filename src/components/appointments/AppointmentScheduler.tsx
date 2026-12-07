@@ -3,7 +3,7 @@
 import { localToday } from '@/lib/dubaiDate';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import Link from 'next/link';
 import {
   Calendar, Clock, Users, Plus, Search, Filter,
@@ -15,6 +15,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { isCeo, isFoeOrBranchManagerOrCeo } from '@/lib/roleChecks';
 import { uploadFileToBlob } from '@/lib/uploadToBlob';
 import { useDebounce } from '@/hooks/useDebounce';
+import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from '@/lib/apiQuery';
+import { PageSkeleton } from '@/components/ui/skeleton';
 
 interface Appointment {
   id: number;
@@ -108,6 +110,10 @@ const emptyAppointmentForm = (): AppointmentForm => ({
   booked: true
 });
 
+const EMPTY_APPOINTMENTS: Appointment[] = [];
+const EMPTY_APPOINTMENTS_API: ApiAppointment[] = [];
+const EMPTY_OPTIONS: Array<{ value: string; label: string }> = [];
+
 function mapAppointment(appointment: ApiAppointment): Appointment {
   const status = getAppointmentStatus(appointment);
   const time = String(appointment.appointtime || '00:00').slice(0, 5);
@@ -164,24 +170,16 @@ function LeadSearchField({
   disabled?: boolean;
 }) {
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<LeadSearchResult[]>([]);
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    const term = query.trim();
-    if (term.length < 2) { setResults([]); return; }
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      setLoading(true);
-      try {
-        const res = await fetch(`/api/global-search?q=${encodeURIComponent(term)}`, { signal: controller.signal });
-        const data = await res.json();
-        setResults((data.results || []).filter((r: { type: string }) => r.type === 'Lead'));
-      } catch { setResults([]); } finally { setLoading(false); }
-    }, 250);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query]);
+  const term = useDebounce(query.trim(), 250);
+  const searchQuery = useApiQuery<{ results?: Array<LeadSearchResult & { type: string }> }>(
+    term.length >= 2 ? withParams('/api/global-search', { q: term }) : null,
+  );
+  const results = useMemo(
+    () => (searchQuery.data?.results ?? []).filter((r) => r.type === 'Lead'),
+    [searchQuery.data],
+  );
+  const loading = searchQuery.isFetching || (query.trim().length >= 2 && query.trim() !== term);
 
   if (value && label) {
     return (
@@ -246,8 +244,6 @@ function getAppointmentStatus(appointment: ApiAppointment): Appointment['status'
 export default function AppointmentScheduler({ onAppointmentSelect, showActions = true }: AppointmentSchedulerProps) {
   const { user } = useAuth();
   const canVerifyMeetings = isFoeOrBranchManagerOrCeo(user as any);
-  const [appointments, setAppointments] = useState<Appointment[]>([]);
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
@@ -268,8 +264,6 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
   const [editingAppt, setEditingAppt] = useState<Appointment | null>(null);
   const [editForm, setEditForm] = useState<AppointmentForm>(emptyAppointmentForm);
   const [editLeadLabel, setEditLeadLabel] = useState('');
-  const [branchOptions, setBranchOptions] = useState<Array<{ value: string; label: string }>>([]);
-  const [regionOptions, setRegionOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Appointment | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
@@ -292,80 +286,57 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
   // scanning every row.
   const [pendingVerificationOnly, setPendingVerificationOnly] = useState(false);
   const [crossBranchOnly, setCrossBranchOnly] = useState(false);
-  const [counselorOptions, setCounselorOptions] = useState<Array<{ id: number; name: string }>>([]);
-  const [pagination, setPagination] = useState({ page: 1, limit: 100, total: 0, pages: 0 });
+  const [pager, setPagination] = useState({ page: 1, limit: 100 });
   const debouncedSearchTerm = useDebounce(searchTerm, 350);
 
-  const fetchAppointments = async () => {
-    try {
-      setLoading(true);
-      setError('');
-      const params = new URLSearchParams({ page: String(pagination.page), limit: String(pagination.limit) });
-      // From + To = date range; From alone = that single day (previous behavior).
-      if (filters.date && filters.dateTo) { params.set('dateFrom', filters.date); params.set('dateTo', filters.dateTo); }
-      else if (filters.date) params.set('date', filters.date);
-      else if (filters.dateTo) params.set('dateTo', filters.dateTo);
-      if (filters.status) params.set('status', filters.status);
-      if (filters.counsilor) params.set('counselorId', filters.counsilor);
-      if (debouncedSearchTerm) params.set('search', debouncedSearchTerm);
-      if (crossBranchOnly) params.set('crossBranchOnly', '1');
-
-      const response = await fetch(`/api/appointments?${params.toString()}`);
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to load appointments');
-      }
-
-      setAppointments((data.appointments || []).map(mapAppointment));
-      setPagination((prev) => ({ ...prev, total: data.pagination?.total ?? 0, pages: data.pagination?.pages ?? 0 }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load appointments');
-      setAppointments([]);
-    } finally {
-      setLoading(false);
-    }
+  const appointmentsUrl = withParams('/api/appointments', {
+    page: pager.page,
+    limit: pager.limit,
+    // From + To = date range; From alone = that single day (previous behavior).
+    dateFrom: filters.date && filters.dateTo ? filters.date : '',
+    date: filters.date && !filters.dateTo ? filters.date : '',
+    dateTo: filters.dateTo,
+    status: filters.status,
+    counselorId: filters.counsilor,
+    search: debouncedSearchTerm,
+    crossBranchOnly: crossBranchOnly ? 1 : '',
+  });
+  const appointmentsQuery = useApiQuery<{ appointments?: ApiAppointment[]; pagination?: { total?: number; pages?: number } }>(
+    appointmentsUrl,
+    { keepPrevious: true },
+  );
+  const appointments = useMemo(
+    () => (appointmentsQuery.isError ? EMPTY_APPOINTMENTS : (appointmentsQuery.data?.appointments ?? EMPTY_APPOINTMENTS_API).map(mapAppointment)),
+    [appointmentsQuery.data, appointmentsQuery.isError],
+  );
+  const pagination = {
+    ...pager,
+    total: appointmentsQuery.data?.pagination?.total ?? 0,
+    pages: appointmentsQuery.data?.pagination?.pages ?? 0,
   };
+  const loading = appointmentsQuery.isPending && !appointmentsQuery.isError;
+  const listError = appointmentsQuery.isError ? errorMessage(appointmentsQuery.error, 'Failed to load appointments') : '';
+  const invalidate = useInvalidateApi();
+  const fetchAppointments = () => invalidate('/api/appointments');
 
-  useEffect(() => {
-    fetchAppointments();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pagination.page, pagination.limit, filters.date, filters.dateTo, filters.status, filters.counsilor, debouncedSearchTerm, crossBranchOnly]);
-
-  // Counselor filter dropdown - previously hardcoded to 3 fake names
-  // (Sarah Wilson/Mike Johnson/Lisa Chen) that never matched real data.
-  // Branch Manager sees their own branch's counselors; CEO sees everyone.
-  useEffect(() => {
-    (async () => {
-      try {
-        const params = new URLSearchParams({ status: '1', limit: '200', excludeCeo: '1' });
-        if (!isCeo(user as any) && (user as any)?.branch) params.set('branch', String((user as any).branch));
-        const res = await fetch(`/api/employees?${params.toString()}`);
-        if (!res.ok) return;
-        const data = await res.json();
-        const employees: Array<{ id: number; name: string }> = data.employees || [];
-        setCounselorOptions(employees.map((e) => ({ id: e.id, name: e.name })));
-      } catch (error) {
-        console.error('Error loading counselor filter options:', error);
-      }
-    })();
-  }, [user]);
+  // Counselor filter dropdown. Branch Manager sees their own branch's
+  // counselors; CEO sees everyone.
+  const counselorBranch = !isCeo(user as any) && (user as any)?.branch ? String((user as any).branch) : '';
+  const counselorsQuery = useApiQuery<{ employees?: Array<{ id: number; name: string }> }>(
+    user ? withParams('/api/employees', { status: 1, limit: 200, excludeCeo: 1, branch: counselorBranch }) : null,
+  );
+  const counselorOptions = useMemo(
+    () => (counselorsQuery.data?.employees ?? []).map((e) => ({ id: e.id, name: e.name })),
+    [counselorsQuery.data],
+  );
 
   // Branch/region name options for the Create/Edit forms (same lists the
-  // Leads page filters use) — populated once rather than per-modal-open.
-  useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetch('/api/lead-filter-options');
-        if (!res.ok) return;
-        const data = await res.json();
-        setBranchOptions(data.branches || []);
-        setRegionOptions(data.regions || []);
-      } catch (error) {
-        console.error('Error loading branch/region options:', error);
-      }
-    })();
-  }, []);
+  // Leads page filters use).
+  const filterOptionsQuery = useApiQuery<{ branches?: Array<{ value: string; label: string }>; regions?: Array<{ value: string; label: string }> }>(
+    '/api/lead-filter-options',
+  );
+  const branchOptions = filterOptionsQuery.data?.branches ?? EMPTY_OPTIONS;
+  const regionOptions = filterOptionsQuery.data?.regions ?? EMPTY_OPTIONS;
 
   const openEdit = (appt: Appointment) => {
     setEditingAppt(appt);
@@ -396,20 +367,15 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
     setActionBusy(true);
     setActionError('');
     try {
-      const res = await fetch(`/api/appointments/${editingAppt.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          leadid: editForm.leadid ? Number(editForm.leadid) : null,
-          date: editForm.date,
-          appointtime: editForm.appointtime,
-          counsilorid: editForm.counsilorid ? Number(editForm.counsilorid) : null,
-          branch: editForm.branch ? Number(editForm.branch) : null,
-          region: editForm.region ? Number(editForm.region) : null,
-          booked: editForm.booked ? 1 : 0,
-        }),
+      await apiSend(`/api/appointments/${editingAppt.id}`, 'PUT', {
+        leadid: editForm.leadid ? Number(editForm.leadid) : null,
+        date: editForm.date,
+        appointtime: editForm.appointtime,
+        counsilorid: editForm.counsilorid ? Number(editForm.counsilorid) : null,
+        branch: editForm.branch ? Number(editForm.branch) : null,
+        region: editForm.region ? Number(editForm.region) : null,
+        booked: editForm.booked ? 1 : 0,
       });
-      if (!res.ok) { const j = await res.json(); throw new Error(j.error || 'Save failed'); }
       setEditingAppt(null);
       await fetchAppointments();
     } catch (e) {
@@ -423,8 +389,7 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
     if (acknowledgingId) return;
     setAcknowledgingId(appt.id);
     try {
-      const res = await fetch(`/api/appointments/${appt.id}/acknowledge`, { method: 'POST' });
-      if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.error || 'Failed to acknowledge'); }
+      await apiSend(`/api/appointments/${appt.id}/acknowledge`, 'POST');
       window.toast.success('Appointment acknowledged');
       await fetchAppointments();
     } catch (e) {
@@ -439,12 +404,7 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
     setActionError('');
     try {
       const flags = statusToFlags(newStatus);
-      const res = await fetch(`/api/appointments/${appt.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(flags),
-      });
-      if (!res.ok) { const j = await res.json(); throw new Error(j.error || 'Update failed'); }
+      await apiSend(`/api/appointments/${appt.id}`, 'PUT', flags);
       setViewingAppt(null);
       await fetchAppointments();
     } catch (e) {
@@ -473,16 +433,11 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
     setActionBusy(true);
     setActionError('');
     try {
-      const res = await fetch(`/api/appointments/${reschedulingAppt.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...statusToFlags('Rescheduled'),
-          date: rescheduleDate,
-          appointtime: rescheduleTime,
-        }),
+      await apiSend(`/api/appointments/${reschedulingAppt.id}`, 'PUT', {
+        ...statusToFlags('Rescheduled'),
+        date: rescheduleDate,
+        appointtime: rescheduleTime,
       });
-      if (!res.ok) { const j = await res.json(); throw new Error(j.error || 'Reschedule failed'); }
       setReschedulingAppt(null);
       setViewingAppt(null);
       await fetchAppointments();
@@ -503,19 +458,14 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
     try {
       const blob = await uploadFileToBlob(proofFile, `appointments/${markingDoneAppt.id}-${proofFile.name}`);
       const flags = statusToFlags('Completed');
-      const res = await fetch(`/api/appointments/${markingDoneAppt.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...flags,
-          screenshot: blob.url,
-          meeting_verified: null,
-          verified_by: null,
-          verified_at: null,
-          foe_remark: null,
-        }),
+      await apiSend(`/api/appointments/${markingDoneAppt.id}`, 'PUT', {
+        ...flags,
+        screenshot: blob.url,
+        meeting_verified: null,
+        verified_by: null,
+        verified_at: null,
+        foe_remark: null,
       });
-      if (!res.ok) { const j = await res.json(); throw new Error(j.error || 'Update failed'); }
       setMarkingDoneAppt(null);
       setProofFile(null);
       setViewingAppt(null);
@@ -533,17 +483,12 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
     setActionBusy(true);
     setActionError('');
     try {
-      const res = await fetch(`/api/appointments/${appt.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          meeting_verified: verified ? 1 : 0,
-          verified_by: user?.id || null,
-          verified_at: new Date().toISOString(),
-          foe_remark: verifyRemark || null,
-        }),
+      await apiSend(`/api/appointments/${appt.id}`, 'PUT', {
+        meeting_verified: verified ? 1 : 0,
+        verified_by: user?.id || null,
+        verified_at: new Date().toISOString(),
+        foe_remark: verifyRemark || null,
       });
-      if (!res.ok) { const j = await res.json(); throw new Error(j.error || 'Update failed'); }
       setVerifyRemark('');
       setViewingAppt(null);
       await fetchAppointments();
@@ -559,8 +504,7 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
     setActionBusy(true);
     setActionError('');
     try {
-      const res = await fetch(`/api/appointments/${deleteId}`, { method: 'DELETE' });
-      if (!res.ok) { const j = await res.json(); throw new Error(j.error || 'Delete failed'); }
+      await apiSend(`/api/appointments/${deleteId}`, 'DELETE');
       setDeleteId(null);
       setDeleteTarget(null);
       await fetchAppointments();
@@ -580,19 +524,10 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
     try {
       setSaving(true);
       setError('');
-      const response = await fetch('/api/appointments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...formData,
-          booked: formData.booked ? 1 : 0
-        })
+      await apiSend('/api/appointments', 'POST', {
+        ...formData,
+        booked: formData.booked ? 1 : 0,
       });
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to create appointment');
-      }
 
       setShowCreateModal(false);
       setFormData(emptyAppointmentForm());
@@ -670,11 +605,7 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
   };
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-      </div>
-    );
+    return <PageSkeleton variant="table" label="Loading appointments" />;
   }
 
   return (
@@ -697,9 +628,9 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
         )}
       </div>
 
-      {error && (
+      {(error || listError) && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {error}
+          {error || listError}
         </div>
       )}
 
@@ -1053,7 +984,7 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
               Previous
             </button>
             <button
-              onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(prev.pages || prev.page, prev.page + 1) }))}
+              onClick={() => setPagination((prev) => ({ ...prev, page: Math.min(pagination.pages || prev.page, prev.page + 1) }))}
               disabled={pagination.page >= pagination.pages}
               className="px-3 py-1.5 text-sm border border-gray-300 rounded-md hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
             >

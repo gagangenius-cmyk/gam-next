@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { apiSend, errorMessage, useApiQuery, useInvalidateApi } from '@/lib/apiQuery';
 import { ShieldCheck, ShieldOff, RefreshCw, Copy, Check } from 'lucide-react';
 
 type Stage = 'loading' | 'idle' | 'enrolling' | 'confirming' | 'backup-codes';
@@ -11,99 +13,64 @@ interface MfaStatus {
 }
 
 export default function MfaSecurityPanel() {
-  const [status, setStatus] = useState<MfaStatus | null>(null);
-  const [stage, setStage] = useState<Stage>('loading');
+  const [flowStage, setStage] = useState<Exclude<Stage, 'loading'>>('idle');
   const [secret, setSecret] = useState('');
   const [code, setCode] = useState('');
   const [backupCodes, setBackupCodes] = useState<string[]>([]);
   const [password, setPassword] = useState('');
   const [showDisableForm, setShowDisableForm] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [actionError, setError] = useState('');
+  const invalidate = useInvalidateApi();
 
-  const loadStatus = async () => {
-    try {
-      const res = await fetch('/api/auth/mfa/status');
-      const json = await res.json();
-      if (res.ok) {
-        setStatus(json);
-        setStage('idle');
-      } else {
-        setError(json.error || 'Failed to load two-factor status');
-        setStage('idle');
-      }
-    } catch {
-      setError('Failed to load two-factor status');
-      setStage('idle');
-    }
-  };
+  const statusQuery = useApiQuery<MfaStatus>('/api/auth/mfa/status');
+  const status = statusQuery.data ?? null;
+  const stage: Stage = statusQuery.isPending && !statusQuery.isError ? 'loading' : flowStage;
+  const error = actionError || (statusQuery.error ? errorMessage(statusQuery.error, 'Failed to load two-factor status') : '');
+  const loadStatus = () => invalidate('/api/auth/mfa/status');
 
-  useEffect(() => { loadStatus(); }, []);
-
-  const startEnrollment = async () => {
-    setError('');
-    setBusy(true);
-    try {
-      const res = await fetch('/api/auth/mfa/enroll', { method: 'POST' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to start setup');
+  const enrollMutation = useMutation({
+    mutationFn: () => apiSend<{ secret: string }>('/api/auth/mfa/enroll', 'POST'),
+    onMutate: () => setError(''),
+    onSuccess: (json) => {
       setSecret(json.secret);
       setStage('enrolling');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start setup');
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+    onError: (err) => setError(errorMessage(err, 'Failed to start setup')),
+  });
+  const startEnrollment = () => enrollMutation.mutate();
 
-  const confirmEnrollment = async () => {
-    setError('');
-    setBusy(true);
-    try {
-      const res = await fetch('/api/auth/mfa/confirm', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Invalid code');
+  const confirmMutation = useMutation({
+    mutationFn: (value: string) => apiSend<{ backupCodes?: string[] }>('/api/auth/mfa/confirm', 'POST', { code: value }),
+    onMutate: () => setError(''),
+    onSuccess: (json) => {
       setBackupCodes(json.backupCodes || []);
       setStage('backup-codes');
       setCode('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Invalid code');
-    } finally {
-      setBusy(false);
-    }
-  };
+    },
+    onError: (err) => setError(errorMessage(err, 'Invalid code')),
+  });
+  const confirmEnrollment = () => confirmMutation.mutate(code);
 
   const finishEnrollment = () => {
     setBackupCodes([]);
     setSecret('');
-    loadStatus();
+    setStage('idle');
+    void loadStatus();
   };
 
-  const disableMfa = async () => {
-    setError('');
-    setBusy(true);
-    try {
-      const res = await fetch('/api/auth/mfa/disable', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to disable');
+  const disableMutation = useMutation({
+    mutationFn: (value: string) => apiSend('/api/auth/mfa/disable', 'POST', { password: value }),
+    onMutate: () => setError(''),
+    onSuccess: () => {
       setPassword('');
       setShowDisableForm(false);
-      loadStatus();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to disable two-factor authentication');
-    } finally {
-      setBusy(false);
-    }
-  };
+      return loadStatus();
+    },
+    onError: (err) => setError(errorMessage(err, 'Failed to disable two-factor authentication')),
+  });
+  const disableMfa = () => disableMutation.mutate(password);
+  const busy = enrollMutation.isPending || confirmMutation.isPending || disableMutation.isPending;
 
   const copySecret = async () => {
     try {

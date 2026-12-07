@@ -2,7 +2,8 @@
 
 import { localToday } from '@/lib/dubaiDate';
 import { SearchableSelect } from '@/components/ui/searchable-select';
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
+import { useApiQuery } from '@/lib/apiQuery';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import {
   Download, FileText, BarChart3, PieChart, TrendingUp, Calendar,
@@ -143,34 +144,24 @@ export default function PerformanceReportGenerator() {
   const [savedReports, setSavedReports] = useState<ReportConfig[]>([]);
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set(['summary', 'performance']));
 
-  const [counselors, setCounselors] = useState<Array<{ id: number; name: string; role: string }>>([]);
-
-  useEffect(() => {
-    const loadCounselors = async () => {
-      try {
-        const response = await fetch('/api/reports?type=performance');
-        if (!response.ok) throw new Error('Failed to load employees');
-        const result = await response.json();
-        setCounselors((result.data?.performance || []).map((row: any) => ({
-          id: row.employeeId,
-          name: row.employeeName,
-          role: 'Employee'
-        })));
-      } catch (error) {
-        console.error('Error loading report employees:', error);
-        setCounselors([]);
-      }
-    };
-
-    loadCounselors();
-  }, []);
+  // The employee picker and the generated report read the same live endpoint.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const performanceQuery = useApiQuery<{ data?: { performance?: any[]; totalRevenue?: number } }>('/api/reports?type=performance');
+  const counselors = useMemo<Array<{ id: number; name: string; role: string }>>(
+    () => (performanceQuery.data?.data?.performance || []).map((row) => ({
+      id: row.employeeId,
+      name: row.employeeName,
+      role: 'Employee'
+    })),
+    [performanceQuery.data],
+  );
 
   const generateReportData = async () => {
     setIsGenerating(true);
     try {
-      const response = await fetch('/api/reports?type=performance');
-      if (!response.ok) throw new Error('Failed to load live performance report');
-      const result = await response.json();
+      // Always generate from fresh numbers, not the cached picker data.
+      const { data: result, error } = await performanceQuery.refetch();
+      if (error || !result) throw new Error('Failed to load live performance report');
       const performanceRows = (result.data?.performance || [])
         .filter((row: any) => reportConfig.counselors.length === 0 || reportConfig.counselors.includes(row.employeeId))
         .map((row: any, index: number) => ({
@@ -191,7 +182,6 @@ export default function PerformanceReportGenerator() {
           rank: index + 1
         }));
 
-      setCounselors(performanceRows.map((row: any) => ({ id: row.counselorId, name: row.name, role: row.role })));
       setReportData({
         summary: {
           totalActivities: performanceRows.reduce((sum: number, row: any) => sum + row.totalLeads + row.completedTasks, 0),

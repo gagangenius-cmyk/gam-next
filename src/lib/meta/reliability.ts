@@ -93,6 +93,33 @@ export function missingScopes(granted: string[], required: string[] = REQUIRED_P
   return required.filter((s) => !have.has(s));
 }
 
+/** MySQL rejected text the latin1 CRM columns cannot hold (non-Latin names, emoji, typographic punctuation). */
+export function isCharsetError(message: string | null | undefined): boolean {
+  return /collation|Incorrect string value|character set/i.test(message ?? '');
+}
+
+const LATIN1_REPLACEMENTS: Record<string, string> = {
+  '–': '-', '—': '-', '−': '-', '‘': "'", '’': "'", '‚': "'",
+  '“': '"', '”': '"', '„': '"', '…': '...', '•': '*', '™': '(TM)',
+  '€': 'EUR', ' ': ' ', '​': '', '‌': '', '‍': '', '﻿': '',
+};
+
+/**
+ * Latin1-safe copy of a string: typographic punctuation becomes its ASCII form,
+ * anything else outside latin1 is dropped (runs collapse to one space). Used only
+ * as a fallback so a lead with e.g. a Korean or Arabic name is still created; the
+ * untouched original is kept in crm_meta_leads.
+ */
+export function toLatin1Safe(value: string): string {
+  let out = '';
+  for (const ch of value.normalize('NFC')) {
+    if (ch.charCodeAt(0) <= 0xff && ch.length === 1) out += ch;
+    else if (ch in LATIN1_REPLACEMENTS) out += LATIN1_REPLACEMENTS[ch];
+    else out += ' ';
+  }
+  return out.replace(/ {2,}/g, ' ').trim();
+}
+
 /** True when a Graph API error body means the token itself is bad (expired/revoked/malformed). */
 export function isTokenError(status: number, body: string): boolean {
   if (status !== 400 && status !== 401 && status !== 403) return false;

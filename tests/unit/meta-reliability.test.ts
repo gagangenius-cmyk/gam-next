@@ -5,8 +5,10 @@ import {
   MIN_BACKFILL_HOURS,
   computeBackfillHours,
   eventRetryDelaySeconds,
+  isCharsetError,
   isTokenError,
   missingScopes,
+  toLatin1Safe,
   planTokenAction,
   tokenUsableUntil,
 } from '@/lib/meta/reliability';
@@ -87,6 +89,25 @@ describe('missingScopes', () => {
       'leads_retrieval', 'pages_manage_ads', 'pages_manage_metadata',
     ]);
     expect(missingScopes(['leads_retrieval', 'pages_manage_ads', 'pages_manage_metadata', 'pages_read_engagement', 'pages_show_list'])).toEqual([]);
+  });
+});
+
+describe('toLatin1Safe / isCharsetError', () => {
+  it('keeps Latin-1 text (accents included) unchanged', () => {
+    expect(toLatin1Safe('José Müller, Montréal')).toBe('José Müller, Montréal');
+  });
+  it('turns typographic punctuation into ASCII', () => {
+    expect(toLatin1Safe('Canada – PR “Express” it’s…')).toBe('Canada - PR "Express" it\'s...');
+  });
+  it('drops characters latin1 cannot hold without leaving junk', () => {
+    expect(toLatin1Safe('아산')).toBe('');
+    expect(toLatin1Safe('Ahmed محمد Khan 🙂')).toBe('Ahmed Khan');
+  });
+  it('recognises MySQL charset failures only', () => {
+    expect(isCharsetError('Conversion from collation utf8mb4_unicode_ci into latin1_swedish_ci impossible for parameter')).toBe(true);
+    expect(isCharsetError("Incorrect string value: '\\xF0\\x9F\\x99\\x82' for column 'fname'")).toBe(true);
+    expect(isCharsetError('Missing required lead fields')).toBe(false);
+    expect(isCharsetError(null)).toBe(false);
   });
 });
 

@@ -2,6 +2,30 @@ import { QueryTypes } from 'sequelize';
 import type { CrmPayload, DeliveryResult } from './types';
 import { ingestWebToLead } from '@/lib/webToLeadsIngest';
 import { sequelize } from '@/lib/sequelize';
+import { isCharsetError, toLatin1Safe } from './reliability';
+
+// Forms without a name question (email + phone + screening only) would be rejected
+// with 'Missing required lead fields'. Applied at delivery time, not only when the
+// payload is built, so already-stored payloads that are retried get a name too.
+function withName(payload: CrmPayload): CrmPayload {
+  if (String(payload.lastName ?? '').trim()) return payload;
+  const local = String(payload.email ?? '').split('@')[0].replace(/[._-]+/g, ' ').trim();
+  return { ...payload, lastName: local || String(payload.phone ?? '').trim() || 'Meta Lead' };
+}
+
+async function ingest(payload: CrmPayload): Promise<DeliveryResult> {
+  try {
+    const result = await ingestWebToLead(payload as unknown as Record<string, unknown>);
+    return {
+      success: result.success,
+      status: result.status,
+      body: JSON.stringify(result).slice(0, 2000),
+      error: result.success ? null : (result.error || `Ingest failed with status ${result.status}`),
+    };
+  } catch (err) {
+    return { success: false, status: null, body: null, error: err instanceof Error ? err.message : String(err) };
+  }
+}
 
 /** CRM lead already created for this Meta lead id (indexed column), if any. */
 async function findExistingCrmLead(metaLeadId: string): Promise<number | null> {
@@ -59,20 +83,22 @@ export async function deliverToCrm(payload: CrmPayload): Promise<DeliveryResult>
       }
     }
 
-    // Forms without a name question (email + phone + screening only) would be rejected
-    // with 'Missing required lead fields'. Applied here, not only when the payload is
-    // built, so already-stored payloads that are retried get a name too.
-    if (!String(payload.lastName ?? '').trim()) {
-      const local = String(payload.email ?? '').split('@')[0].replace(/[._-]+/g, ' ').trim();
-      payload = { ...payload, lastName: local || String(payload.phone ?? '').trim() || 'Meta Lead' };
+    let result = await ingest(withName(payload));
+
+    // crm_forum_leads is latin1: a Korean/Arabic/Hindi name, an emoji or an en dash
+    // makes MySQL reject the whole row, and would on every retry. Store a latin1-safe
+    // copy instead so the lead is never lost; the original stays in crm_meta_leads.
+    if (!result.success && isCharsetError(result.error)) {
+      const safe = Object.fromEntries(
+        Object.entries(payload as unknown as Record<string, unknown>)
+          .map(([k, v]) => [k, typeof v === 'string' ? toLatin1Safe(v) : v]),
+      ) as unknown as CrmPayload;
+      const retry = await ingest(withName(safe));
+      result = retry.success
+        ? { ...retry, body: JSON.stringify({ ...JSON.parse(retry.body || '{}'), latin1Fallback: true }).slice(0, 2000) }
+        : retry;
     }
-    const result = await ingestWebToLead(payload as unknown as Record<string, unknown>);
-    return {
-      success: result.success,
-      status: result.status,
-      body: JSON.stringify(result).slice(0, 2000),
-      error: result.success ? null : (result.error || `Ingest failed with status ${result.status}`),
-    };
+    return result;
   } catch (err) {
     return {
       success: false,

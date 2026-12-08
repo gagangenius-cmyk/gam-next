@@ -775,6 +775,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
       department: (employee) => departmentName(employee.department),
       joining: (employee) => employee.doj,
       contact: (employee) => employee.mobile || employee.email,
+      companyContact: (employee) => employee.cmobile || employee.cemail,
       visaExpiry: (employee) => employee.visaExp,
       status: (employee) => employee.status,
     },
@@ -1050,7 +1051,8 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
               <SortableTh label="Employee" sortKey="employee" activeKey={employeeSortKey} direction={employeeSortDirection} onSort={toggleEmployeeSort} className="px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500" />
               <SortableTh label="Department" sortKey="department" activeKey={employeeSortKey} direction={employeeSortDirection} onSort={toggleEmployeeSort} className="px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500" />
               <SortableTh label="Joining" sortKey="joining" activeKey={employeeSortKey} direction={employeeSortDirection} onSort={toggleEmployeeSort} className="px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500" />
-              <SortableTh label="Contact" sortKey="contact" activeKey={employeeSortKey} direction={employeeSortDirection} onSort={toggleEmployeeSort} className="px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500" />
+              <SortableTh label="Personal Contact" sortKey="contact" activeKey={employeeSortKey} direction={employeeSortDirection} onSort={toggleEmployeeSort} className="px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500" />
+              <SortableTh label="Company Contact" sortKey="companyContact" activeKey={employeeSortKey} direction={employeeSortDirection} onSort={toggleEmployeeSort} className="px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500" />
               <SortableTh label="Visa Expiry" sortKey="visaExpiry" activeKey={employeeSortKey} direction={employeeSortDirection} onSort={toggleEmployeeSort} className="px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500" />
               <SortableTh label="Status" sortKey="status" activeKey={employeeSortKey} direction={employeeSortDirection} onSort={toggleEmployeeSort} className="px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500" />
               {(canUpdate || userIsCeo) && <th className="px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500">Actions</th>}
@@ -1077,7 +1079,22 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
                 </td>
                 <td className="px-4 py-3 text-sm text-slate-700">{departmentName(employee.department)}</td>
                 <td className="px-4 py-3 text-sm text-slate-700">{formatDate(employee.doj)}</td>
-                <td className="px-4 py-3 text-sm text-slate-700">{employee.mobile || employee.email || 'Not set'}</td>
+                <td className="px-4 py-3 text-sm text-slate-700">
+                  {employee.mobile || employee.email ? (
+                    <>
+                      {employee.mobile && <div>{employee.mobile}</div>}
+                      {employee.email && <div className="text-xs text-slate-500">{employee.email}</div>}
+                    </>
+                  ) : 'Not set'}
+                </td>
+                <td className="px-4 py-3 text-sm text-slate-700">
+                  {employee.cmobile || employee.cemail ? (
+                    <>
+                      {employee.cmobile && <div>{employee.cmobile}</div>}
+                      {employee.cemail && <div className="text-xs text-slate-500">{employee.cemail}</div>}
+                    </>
+                  ) : 'Not set'}
+                </td>
                 <td className="px-4 py-3 text-sm text-slate-700">{formatDate(employee.visaExp)}</td>
                 <td className="px-4 py-3">{statusBadge(employee.status === 1 ? 'Active' : 'Inactive')}</td>
                 {(canUpdate || userIsCeo) && (

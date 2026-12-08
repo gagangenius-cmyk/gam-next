@@ -15,7 +15,7 @@ import BulkActionBar from '@/components/admin/BulkActionBar';
 import EmployeeDocumentsPanel from '@/components/admin/EmployeeDocumentsPanel';
 import { useAuth } from '@/contexts/AuthContext';
 import { isCeo } from '@/lib/roleChecks';
-import { Eye, Pencil, Trash2, Building2, Loader2 } from 'lucide-react';
+import { Eye, Pencil, Trash2, Building2, Loader2, Phone } from 'lucide-react';
 
 type EmployeeRow = CrmEmployeeAttributes & {
   roleName?: string | null;
@@ -288,7 +288,8 @@ export default function EmployeesManagement() {
                 </>
               }
               metaItems={[
-                { icon: Building2, text: `${employee.email || '—'} · ${employee.mobile || '—'}`, key: 'contact' },
+                { icon: Phone, text: `Personal: ${employee.mobile || '—'} · ${employee.email || '—'}`, key: 'contact' },
+                { icon: Building2, text: `Company: ${employee.cmobile || '—'} · ${employee.cemail || '—'}`, key: 'company-contact' },
               ]}
               stats={[
                 { label: 'Department', value: departmentLabel(employee.department) },
@@ -386,6 +387,8 @@ export default function EmployeesManagement() {
                     <p><span className="font-medium">Name:</span> {selectedEmployee.name}</p>
                     <p><span className="font-medium">Email:</span> {selectedEmployee.email}</p>
                     <p><span className="font-medium">Personal Mobile:</span> {selectedEmployee.mobile}</p>
+                    <p><span className="font-medium">Company Mobile:</span> {selectedEmployee.cmobile || '—'}</p>
+                    <p><span className="font-medium">Company Email:</span> {selectedEmployee.cemail || '—'}</p>
                     <p><span className="font-medium">Gender:</span> {selectedEmployee.gender}</p>
                     <p><span className="font-medium">Nationality:</span> {selectedEmployee.nationality}</p>
                     {selectedEmployee.dob && (

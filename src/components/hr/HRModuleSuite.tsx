@@ -1,5 +1,6 @@
 'use client';
 
+import { useApiQuery } from '@/lib/apiQuery';
 import { localToday } from '@/lib/dubaiDate';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Drawer } from '@/components/ui/drawer';
@@ -319,13 +320,6 @@ const separationReasons: SeparationReason[] = ['Resignation', 'Termination', 'Re
 const exitLeavingReasons: ExitReasonLeaving[] = ['Better Opportunity', 'Salary', 'Relocation', 'Personal', 'Termination', 'Other'];
 const workLocationOptions = ['Onshore', 'Offshore', 'Remote-UAE', 'GCC-Branch'] as const;
 const employmentTypeOptions = ['Full-time', 'Contract', 'Freelance', 'Part-time'] as const;
-const departmentOptions = [
-  { value: '', label: 'Unassigned' },
-  { value: '1', label: 'Sales' },
-  { value: '2', label: 'Operations' },
-  { value: '3', label: 'Admin' },
-];
-
 const formatDate = (value?: string | null) => {
   if (!value) return 'Not set';
   const date = new Date(value);
@@ -359,13 +353,6 @@ const estimateEOSB = (monthlyBasicSalary: number, yearsOfService: number, separa
   }
 
   return Math.round(dailyRate * gratuityDays);
-};
-
-const departmentName = (department?: number | null) => {
-  if (department === 1) return 'Sales';
-  if (department === 2) return 'Operations';
-  if (department === 3) return 'Admin';
-  return 'Unassigned';
 };
 
 const statusBadge = (status: string) => {
@@ -404,6 +391,8 @@ const statusBadge = (status: string) => {
     </span>
   );
 };
+
+const EMPTY_DEPARTMENTS: Array<{ id: number; name: string; status: number }> = [];
 
 export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: { activeModule?: ModuleKey }) {
   const { user, hasPermission, currencyCode } = useAuth();
@@ -664,6 +653,25 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
     staleTime: 0,
     retry: false,
   });
+  // Departments come from crm_department (managed at /admin/departments) and
+  // share the cache with the other admin pages, so an add/rename there shows up here.
+  const departmentsQuery = useApiQuery<{ data?: Array<{ id: number; name: string; status: number }> }>(
+    '/api/admin/departments?limit=200',
+  );
+  const departmentRows = departmentsQuery.data?.data ?? EMPTY_DEPARTMENTS;
+  const departmentOptions = useMemo(
+    () => [
+      { value: '', label: 'Unassigned' },
+      ...departmentRows
+        .filter((department) => Number(department.status) === 1)
+        .map((department) => ({ value: String(department.id), label: department.name })),
+    ],
+    [departmentRows],
+  );
+  const departmentName = (department?: number | string | null) => {
+    if (department === null || department === undefined || department === '') return 'Unassigned';
+    return departmentRows.find((row) => Number(row.id) === Number(department))?.name || `Department #${department}`;
+  };
   useEffect(() => {
     if (!optionsQuery.data) return;
     setRoleOptions((optionsQuery.data.roles?.data || []).map((role) => ({ id: role.id, name: role.name })));

@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { CrmDepartment } from '@/models/CrmDepartment';
 import type { CrmDepartmentAttributes } from '@/models/CrmDepartment';
-import { Op } from 'sequelize';
+import { Op, QueryTypes } from 'sequelize';
+import { sequelize } from '@/lib/sequelize';
 import { verifyToken } from '@/lib/auth';
 import { isCeo } from '@/lib/roleChecks';
 import { requireAuth, isAuthError } from '@/lib/apiAuth';
 
 export async function GET(request: NextRequest) {
-  const auth = requireAuth(request, ['departments.manage']);
+  // Read access for anyone who adds or edits employees: the employee forms'
+  // department dropdown comes from this list. Writes still need departments.manage.
+  const auth = requireAuth(request, ['departments.manage', 'employees.manage', 'hr.view', 'hr.create', 'hr.update']);
   if (isAuthError(auth)) return auth;
   try {
     const { searchParams } = new URL(request.url);
@@ -125,6 +128,21 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json(
         { error: 'Department not found' },
         { status: 404 }
+      );
+    }
+
+    // Employees store the department id; deleting a department still in use
+    // would leave them pointing at nothing. Move them (or set the department
+    // Inactive) first.
+    const [inUse] = await sequelize.query<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM crm_employee WHERE department = :id AND COALESCE(is_deleted, 0) = 0',
+      { replacements: { id }, type: QueryTypes.SELECT }
+    );
+    const assigned = Number(inUse?.n || 0);
+    if (assigned > 0) {
+      return NextResponse.json(
+        { error: `${assigned} employee${assigned === 1 ? ' is' : 's are'} still in this department. Move them to another department or set it Inactive instead.` },
+        { status: 409 }
       );
     }
 

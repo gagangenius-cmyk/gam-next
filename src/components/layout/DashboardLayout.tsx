@@ -185,6 +185,7 @@ const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
         { name: 'Sales Performance', href: '/admin/reports/sales-performance', icon: DollarSign, permissions: ['reports.view', 'finance.view', 'sales.view'] },
         { name: 'Lead Aging', href: '/admin/reports/lead-aging', icon: Clock, permission: 'reports.view' },
         { name: 'Operations Report', href: '/admin/ops-report', icon: Activity, permission: 'reports.view' },
+        { name: 'Monitoring', href: '/admin/monitoring', icon: Shield, permission: 'monitoring.view' },
       ]
     },
     {
@@ -298,7 +299,6 @@ const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
         { name: 'Branches', href: '/admin/branches', icon: Building, permission: 'branches.manage' },
         { name: 'Departments', href: '/admin/departments', icon: Building, permission: 'departments.manage' },
         { name: 'Attendance', href: '/admin/attendance', icon: UserCheck, permission: 'attendance.manage' },
-        { name: 'Monitoring', href: '/admin/monitoring', icon: Shield, permission: 'monitoring.view' },
         { name: 'Programs', href: '/admin/programs', icon: Target, permission: 'programs.manage' },
         { name: 'Fees', href: '/admin/fees', icon: DollarSign, permission: 'fees.manage' },
         { name: 'Currency', href: '/admin/currency', icon: Globe, permission: 'currency.manage' },

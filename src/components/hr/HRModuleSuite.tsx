@@ -869,7 +869,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
       region: employee.region ? String(employee.region) : '',
       status: String(employee.status ?? 1),
       EID: employee.EID || '',
-      doj: employee.doj ? employee.doj.slice(0, 10) : localToday(),
+      doj: employee.doj ? employee.doj.slice(0, 10) : '',
       nationality: employee.nationality || '',
       gender: employee.gender || '',
       ppNo: employee.ppNo || '',
@@ -1170,11 +1170,12 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
 
           if (response.ok) {
             const saved = await response.json() as Employee | null;
-            await refreshEmployeeData();
+            // Close as soon as the save is confirmed; the list refreshes behind it.
             setSelectedEmployeeId(saved?.id || selectedEmployeeId);
             setEditingEmployee(null);
             setEmployeeForm(emptyEmployeeForm);
             setShowAddForm(false);
+            void refreshEmployeeData().catch((error) => console.error('Failed to refresh employees:', error));
           } else {
             setFormError(await parseFormError(response, 'Failed to save employee record'));
           }

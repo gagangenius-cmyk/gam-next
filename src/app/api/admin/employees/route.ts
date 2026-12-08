@@ -148,7 +148,11 @@ export async function PUT(request: NextRequest) {
     // Before-state, so a role/status/branch change (the privilege-relevant
     // fields) can be diffed and audit-logged below - a plain field edit
     // (phone number, address, ...) isn't worth a log entry.
-    const before = await HRService.getEmployeeById(id);
+    // Independent reads, so they share one round trip instead of two.
+    const [before, isFullAdmin] = await Promise.all([
+      HRService.getEmployeeById(id),
+      isFullAdminEmployeeId(id),
+    ]);
 
     // Role changes are the privilege-granting edit: only allow assigning a role
     // the caller could legitimately hold themselves (CEO/full admin: any role).
@@ -163,7 +167,7 @@ export async function PUT(request: NextRequest) {
     // deactivated through the plain edit/toggle form - only through nothing
     // at all. This blocks the request outright rather than silently ignoring
     // just the status field, so the caller isn't misled into thinking it worked.
-    if (body.status !== undefined && Number(body.status) !== 1 && (await isFullAdminEmployeeId(id))) {
+    if (body.status !== undefined && Number(body.status) !== 1 && isFullAdmin) {
       return NextResponse.json({ error: FULL_ADMIN_PROTECTED_MESSAGE }, { status: 403 });
     }
 

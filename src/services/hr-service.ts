@@ -3580,16 +3580,31 @@ export class HRService {
   }
 
   private static async ensureWorkforceDashboardTablesUncached() {
-    await this.addColumnIfMissing('crm_employee', 'work_location', "ENUM('Onshore', 'Offshore', 'Remote-UAE', 'GCC-Branch') NOT NULL DEFAULT 'Onshore'");
-    await this.addColumnIfMissing('crm_employee', 'work_country', "VARCHAR(255) NULL DEFAULT 'UAE'");
-    await this.addColumnIfMissing('crm_employee', 'work_city', 'VARCHAR(255) NULL');
-    await this.addColumnIfMissing('crm_employee', 'work_site', 'VARCHAR(255) NULL');
-    await this.addColumnIfMissing('crm_employee', 'employment_type', "ENUM('Full-time', 'Contract', 'Freelance', 'Part-time') NOT NULL DEFAULT 'Full-time'");
-    await this.addColumnIfMissing('crm_employee', 'must_change_password', 'TINYINT(1) NOT NULL DEFAULT 0');
-    // CEO "delete" from the Employee Data Sheet: hidden from HR lists but the row
-    // (and its payroll/attendance history) is kept. Distinct from status = 0,
-    // which is a plain deactivation that still shows as Inactive.
-    await this.addColumnIfMissing('crm_employee', 'is_deleted', 'TINYINT(1) NOT NULL DEFAULT 0');
+    // One INFORMATION_SCHEMA read for every column instead of one per column:
+    // this runs on the first employee save/read of each server instance, and
+    // each round trip to the database costs ~0.5s, which pushed saves past
+    // the serverless time limit.
+    const wanted: Array<[string, string]> = [
+      ['work_location', "ENUM('Onshore', 'Offshore', 'Remote-UAE', 'GCC-Branch') NOT NULL DEFAULT 'Onshore'"],
+      ['work_country', "VARCHAR(255) NULL DEFAULT 'UAE'"],
+      ['work_city', 'VARCHAR(255) NULL'],
+      ['work_site', 'VARCHAR(255) NULL'],
+      ['employment_type', "ENUM('Full-time', 'Contract', 'Freelance', 'Part-time') NOT NULL DEFAULT 'Full-time'"],
+      ['must_change_password', 'TINYINT(1) NOT NULL DEFAULT 0'],
+      // CEO "delete" from the Employee Data Sheet: hidden from HR lists but the row
+      // (and its payroll/attendance history) is kept. Distinct from status = 0,
+      // which is a plain deactivation that still shows as Inactive.
+      ['is_deleted', 'TINYINT(1) NOT NULL DEFAULT 0'],
+    ];
+    const present = await sequelize.query<{ name: string }>(
+      `SELECT COLUMN_NAME AS name FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'crm_employee' AND COLUMN_NAME IN (:columns)`,
+      { replacements: { columns: wanted.map(([column]) => column) }, type: QueryTypes.SELECT }
+    );
+    const have = new Set(present.map((row) => row.name));
+    for (const [column, definition] of wanted) {
+      if (!have.has(column)) await sequelize.query(`ALTER TABLE \`crm_employee\` ADD COLUMN \`${column}\` ${definition}`);
+    }
 
     await sequelize.query(`
       CREATE TABLE IF NOT EXISTS crm_hr_headcount_snapshots (

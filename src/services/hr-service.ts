@@ -275,6 +275,12 @@ const delta = (current: number, previous: number): WorkforceDelta => ({
 });
 const employeeWorkLocations = ['Onshore', 'Offshore', 'Remote-UAE', 'GCC-Branch'] as const;
 const employeeEmploymentTypes = ['Full-time', 'Contract', 'Freelance', 'Part-time'] as const;
+// Nullable crm_employee columns an edit form may blank out. Required columns
+// (name, gender, religion, status, work_location, ...) and links like role or
+// branch are never cleared by an empty value.
+const CLEARABLE_EMPLOYEE_FIELDS = [
+  'email', 'cemail', 'mobile', 'cmobile', 'paddress', 'address', 'photo', 'dob', 'ppNo', 'visaExp', 'EID', 'doj', 'nationality', 'dol', 'remark', 'labexp', 'em_local_name', 'em_home_name', 'em_local_number', 'em_home_number', 'work_country', 'work_city', 'work_site',
+] as const;
 const dateOrNull = (value: unknown) => {
   if (!value) return null;
   const date = new Date(String(value));
@@ -3382,20 +3388,30 @@ export class HRService {
       ? { ...input, password: await hashPassword(input.password), must_change_password: input.must_change_password ?? 1 }
       : input;
     const payload = this.employeePayload(hashedInput, employeeStatus(input.status, 1), true);
+    // COALESCE keeps a column when the caller leaves it out (a status toggle sends
+    // only id + status). A nullable field the caller sends as '' or null was
+    // cleared in the form, so it is set to NULL instead of keeping the old value.
+    const sent = input as unknown as Record<string, unknown>;
+    const clearFlags = Object.fromEntries(
+      CLEARABLE_EMPLOYEE_FIELDS.map((field) => [
+        `clear_${field}`,
+        Object.prototype.hasOwnProperty.call(sent, field) && (sent[field] === '' || sent[field] === null) ? 1 : 0,
+      ]),
+    );
 
     await sequelize.query(
       `
         UPDATE crm_employee
         SET
           name = COALESCE(:name, name),
-          email = COALESCE(:email, email),
-          cemail = COALESCE(:cemail, cemail),
-          mobile = COALESCE(:mobile, mobile),
-          cmobile = COALESCE(:cmobile, cmobile),
-          paddress = COALESCE(:paddress, paddress),
-          address = COALESCE(:address, address),
-          photo = COALESCE(:photo, photo),
-          dob = COALESCE(:dob, dob),
+          email = IF(:clear_email, NULL, COALESCE(:email, email)),
+          cemail = IF(:clear_cemail, NULL, COALESCE(:cemail, cemail)),
+          mobile = IF(:clear_mobile, NULL, COALESCE(:mobile, mobile)),
+          cmobile = IF(:clear_cmobile, NULL, COALESCE(:cmobile, cmobile)),
+          paddress = IF(:clear_paddress, NULL, COALESCE(:paddress, paddress)),
+          address = IF(:clear_address, NULL, COALESCE(:address, address)),
+          photo = IF(:clear_photo, NULL, COALESCE(:photo, photo)),
+          dob = IF(:clear_dob, NULL, COALESCE(:dob, dob)),
           role = COALESCE(:role, role),
           vendor_id = COALESCE(:vendor_id, vendor_id),
           branch = COALESCE(:branch, branch),
@@ -3403,33 +3419,33 @@ export class HRService {
           username = COALESCE(:username, username),
           password = COALESCE(:password, password),
           status = :status,
-          ppNo = COALESCE(:ppNo, ppNo),
-          visaExp = COALESCE(:visaExp, visaExp),
+          ppNo = IF(:clear_ppNo, NULL, COALESCE(:ppNo, ppNo)),
+          visaExp = IF(:clear_visaExp, NULL, COALESCE(:visaExp, visaExp)),
           department = COALESCE(:department, department),
-          EID = COALESCE(:EID, EID),
-          doj = COALESCE(:doj, doj),
-          nationality = COALESCE(:nationality, nationality),
-          dol = COALESCE(:dol, dol),
-          remark = COALESCE(:remark, remark),
-          labexp = COALESCE(:labexp, labexp),
+          EID = IF(:clear_EID, NULL, COALESCE(:EID, EID)),
+          doj = IF(:clear_doj, NULL, COALESCE(:doj, doj)),
+          nationality = IF(:clear_nationality, NULL, COALESCE(:nationality, nationality)),
+          dol = IF(:clear_dol, NULL, COALESCE(:dol, dol)),
+          remark = IF(:clear_remark, NULL, COALESCE(:remark, remark)),
+          labexp = IF(:clear_labexp, NULL, COALESCE(:labexp, labexp)),
           bounce = COALESCE(:bounce, bounce),
-          em_local_name = COALESCE(:em_local_name, em_local_name),
-          em_home_name = COALESCE(:em_home_name, em_home_name),
-          em_local_number = COALESCE(:em_local_number, em_local_number),
-          em_home_number = COALESCE(:em_home_number, em_home_number),
+          em_local_name = IF(:clear_em_local_name, NULL, COALESCE(:em_local_name, em_local_name)),
+          em_home_name = IF(:clear_em_home_name, NULL, COALESCE(:em_home_name, em_home_name)),
+          em_local_number = IF(:clear_em_local_number, NULL, COALESCE(:em_local_number, em_local_number)),
+          em_home_number = IF(:clear_em_home_number, NULL, COALESCE(:em_home_number, em_home_number)),
           religion = COALESCE(NULLIF(:religion, ''), religion),
           gender = COALESCE(NULLIF(:gender, ''), gender),
           crea = COALESCE(:crea, crea),
           wfh = COALESCE(:wfh, wfh),
           work_location = COALESCE(:work_location, work_location),
-          work_country = COALESCE(:work_country, work_country),
-          work_city = COALESCE(:work_city, work_city),
-          work_site = COALESCE(:work_site, work_site),
+          work_country = IF(:clear_work_country, NULL, COALESCE(:work_country, work_country)),
+          work_city = IF(:clear_work_city, NULL, COALESCE(:work_city, work_city)),
+          work_site = IF(:clear_work_site, NULL, COALESCE(:work_site, work_site)),
           employment_type = COALESCE(:employment_type, employment_type),
           must_change_password = COALESCE(:must_change_password, must_change_password)
         WHERE id = :id
       `,
-      { replacements: { ...payload, id: input.id } }
+      { replacements: { ...payload, ...clearFlags, id: input.id } }
     );
 
     await this.syncEmployeeGovernmentSummary(input.id);

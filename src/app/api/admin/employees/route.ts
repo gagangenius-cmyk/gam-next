@@ -77,7 +77,8 @@ export async function GET(request: NextRequest) {
         CAST(e.doj AS CHAR) AS doj,
         CAST(e.dol AS CHAR) AS dol,
         CAST(e.visaExp AS CHAR) AS visaExp,
-        e.nationality, e.gender, e.ppNo, e.address, e.photo
+        e.nationality, e.gender, e.religion, e.ppNo, e.address, e.photo,
+        e.remark, e.em_local_name, e.em_local_number
        FROM crm_employee e
        LEFT JOIN crm_department d ON d.id = e.department
        LEFT JOIN crm_role r ON r.id = e.role

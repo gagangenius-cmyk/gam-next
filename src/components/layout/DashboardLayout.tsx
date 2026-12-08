@@ -44,6 +44,7 @@ import {
   Shield,
   Database,
   Mail,
+  Phone,
   Award,
   Clock,
   Plane,
@@ -99,6 +100,14 @@ export default function DashboardLayout({ children }: DashboardLayoutProps) {
   // actual content below the lg breakpoint.
   const [sidebarOpen, setSidebarOpen] = useState(false);
 const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
+  // The session copy of the user carries the personal email; the menu shows
+  // the official (company) email and number from the employee record.
+  const { data: officialContact } = useApiQuery<{ profile?: { cemail?: string | null; cmobile?: string | null } }>(
+    '/api/profile',
+    { enabled: profileDropdownOpen, staleTime: 5 * 60_000 },
+  );
+  const officialEmail = officialContact?.profile?.cemail?.trim() || '';
+  const officialMobile = officialContact?.profile?.cmobile?.trim() || '';
   const [globalSearchQuery, setGlobalSearchQuery] = useState('');
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const [foeSidebarOpen, setFoeSidebarOpen] = useState(false);
@@ -602,10 +611,21 @@ const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
                 </button>
 
                 {profileDropdownOpen && (
-                  <div className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg border border-[var(--cmg-border)] z-50">
+                  <div className="absolute right-0 mt-2 w-64 bg-white rounded-md shadow-lg border border-[var(--cmg-border)] z-50">
                     <div className="p-3 border-b border-[var(--cmg-border)]">
                       <p className="text-sm font-medium text-[var(--cmg-ink)]">{user?.name}</p>
-                      <p className="text-xs text-[var(--cmg-muted)]">{user?.email}</p>
+                      {officialEmail && (
+                        <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--cmg-muted)] break-all">
+                          <Mail className="h-3.5 w-3.5 shrink-0" />
+                          {officialEmail}
+                        </p>
+                      )}
+                      {officialMobile && (
+                        <p className="mt-1 flex items-center gap-1.5 text-xs text-[var(--cmg-muted)]">
+                          <Phone className="h-3.5 w-3.5 shrink-0" />
+                          {officialMobile}
+                        </p>
+                      )}
                     </div>
                     <div className="py-1">
                       <Link

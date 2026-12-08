@@ -4,6 +4,9 @@ import { useApiQuery } from '@/lib/apiQuery';
 import { localToday } from '@/lib/dubaiDate';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Drawer } from '@/components/ui/drawer';
+import BulkActionBar from '@/components/admin/BulkActionBar';
+import EmployeeDocumentsPanel from '@/components/admin/EmployeeDocumentsPanel';
+import { useBulkSelection } from '@/hooks/useBulkSelection';
 import { PhotoDropzone } from '@/components/ui/photo-dropzone';
 import { DataTable } from '@/components/ui/data-table';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
@@ -84,6 +87,10 @@ type Employee = {
   work_city?: string | null;
   work_site?: string | null;
   employment_type?: string | null;
+  religion?: string | null;
+  remark?: string | null;
+  em_local_name?: string | null;
+  em_local_number?: string | null;
 };
 
 type AttendanceRecord = {
@@ -513,8 +520,16 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
     work_city: '',
     work_site: '',
     employment_type: 'Full-time',
+    religion: '',
+    em_local_name: '',
+    em_local_number: '',
+    remark: '',
   };
   const [employeeForm, setEmployeeForm] = useState(emptyEmployeeForm);
+  // Login OTP issued while adding an employee - shown once so it can be handed over.
+  const [enableOtp, setEnableOtp] = useState(false);
+  const [otpInfo, setOtpInfo] = useState<{ name: string; secret: string; otpauthUrl: string; backupCodes: string[] } | null>(null);
+  const [documentsEmployee, setDocumentsEmployee] = useState<Employee | null>(null);
   const [roleOptions, setRoleOptions] = useState<{ id: number; name: string }[]>([]);
   const [branchOptions, setBranchOptions] = useState<{ id: number; name: string }[]>([]);
   const [regionOptions, setRegionOptions] = useState<{ id: number; name: string }[]>([]);
@@ -788,6 +803,23 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
       status: (employee) => employee.status,
     },
   );
+  const employeeSelection = useBulkSelection(sortedEmployeeRows);
+  const [employeeBulkBusy, setEmployeeBulkBusy] = useState(false);
+  const runEmployeeBulkAction = async (action: 'activate' | 'deactivate' | 'delete') => {
+    setEmployeeBulkBusy(true);
+    const response = await mutateRequest('/api/admin/employees/bulk', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [...employeeSelection.selectedIds], action }),
+    });
+    setEmployeeBulkBusy(false);
+    if (!response.ok) {
+      window.toast.error(await parseFormError(response, 'Bulk action failed'));
+      return;
+    }
+    employeeSelection.clear();
+    await refreshEmployeeData();
+  };
   const payrollCurrencies = useMemo(() => {
     const currencies = new Set<string>([currencyCode || 'AED']);
     payslips.forEach((payslip) => {
@@ -825,8 +857,10 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
     .filter((payslip) => payslip.employee_id === String(selectedEmployee?.id || ''))
     .sort((a, b) => new Date(b.generated_at).getTime() - new Date(a.generated_at).getTime())[0];
   const eosbEstimate = estimateEOSB(Number(selectedEmployeeLatestPayslip?.basic_salary || 0), eosbYears, eosbForm.separation_reason);
-  const canCreate = hasPermission('hr.create');
-  const canUpdate = hasPermission('hr.update');
+  // employees.manage is the permission the old /admin/employees page used; that
+  // page now redirects here, so holders keep add/edit access.
+  const canCreate = hasPermission('hr.create') || hasPermission('employees.manage');
+  const canUpdate = hasPermission('hr.update') || hasPermission('employees.manage');
   const canDelete = hasPermission('hr.delete');
   const canCreateOrUpdate = canCreate || canUpdate;
   const canManageEosb = hasPermission('hr.eosb');
@@ -841,7 +875,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
     (['payroll-management', 'payslip-generation'].includes(activeModule) && canManagePayroll) ||
     (activeModule === 'eosb' && canManageEosb) ||
     (['attendance-management', 'leave-management'].includes(activeModule) && hasPermission('hr.team.attendance_leave')) ||
-    (activeModule === 'employee-data-sheet' && hasPermission('hr.self')) ||
+    (activeModule === 'employee-data-sheet' && (hasPermission('hr.self') || hasPermission('employees.manage'))) ||
     (['exit-checklist', 'letters', 'exit-interview'].includes(activeModule) && canCreateOrUpdate);
 
   if (!canViewCurrentModule) {
@@ -889,6 +923,10 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
       work_city: employee.work_city || '',
       work_site: employee.work_site || '',
       employment_type: employee.employment_type || 'Full-time',
+      religion: employee.religion || '',
+      em_local_name: employee.em_local_name || '',
+      em_local_number: employee.em_local_number || '',
+      remark: employee.remark || '',
     });
     setShowAddForm(true);
   };
@@ -1056,6 +1094,17 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
         <table className="min-w-full divide-y divide-slate-200">
           <thead className="bg-slate-50">
             <tr>
+              {canUpdate && (
+                <th className="w-10 px-4 py-3">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all employees"
+                    checked={employeeSelection.allSelected}
+                    onChange={(event) => employeeSelection.toggleAll(event.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                </th>
+              )}
               <SortableTh label="Employee" sortKey="employee" activeKey={employeeSortKey} direction={employeeSortDirection} onSort={toggleEmployeeSort} className="px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500" />
               <SortableTh label="Department" sortKey="department" activeKey={employeeSortKey} direction={employeeSortDirection} onSort={toggleEmployeeSort} className="px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500" />
               <SortableTh label="Joining" sortKey="joining" activeKey={employeeSortKey} direction={employeeSortDirection} onSort={toggleEmployeeSort} className="px-4 py-3 text-left text-xs font-semibold uppercase text-slate-500" />
@@ -1069,6 +1118,17 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
           <tbody className="divide-y divide-slate-100">
             {sortedEmployeeRows.map((employee) => (
               <tr key={employee.id} className="hover:bg-slate-50">
+                {canUpdate && (
+                  <td className="w-10 px-4 py-3">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${employee.name}`}
+                      checked={employeeSelection.isSelected(employee.id)}
+                      onChange={(event) => employeeSelection.toggleOne(employee.id, event.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                  </td>
+                )}
                 <td className="px-4 py-3">
                   <div className="flex items-center gap-3">
                     <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-100 text-xs font-semibold text-slate-500">
@@ -1109,6 +1169,14 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       {canUpdate && (<>
+                      <button
+                        type="button"
+                        onClick={() => setDocumentsEmployee(employee)}
+                        className="rounded-md border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50 hover:text-blue-700"
+                        title="Employee documents"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => openEditEmployee(employee)}
@@ -1179,6 +1247,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
             visaExp: employeeForm.visaExp || null,
             photo: employeeForm.photo || null,
             wfh: employeeForm.work_location === 'Onshore' ? 0 : 1,
+            ...(!editingEmployee && enableOtp ? { enableOtp: true } : {}),
           };
 
           const response = editingEmployee
@@ -1194,7 +1263,9 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
               });
 
           if (response.ok) {
-            const saved = await response.json() as Employee | null;
+            const saved = await response.json() as (Employee & { otp?: { secret: string; otpauthUrl: string; backupCodes: string[] } }) | null;
+            if (saved?.otp) setOtpInfo({ name: saved.name || employeeForm.name || 'Employee', ...saved.otp });
+            setEnableOtp(false);
             // Close as soon as the save is confirmed; the list refreshes behind it.
             setSelectedEmployeeId(saved?.id || selectedEmployeeId);
             setEditingEmployee(null);
@@ -1344,7 +1415,30 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
           <span className="text-sm font-medium text-slate-700">Address</span>
           <input value={employeeForm.address} onChange={(event) => setEmployeeForm({ ...employeeForm, address: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
         </label>
+        <label className="block">
+          <span className="text-sm font-medium text-slate-700">Religion</span>
+          <input value={employeeForm.religion} onChange={(event) => setEmployeeForm({ ...employeeForm, religion: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+        <div className="hidden md:block" />
+        <label className="block">
+          <span className="text-sm font-medium text-slate-700">Emergency Contact Name</span>
+          <input value={employeeForm.em_local_name} onChange={(event) => setEmployeeForm({ ...employeeForm, em_local_name: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+        <label className="block">
+          <span className="text-sm font-medium text-slate-700">Emergency Contact Number</span>
+          <input type="tel" value={employeeForm.em_local_number} onChange={(event) => setEmployeeForm({ ...employeeForm, em_local_number: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+        <label className="block md:col-span-2">
+          <span className="text-sm font-medium text-slate-700">Remarks</span>
+          <textarea rows={3} value={employeeForm.remark} onChange={(event) => setEmployeeForm({ ...employeeForm, remark: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+        </label>
       </div>
+      {!editingEmployee && (
+        <label className="mt-4 flex items-start gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+          <input type="checkbox" checked={enableOtp} onChange={(event) => setEnableOtp(event.target.checked)} className="mt-0.5" />
+          <span><strong>Require an OTP at login</strong><br />Sets up an authenticator-app code for this employee. The setup key is shown once after saving.</span>
+        </label>
+      )}
       <div className="mt-4 flex justify-end">
         <button type="submit" disabled={employeeFormBusy} className="inline-flex items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
           {employeeFormBusy ? 'Saving…' : editingEmployee ? 'Update HR Record' : 'Save HR Record'}
@@ -3018,6 +3112,44 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
       >
         {renderActiveModuleForm()}
       </Drawer>
+
+      {activeModule === 'employee-data-sheet' && canUpdate && (
+        <BulkActionBar
+          selectedCount={employeeSelection.selectedIds.size}
+          busy={employeeBulkBusy}
+          onActivate={() => runEmployeeBulkAction('activate')}
+          onDeactivate={() => runEmployeeBulkAction('deactivate')}
+          onDelete={() => runEmployeeBulkAction('delete')}
+          onClear={employeeSelection.clear}
+          entityLabel="employee"
+          deleteConfirmMessage={`Deactivate ${employeeSelection.selectedIds.size} employee(s)? This marks them inactive and stamps a leave date — it does not permanently delete their record.`}
+        />
+      )}
+
+      <Drawer
+        open={Boolean(documentsEmployee)}
+        onClose={() => setDocumentsEmployee(null)}
+        title={documentsEmployee ? `Documents — ${documentsEmployee.name}` : 'Documents'}
+      >
+        {documentsEmployee && <EmployeeDocumentsPanel employeeId={documentsEmployee.id} />}
+      </Drawer>
+
+      {otpInfo && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Login OTP issued">
+          <div className="w-full max-w-lg rounded-xl bg-white p-6 shadow-xl">
+            <h3 className="text-lg font-semibold text-slate-900">Login OTP set up for {otpInfo.name}</h3>
+            <p className="mt-1 text-sm text-slate-600">Give these to the employee now. They are shown only once. The employee adds the key to an authenticator app (Google Authenticator, Microsoft Authenticator) and enters the 6-digit code at every sign-in.</p>
+            <dl className="mt-4 space-y-3 text-sm">
+              <div><dt className="font-medium text-slate-700">Setup key</dt><dd className="mt-1 break-all rounded bg-slate-50 p-2 font-mono">{otpInfo.secret}</dd></div>
+              <div><dt className="font-medium text-slate-700">Setup link (opens in an authenticator app)</dt><dd className="mt-1 break-all rounded bg-slate-50 p-2 font-mono text-xs">{otpInfo.otpauthUrl}</dd></div>
+              <div><dt className="font-medium text-slate-700">One-time backup codes</dt><dd className="mt-1 grid grid-cols-2 gap-1 rounded bg-slate-50 p-2 font-mono">{otpInfo.backupCodes.map((code) => <span key={code}>{code}</span>)}</dd></div>
+            </dl>
+            <div className="mt-5 flex justify-end">
+              <button type="button" onClick={() => setOtpInfo(null)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">I have shared these</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -225,7 +225,7 @@ const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
       title: 'HR Module',
       items: [
         { name: 'HR Dashboard', href: '/admin/hr', icon: BarChart3, permissions: ['hr.dashboard', 'hr.view', 'hr.payroll', 'hr.eosb', 'hr.self', 'hr.team.attendance_leave'] },
-        { name: 'Employee Data Sheet', href: '/admin/hr/employee-data-sheet', icon: Users, permissions: ['hr.view', 'hr.create', 'hr.update', 'hr.self'] },
+        { name: 'Employee Data Sheet', href: '/admin/hr/employee-data-sheet', icon: Users, permissions: ['hr.view', 'hr.create', 'hr.update', 'hr.self', 'employees.manage'] },
         { name: 'Attendance Management', href: '/admin/hr/attendance-management', icon: UserCheck, permissions: ['hr.view', 'hr.create', 'hr.update', 'hr.team.attendance_leave'] },
         { name: 'Attendance Reports', href: '/admin/hr/attendance-report', icon: BarChart3, permissions: ['hr.view', 'hr.reports.attendance'] },
         { name: 'Leave Management', href: '/admin/hr/leave-management', icon: Calendar, permissions: ['hr.view', 'hr.create', 'hr.update', 'hr.team.attendance_leave'] },
@@ -270,7 +270,6 @@ const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
     {
       title: 'Management',
       items: [
-        { name: 'Employees', href: '/admin/employees', icon: Briefcase, permission: 'employees.manage' },
         { name: 'Branches', href: '/admin/branches', icon: Building, permission: 'branches.manage' },
         { name: 'Departments', href: '/admin/departments', icon: Building, permission: 'departments.manage' },
         { name: 'Attendance', href: '/admin/attendance', icon: UserCheck, permission: 'attendance.manage' },
@@ -321,7 +320,6 @@ const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
         { name: 'Campaigns', href: '/admin/campaigns', icon: MessageSquare, permission: 'campaigns.manage' },
         { name: 'Email Templates', href: '/admin/email-templates', icon: Mail, permission: 'templates.manage' },
         { name: 'Counselor Mailboxes', href: '/admin/mailboxes', icon: Mail, permission: 'mailboxes.manage' },
-        { name: 'Legacy Modules', href: '/admin/legacy-modules', icon: Database, permission: 'settings.manage' },
         { name: 'Settings', href: '/admin/settings', icon: Settings, permission: 'settings.manage' },
       ]
     },

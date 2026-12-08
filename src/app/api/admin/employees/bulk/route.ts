@@ -10,7 +10,7 @@ import { findFullAdminEmployeeIds, FULL_ADMIN_PROTECTED_MESSAGE } from '@/lib/fu
 // a bulk {id, status} call through it would wipe out email/mobile/branch/etc.
 // This route does a targeted UPDATE touching only the status column instead.
 export async function PATCH(request: NextRequest) {
-  const auth = requireAuth(request, ['employees.manage']);
+  const auth = requireAuth(request, ['employees.manage', 'hr.update']);
   if (isAuthError(auth)) return auth;
   try {
     const body = await request.json();

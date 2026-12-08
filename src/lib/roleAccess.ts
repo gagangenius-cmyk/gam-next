@@ -138,6 +138,8 @@ export const canAccessAdminPath = (user: AccessUser | null | undefined, pathname
 
     // People Management
     { test: (value) => value === '/admin/employees' || value.startsWith('/admin/employees/'), permissions: ['employees.manage'] },
+    // /admin/employees now redirects to the HR Employee Data Sheet.
+    { test: (value) => value === '/admin/hr/employee-data-sheet', permissions: ['employees.manage'] },
     { test: (value) => value === '/admin/branches' || value.startsWith('/admin/branches/'), permissions: ['branches.manage'] },
     { test: (value) => value === '/admin/departments' || value.startsWith('/admin/departments/'), permissions: ['departments.manage'] },
     { test: (value) => value === '/admin/attendance' || value.startsWith('/admin/attendance/'), permissions: ['attendance.manage'] },
@@ -178,7 +180,6 @@ export const canAccessAdminPath = (user: AccessUser | null | undefined, pathname
     { test: (value) => value === '/admin/email-templates', permissions: ['templates.manage'] },
     { test: (value) => value === '/admin/mailboxes', permissions: ['mailboxes.manage'] },
     { test: (value) => value === '/admin/mail', permissions: ['leads.view'] },
-    { test: (value) => value === '/admin/legacy-modules', permissions: ['settings.manage'] },
   ];
 
   if (permissionPathRules.some((rule) => rule.test(path) && hasAnyPermission(rule.permissions))) return true;

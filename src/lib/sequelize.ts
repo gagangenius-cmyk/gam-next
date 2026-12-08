@@ -16,7 +16,10 @@ const sequelize = new Sequelize(
       max: 5,
       min: 0,
       acquire: 30000,
-      idle: 10000
+      // Opening a MySQL connection costs several network round trips. Keep
+      // idle connections for a minute so a user clicking around reuses them
+      // instead of reconnecting after every short pause.
+      idle: 60000
     },
     define: {
       timestamps: false,

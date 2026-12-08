@@ -1206,7 +1206,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
           <input type="email" value={employeeForm.cemail} onChange={(event) => setEmployeeForm({ ...employeeForm, cemail: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
         </label>
         <label className="block">
-          <span className="text-sm font-medium text-slate-700">Mobile</span>
+          <span className="text-sm font-medium text-slate-700">Personal Mobile</span>
           <input value={employeeForm.mobile} onChange={(event) => setEmployeeForm({ ...employeeForm, mobile: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
         </label>
         <label className="block">

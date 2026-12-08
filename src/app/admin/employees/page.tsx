@@ -252,7 +252,7 @@ export default function EmployeesManagement() {
           options={[
             ['name', 'Employee'],
             ['email', 'Email'],
-            ['mobile', 'Mobile'],
+            ['mobile', 'Personal Mobile'],
             ['department', 'Department'],
             ['role', 'Role / Branch'],
             ['status', 'Status'],
@@ -385,7 +385,7 @@ export default function EmployeesManagement() {
                   <div className="mt-2 space-y-2">
                     <p><span className="font-medium">Name:</span> {selectedEmployee.name}</p>
                     <p><span className="font-medium">Email:</span> {selectedEmployee.email}</p>
-                    <p><span className="font-medium">Mobile:</span> {selectedEmployee.mobile}</p>
+                    <p><span className="font-medium">Personal Mobile:</span> {selectedEmployee.mobile}</p>
                     <p><span className="font-medium">Gender:</span> {selectedEmployee.gender}</p>
                     <p><span className="font-medium">Nationality:</span> {selectedEmployee.nationality}</p>
                     {selectedEmployee.dob && (
@@ -599,7 +599,7 @@ function EmployeeFormDrawer({ open, title, initialData, roles, branches, regions
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {field('Full Name', 'name', 'text', true)}
           {field('Email', 'email', 'email')}
-          {field('Mobile', 'mobile', 'tel')}
+          {field('Personal Mobile', 'mobile', 'tel')}
           {field('Employee ID (EID)', 'EID')}
           {field('Username', 'username')}
           {field('Passport No', 'ppNo')}

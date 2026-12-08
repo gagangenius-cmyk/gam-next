@@ -70,7 +70,7 @@ export async function GET(request: NextRequest) {
 
     const where: string[] = [
       'o.is_deleted = 0',
-      "(LOWER(COALESCE(o.status, '')) = 'won' OR LOWER(COALESCE(o.retentionStatus, '')) = 'approved' OR LOWER(COALESCE(l.status, '')) IN ('retained', 'client', 'converted'))",
+      "(LOWER(COALESCE(o.status, '')) = 'won' OR LOWER(COALESCE(o.retentionStatus, '')) = 'approved' OR LOWER(COALESCE(l.status, '')) IN ('enrolled', 'retained', 'client', 'converted'))",
     ];
     const replacements: Record<string, unknown> = { limit };
 

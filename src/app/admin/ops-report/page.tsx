@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { PageSkeleton } from '@/components/ui/skeleton'
 import { clientName, paymentDue, searchOperationCases, OperationsSearchRow } from '@/lib/operationsClient'
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList'
 import {
@@ -30,7 +31,8 @@ interface OpsReport {
   insufficientApplications: number
   registeredApplications: number
   successRate: number
-  averageProcessingTime: number
+  // Share of total contract value still unpaid (not a processing time).
+  outstandingValueRatio: number
   topCountries: Array<{
     country: string
     count: number
@@ -136,7 +138,7 @@ const buildOpsReport = (rows: OperationsSearchRow[], reportType: string, startDa
     insufficientApplications,
     registeredApplications,
     successRate: rows.length > 0 ? (completedApplications / rows.length) * 100 : 0,
-    averageProcessingTime: rows.length > 0 ? Math.round((pendingValue / Math.max(totalValue, 1)) * 100) : 0,
+    outstandingValueRatio: totalValue > 0 ? Math.round((pendingValue / totalValue) * 100) : 0,
     topCountries,
     monthlyTrends,
     createdAt: new Date().toISOString(),
@@ -144,18 +146,21 @@ const buildOpsReport = (rows: OperationsSearchRow[], reportType: string, startDa
   }
 }
 
+// The operations search API caps a request at 1000 cases.
+const OPS_REPORT_LIMIT = 1000
+
 type TrendSortKey = 'month' | 'applications' | 'completed' | 'successRate'
 
 export default function OpsReportPage() {
   const [reports, setReports] = useState<OpsReport[]>([])
   const [rows, setRows] = useState<OperationsSearchRow[]>([])
   const [loading, setLoading] = useState(true)
+  const [truncated, setTruncated] = useState(false)
   const [filters, setFilters] = useState({
     startDate: '',
     endDate: '',
-    region: '',
     ecaStatus: '',
-    reportType: 'canada'
+    reportType: 'all'
   })
   const [showFilters, setShowFilters] = useState(false)
   // Shared sort for every report card's Monthly Trends list (hooks can't run per card).
@@ -178,7 +183,7 @@ export default function OpsReportPage() {
     setLoading(true)
     try {
       const reportModule = reportModuleMap[filters.reportType]
-      const databaseRows = await searchOperationCases({ module: reportModule, limit: 100 })
+      const databaseRows = await searchOperationCases({ module: reportModule, limit: OPS_REPORT_LIMIT })
       const filteredRows = databaseRows.filter(row => {
         const generatedDate = row.generatedDate ? new Date(row.generatedDate) : null
         const matchesStart = !filters.startDate || !generatedDate || generatedDate >= new Date(filters.startDate)
@@ -187,6 +192,7 @@ export default function OpsReportPage() {
         return matchesStart && matchesEnd && matchesStatus
       })
 
+      setTruncated(databaseRows.length >= OPS_REPORT_LIMIT)
       setRows(filteredRows)
       setReports([
         buildOpsReport(filteredRows, filters.reportType, filters.startDate || 'All time', filters.endDate || 'Today')
@@ -215,9 +221,8 @@ export default function OpsReportPage() {
     setFilters({
       startDate: '',
       endDate: '',
-      region: '',
       ecaStatus: '',
-      reportType: 'canada'
+      reportType: 'all'
     })
   }
 
@@ -248,11 +253,7 @@ export default function OpsReportPage() {
   }
 
   if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-      </div>
-    )
+    return <PageSkeleton variant="dashboard" label="Loading operations report" />
   }
 
   return (
@@ -262,6 +263,9 @@ export default function OpsReportPage() {
           <div>
             <h1 className="text-3xl font-bold text-gray-900">Operations Reports</h1>
             <p className="text-gray-600">Comprehensive operations and application reports</p>
+            {truncated && (
+              <p className="mt-1 text-sm text-amber-700">Showing the latest {OPS_REPORT_LIMIT} cases only; narrow the dates or report type for exact totals.</p>
+            )}
           </div>
           <div className="flex space-x-2">
             <Button variant="outline" onClick={exportReport}>
@@ -290,7 +294,7 @@ export default function OpsReportPage() {
             </div>
 
             {showFilters && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Start Date</label>
                   <input
@@ -309,22 +313,6 @@ export default function OpsReportPage() {
                     onChange={(e) => handleFilterChange('endDate', e.target.value)}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
                   />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-2">Region</label>
-                  <SearchableSelect
-                    value={filters.region}
-                    onChange={(e) => handleFilterChange('region', e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                  >
-                    <option value="">All Regions</option>
-                    <option value="1">North America</option>
-                    <option value="2">Europe</option>
-                    <option value="3">Asia</option>
-                    <option value="4">Middle East</option>
-                    <option value="5">Africa</option>
-                  </SearchableSelect>
                 </div>
 
                 <div>
@@ -349,11 +337,11 @@ export default function OpsReportPage() {
                     onChange={(e) => handleFilterChange('reportType', e.target.value)}
                     className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
                   >
+                    <option value="all">All Operations</option>
                     <option value="canada">Canada Application</option>
                     <option value="australia">Australia Application</option>
                     <option value="uk">UK Application</option>
                     <option value="usa">USA Application</option>
-                    <option value="all">All Operations</option>
                   </SearchableSelect>
                 </div>
               </div>
@@ -510,7 +498,7 @@ export default function OpsReportPage() {
                   Generated by: {report.generatedBy} on {new Date(report.createdAt).toLocaleDateString()}
                 </div>
                 <div>
-                  Source: {report.region} | Pending value ratio: {report.averageProcessingTime}%
+                  Source: {report.region} | Outstanding balance: {report.outstandingValueRatio}% of contract value
                 </div>
               </div>
             </CardContent>

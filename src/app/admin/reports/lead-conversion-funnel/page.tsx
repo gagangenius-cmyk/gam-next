@@ -17,7 +17,7 @@ export default function LeadConversionFunnelPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold text-gray-900">Conversion Funnel</h1>
-        <p className="mt-1 text-gray-600">Live progression from leads to converted clients.</p>
+        <p className="mt-1 text-gray-600">Live progression from new leads to enrolled clients, by lead status.</p>
       </div>
       {error && <ReportLoadError message={error} />}
       <div className="space-y-4 rounded-lg bg-white p-6 shadow">

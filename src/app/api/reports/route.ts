@@ -22,8 +22,10 @@ const labelFor = (map: Map<string, string>, value: unknown) => {
   return map.get(key) || key
 }
 
-const convertedStatuses = ['Converted', 'converted', 'retained', 'Retained', 'client', 'Client']
-const newStatuses = ['New', 'new']
+// 'Enrolled' is the CRM's won status (crm_lead_status); the others are legacy
+// names kept so older rows still count. Conversion is by lead status only.
+const convertedStatuses = ['Enrolled', 'enrolled', 'Converted', 'converted', 'retained', 'Retained', 'client', 'Client']
+const newStatuses = ['New', 'new', 'untouched', 'Untouched']
 
 // Pulled out of the route handler so it can be wrapped in unstable_cache
 // below - see src/app/api/admin/dashboard/route.ts's computeDashboardData
@@ -83,10 +85,7 @@ async function computeReportData(
           CrmcForumLeads.count({
             where: {
               ...leadBaseWhere,
-              [Op.or]: [
-                { status: { [Op.in]: convertedStatuses } },
-                { opportunity_status: 'won' }
-              ]
+              status: { [Op.in]: convertedStatuses }
             }
           })
         ])
@@ -112,7 +111,7 @@ async function computeReportData(
           ),
           CrmcForumLeads.findAll({
             where: leadBaseWhere,
-            attributes: ['id', 'fname', 'lname', 'email', 'phone', 'country_interest', 'service_interest', 'status', 'opportunity_status', 'priority', 'regdate', 'payTotal', 'payBalance'],
+            attributes: ['id', 'fname', 'lname', 'email', 'phone', 'country_interest', 'service_interest', 'status', 'priority', 'regdate', 'payTotal', 'payBalance'],
             order: [['created', 'DESC']],
             limit: 10
           }),
@@ -226,26 +225,29 @@ async function computeReportData(
         if (resolvedEmployee !== null) { conds.push('assignTo = :employee'); rep.employee = resolvedEmployee }
         const where = conds.length ? `WHERE ${conds.join(' AND ')}` : ''
 
-        const [funnelRow] = await sequelize.query<{ total: number; contacted: number; qualified: number; converted: number }>(
+        // Stages follow the CRM's own statuses (crm_lead_status): untouched/New
+        // -> worked (any other status) -> interested (Hot/Warm) -> Enrolled.
+        // Junk/Dead/Cold/DNP count as worked but drop out before "interested".
+        const [funnelRow] = await sequelize.query<{ total: number; contacted: number; interested: number; converted: number }>(
           `SELECT
              COUNT(*) AS total,
-             SUM(CASE WHEN LOWER(COALESCE(status,'')) NOT IN ('new','not_answered') THEN 1 ELSE 0 END) AS contacted,
-             SUM(CASE WHEN LOWER(COALESCE(status,'')) IN ('qualified','prospect','converted','retained','client') THEN 1 ELSE 0 END) AS qualified,
-             SUM(CASE WHEN LOWER(COALESCE(status,'')) IN ('converted','retained','client') OR LOWER(COALESCE(opportunity_status,'')) = 'won' THEN 1 ELSE 0 END) AS converted
+             SUM(CASE WHEN LOWER(TRIM(COALESCE(status,''))) NOT IN ('','new','untouched','untouch') THEN 1 ELSE 0 END) AS contacted,
+             SUM(CASE WHEN LOWER(TRIM(COALESCE(status,''))) IN ('hot','warm','enrolled','converted','retained','client') THEN 1 ELSE 0 END) AS interested,
+             SUM(CASE WHEN LOWER(TRIM(COALESCE(status,''))) IN ('enrolled','converted','retained','client') THEN 1 ELSE 0 END) AS converted
            FROM crm_forum_leads
            ${where}`,
           { replacements: rep, type: QueryTypes.SELECT }
         )
         const funnelTotal = numericValue(funnelRow?.total) || 1
         const contacted = numericValue(funnelRow?.contacted)
-        const qualified = numericValue(funnelRow?.qualified)
+        const interested = numericValue(funnelRow?.interested)
         const converted = numericValue(funnelRow?.converted)
         reportData = {
           stages: [
             { label: 'Total Leads', count: numericValue(funnelRow?.total), rate: 100 },
-            { label: 'Contacted', count: contacted, rate: contacted / funnelTotal * 100 },
-            { label: 'Qualified / Prospect', count: qualified, rate: qualified / funnelTotal * 100 },
-            { label: 'Converted', count: converted, rate: converted / funnelTotal * 100 },
+            { label: 'Worked (status updated)', count: contacted, rate: contacted / funnelTotal * 100 },
+            { label: 'Interested (Hot / Warm)', count: interested, rate: interested / funnelTotal * 100 },
+            { label: 'Enrolled', count: converted, rate: converted / funnelTotal * 100 },
           ]
         }
         break
@@ -397,7 +399,7 @@ async function computeReportData(
           sequelize.query<{ employeeId: number; leadCount: number; convertedLeadCount: number }>(
             `SELECT assignTo AS employeeId,
                COUNT(*) AS leadCount,
-               SUM(CASE WHEN status IN (:convertedStatuses) OR opportunity_status = 'won' THEN 1 ELSE 0 END) AS convertedLeadCount
+               SUM(CASE WHEN status IN (:convertedStatuses) THEN 1 ELSE 0 END) AS convertedLeadCount
              FROM crm_forum_leads
              WHERE assignTo IS NOT NULL
              GROUP BY assignTo`,

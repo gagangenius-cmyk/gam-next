@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
 
     // This legacy schema has three different column collations across the
     // tables unioned below (crm_additional_documents: utf8mb4_unicode_ci;
-    // crm_ops_documents/crm_forum_leads: latin1_swedish_ci;
+    // crm_ops_documents: latin1_swedish_ci; crm_forum_leads: utf8mb4_0900_ai_ci;
     // crm_opportunity_documents/crm_opportunity_agreements: utf8mb4_0900_ai_ci)
     // — MySQL can silently coerce a two-way mix but throws "Illegal mix of
     // collations" once a third, different one joins the UNION. Every text

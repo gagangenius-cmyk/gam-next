@@ -85,9 +85,10 @@ export async function deliverToCrm(payload: CrmPayload): Promise<DeliveryResult>
 
     let result = await ingest(withName(payload));
 
-    // crm_forum_leads is latin1: a Korean/Arabic/Hindi name, an emoji or an en dash
-    // makes MySQL reject the whole row, and would on every retry. Store a latin1-safe
-    // copy instead so the lead is never lost; the original stays in crm_meta_leads.
+    // crm_forum_leads was converted to utf8mb4 on 2026-12-08, so any name now
+    // stores as-is. Safety net kept for a rejected charset (e.g. a restored
+    // latin1 backup): store a latin1-safe copy so the lead is never lost; the
+    // original stays in crm_meta_leads.
     if (!result.success && isCharsetError(result.error)) {
       const safe = Object.fromEntries(
         Object.entries(payload as unknown as Record<string, unknown>)

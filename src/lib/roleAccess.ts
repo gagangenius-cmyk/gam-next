@@ -144,7 +144,6 @@ export const canAccessAdminPath = (user: AccessUser | null | undefined, pathname
     { test: (value) => value === '/admin/departments' || value.startsWith('/admin/departments/'), permissions: ['departments.manage'] },
     { test: (value) => value === '/admin/attendance' || value.startsWith('/admin/attendance/'), permissions: ['attendance.manage'] },
     { test: (value) => value === '/admin/b2b', permissions: ['b2b.manage'] },
-    { test: (value) => value === '/admin/employers', permissions: ['employers.manage'] },
     { test: (value) => value === '/admin/balance-payments' || value.startsWith('/admin/balance-payments/'), permissions: ['leads.view', 'finance.view', 'payments.view'] },
 
     // Operations

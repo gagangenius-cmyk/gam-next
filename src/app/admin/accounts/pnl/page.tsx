@@ -8,6 +8,7 @@ import { useSortableData } from '@/components/ui/sortable-th';
 import { Receipt } from 'lucide-react';
 import { apiClient } from '@/lib/apiClient';
 import { accountsQueryKeys } from '../queryKeys';
+import { DateInput } from '@/components/ui/date-input';
 
 interface PnlSummary {
   grossRevenue: number; netRevenue: number; totalExpenses: number;
@@ -83,10 +84,10 @@ export default function PnlPage() {
         <div className="flex flex-wrap gap-3 items-center">
           <div className="flex items-center gap-2 text-sm text-gray-500">
             <span>From</span>
-            <input type="date" value={range.dateFrom} onChange={(e) => setRange((r) => ({ ...r, dateFrom: e.target.value }))}
+            <DateInput value={range.dateFrom} onChange={(e) => setRange((r) => ({ ...r, dateFrom: e.target.value }))}
               className="border border-gray-300 rounded-lg px-3 py-2 text-sm" />
             <span>To</span>
-            <input type="date" value={range.dateTo} onChange={(e) => setRange((r) => ({ ...r, dateTo: e.target.value }))}
+            <DateInput value={range.dateTo} onChange={(e) => setRange((r) => ({ ...r, dateTo: e.target.value }))}
               className="border border-gray-300 rounded-lg px-3 py-2 text-sm" />
           </div>
           <button onClick={() => setRange(currentMonthRange())} className="px-3 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50">

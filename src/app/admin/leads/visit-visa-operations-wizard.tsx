@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
 import { uploadOperationFiles } from '@/lib/operationsData';
 import { motion, AnimatePresence } from 'framer-motion';
+import { DateInput } from '@/components/ui/date-input';
 import {
   User, FileText, ClipboardList, Video, MessageSquare,
   TrendingUp, MessageCircle, Key, FileEdit, ChevronRight,
@@ -99,8 +100,8 @@ function PersonalDetailsStage({ data, setData, saveStageData, moveToNextStage }:
         </div>
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">Date of Retention</label>
-          <input
-            type="date"
+          <DateInput
+           
             value={data.retnDate}
             onChange={(e) => setData({ ...data, retnDate: e.target.value })}
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
@@ -108,8 +109,8 @@ function PersonalDetailsStage({ data, setData, saveStageData, moveToNextStage }:
         </div>
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">Expiry of Contract</label>
-          <input
-            type="date"
+          <DateInput
+           
             value={data.contractExpiry}
             onChange={(e) => setData({ ...data, contractExpiry: e.target.value })}
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
@@ -154,8 +155,8 @@ function DocumentationStage({ data, setData, saveStageData, moveToNextStage, mov
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">Document Checklist Sent Date</label>
-          <input
-            type="date"
+          <DateInput
+           
             value={data.docSubDate}
             onChange={(e) => setData({ ...data, docSubDate: e.target.value })}
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
@@ -287,7 +288,7 @@ function ApplicationSubmissionStage({ data, setData, saveStageData, moveToNextSt
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Submission Date</label>
-                <input type="date" value={application.submissionDate || ''} onChange={(e) => updateApplication(index, 'submissionDate', e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" />
+                <DateInput value={application.submissionDate || ''} onChange={(e) => updateApplication(index, 'submissionDate', e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Submission Center</label>
@@ -382,7 +383,7 @@ function BiometricsStage({ data, setData, saveStageData, moveToNextStage, moveTo
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Biometric Appointment Date</label>
-                <input type="date" value={entry.appointmentDate || ''} onChange={(e) => updateEntry(index, 'appointmentDate', e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" />
+                <DateInput value={entry.appointmentDate || ''} onChange={(e) => updateEntry(index, 'appointmentDate', e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Center/Location</label>
@@ -390,11 +391,11 @@ function BiometricsStage({ data, setData, saveStageData, moveToNextStage, moveTo
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Passport Submission Date</label>
-                <input type="date" value={entry.passportSubmissionDate || ''} onChange={(e) => updateEntry(index, 'passportSubmissionDate', e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" />
+                <DateInput value={entry.passportSubmissionDate || ''} onChange={(e) => updateEntry(index, 'passportSubmissionDate', e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Passport Collection Date</label>
-                <input type="date" value={entry.passportCollectionDate || ''} onChange={(e) => updateEntry(index, 'passportCollectionDate', e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" />
+                <DateInput value={entry.passportCollectionDate || ''} onChange={(e) => updateEntry(index, 'passportCollectionDate', e.target.value)} className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500" />
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">Status</label>

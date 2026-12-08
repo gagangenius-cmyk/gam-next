@@ -47,7 +47,7 @@ const LOGIN_SCOPES = [
   'business_management',
 ].join(',');
 
-const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'Never');
+const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' }) : 'Never');
 
 function TokenRow({ label, t }: { label: string; t: TokenSummary }) {
   const icon = !t.present
@@ -178,7 +178,7 @@ export default function MetaConnectionCard() {
           {h.warnings.length > 0 && (
             <ul className="list-disc space-y-1 pl-5 text-xs text-amber-700">{h.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
           )}
-          <p className="text-xs text-gray-400">Last checked {new Date(h.checkedAt).toLocaleString()}</p>
+          <p className="text-xs text-gray-400">Last checked {new Date(h.checkedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</p>
         </>
       )}
     </div>

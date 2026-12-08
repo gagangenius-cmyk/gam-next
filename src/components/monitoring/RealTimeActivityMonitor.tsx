@@ -669,7 +669,7 @@ export default function RealTimeActivityMonitor() {
                   </div>
                 </div>
                 <div className="text-xs text-gray-500">
-                  {activity.timestamp.toLocaleString()}
+                  {activity.timestamp.toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}
                 </div>
               </div>
             </div>

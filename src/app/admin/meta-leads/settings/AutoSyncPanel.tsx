@@ -52,7 +52,7 @@ export default function AutoSyncPanel() {
   const busy: 'sync' | 'webhook' | null = runMutation.isPending ? (runMutation.variables ? 'webhook' : 'sync') : null;
   const run = (registerWebhook: boolean) => runMutation.mutate(registerWebhook);
 
-  const fmt = (v: string | null) => (v ? new Date(v).toLocaleString() : 'never');
+  const fmt = (v: string | null) => (v ? new Date(v).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true }) : 'never');
 
   return (
     <div className="rounded-xl border border-gray-200 bg-white p-5 space-y-3">

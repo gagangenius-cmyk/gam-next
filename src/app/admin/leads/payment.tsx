@@ -9,6 +9,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { BANK_PAYMENT_OPTIONS, CARD_PAYMENT_OPTIONS } from '@/lib/paymentOptions';
 import { getBranchAgreementProfile } from '@/lib/branchAgreementProfiles';
 import { apiClient } from '@/lib/apiClient';
+import { DateInput } from '@/components/ui/date-input';
 
 interface PaymentWizardProps {
   leadId: number;
@@ -575,8 +576,8 @@ export default function PaymentWizard({ leadId, onPaymentProcessed }: PaymentWiz
                         </div>
                         <div>
                           <label className="block text-sm font-medium text-gray-700 mb-1">Date *</label>
-                          <input
-                            type="date"
+                          <DateInput
+                           
                             value={payment.date}
                             onChange={(e) => handlePaymentChange(index, 'date', e.target.value)}
                             className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -831,7 +832,7 @@ export default function PaymentWizard({ leadId, onPaymentProcessed }: PaymentWiz
                 <div className="text-center mb-6">
                   <h1 className="text-2xl font-bold text-gray-900">PAYMENT RECEIPT</h1>
                   <p className="text-gray-600">Receipt #: {processedReceiptNumber || paymentData.receiptNumber}</p>
-                  <p className="text-gray-600">Date: {new Date().toLocaleDateString()}</p>
+                  <p className="text-gray-600">Date: {new Date().toLocaleDateString('en-GB')}</p>
                 </div>
 
                 <div className="mb-6">
@@ -1095,7 +1096,7 @@ export default function PaymentWizard({ leadId, onPaymentProcessed }: PaymentWiz
                           <div className="text-sm font-medium text-gray-900">{payment.receiptNumber}</div>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
-                          <div className="text-sm text-gray-900">{currencyCode} {payment.amount.toLocaleString()}</div>
+                          <div className="text-sm text-gray-900">{currencyCode} {payment.amount.toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</div>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
                           <div className="text-sm text-gray-900">{payment.method.replace('_', ' ').toUpperCase()}</div>

@@ -149,7 +149,7 @@ export default function MetaLogsPage() {
               titleBadges={<StatusBadge status={row.status} />}
               stats={[
                 { label: 'Retries', value: row.retry_count },
-                { label: 'Received', value: new Date(row.created_at).toLocaleString() },
+                { label: 'Received', value: new Date(row.created_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true }) },
               ]}
               extra={row.last_error ? (
                 <span className="text-xs text-red-600" title={row.last_error}>{row.last_error}</span>

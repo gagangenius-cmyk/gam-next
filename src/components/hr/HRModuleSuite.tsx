@@ -38,6 +38,7 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import { isCeo } from '@/lib/roleChecks';
 import { getModulePermissionsForRole } from '@/lib/modulePermissions';
+import { DateInput } from '@/components/ui/date-input';
 
 // Mirrors src/lib/fullAdminEmployeeGuard.ts (server-only - it imports
 // sequelize, so it can't be pulled into this client component). Any drift
@@ -330,7 +331,7 @@ const employmentTypeOptions = ['Full-time', 'Contract', 'Freelance', 'Part-time'
 const formatDate = (value?: string | null) => {
   if (!value) return 'Not set';
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-GB');
 };
 
 const formatMoney = (value: number) => (
@@ -1360,15 +1361,15 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Date of Birth</span>
-          <input type="date" value={employeeForm.dob} onChange={(event) => setEmployeeForm({ ...employeeForm, dob: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+          <DateInput value={employeeForm.dob} onChange={(event) => setEmployeeForm({ ...employeeForm, dob: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Date of Joining</span>
-          <input type="date" value={employeeForm.doj} onChange={(event) => setEmployeeForm({ ...employeeForm, doj: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+          <DateInput value={employeeForm.doj} onChange={(event) => setEmployeeForm({ ...employeeForm, doj: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Visa Expiry</span>
-          <input type="date" value={employeeForm.visaExp} onChange={(event) => setEmployeeForm({ ...employeeForm, visaExp: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+          <DateInput value={employeeForm.visaExp} onChange={(event) => setEmployeeForm({ ...employeeForm, visaExp: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Nationality</span>
@@ -1491,8 +1492,8 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-500">Date from</label>
-            <input
-              type="date"
+            <DateInput
+             
               value={attendanceFilters.dateFrom}
               onChange={(event) => setAttendanceFilters({ ...attendanceFilters, dateFrom: event.target.value })}
               className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
@@ -1500,8 +1501,8 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
           </div>
           <div>
             <label className="block text-xs font-medium text-slate-500">Date to</label>
-            <input
-              type="date"
+            <DateInput
+             
               value={attendanceFilters.dateTo}
               onChange={(event) => setAttendanceFilters({ ...attendanceFilters, dateTo: event.target.value })}
               className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm"
@@ -1613,7 +1614,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Date</span>
-          <input type="date" value={attendanceForm.date} onChange={(event) => setAttendanceForm({ ...attendanceForm, date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+          <DateInput value={attendanceForm.date} onChange={(event) => setAttendanceForm({ ...attendanceForm, date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Status</span>
@@ -1927,11 +1928,11 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Start Date</span>
-          <input type="date" value={leaveForm.start_date} onChange={(event) => setLeaveForm({ ...leaveForm, start_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+          <DateInput value={leaveForm.start_date} onChange={(event) => setLeaveForm({ ...leaveForm, start_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">End Date</span>
-          <input type="date" value={leaveForm.end_date} onChange={(event) => setLeaveForm({ ...leaveForm, end_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+          <DateInput value={leaveForm.end_date} onChange={(event) => setLeaveForm({ ...leaveForm, end_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Document URL</span>
@@ -2131,7 +2132,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Last Working Day</span>
-          <input type="date" value={eosbForm.last_working_day} onChange={(event) => setEosbForm({ ...eosbForm, last_working_day: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+          <DateInput value={eosbForm.last_working_day} onChange={(event) => setEosbForm({ ...eosbForm, last_working_day: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Separation Reason</span>
@@ -2157,7 +2158,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Settlement Date</span>
-          <input type="date" value={eosbForm.settlement_date} onChange={(event) => setEosbForm({ ...eosbForm, settlement_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+          <DateInput value={eosbForm.settlement_date} onChange={(event) => setEosbForm({ ...eosbForm, settlement_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
         </label>
         <label className="block md:col-span-2">
           <span className="text-sm font-medium text-slate-700">Notes</span>
@@ -2564,7 +2565,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Last Working Day</span>
-          <input type="date" value={exitChecklistForm.last_working_day} onChange={(event) => setExitChecklistForm({ ...exitChecklistForm, last_working_day: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+          <DateInput value={exitChecklistForm.last_working_day} onChange={(event) => setExitChecklistForm({ ...exitChecklistForm, last_working_day: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Assigned By</span>
@@ -2684,7 +2685,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Last Working Date</span>
-          <input type="date" value={letterForm.last_working_day} onChange={(event) => setLetterForm({ ...letterForm, last_working_day: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+          <DateInput value={letterForm.last_working_day} onChange={(event) => setLetterForm({ ...letterForm, last_working_day: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Designation</span>
@@ -2696,7 +2697,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Issue Date</span>
-          <input type="date" value={letterForm.issue_date} onChange={(event) => setLetterForm({ ...letterForm, issue_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+          <DateInput value={letterForm.issue_date} onChange={(event) => setLetterForm({ ...letterForm, issue_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">HR Manager</span>
@@ -2829,7 +2830,7 @@ export default function HRModuleSuite({ activeModule = 'employee-data-sheet' }: 
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Interview Date</span>
-          <input type="date" value={exitInterviewForm.interview_date} onChange={(event) => setExitInterviewForm({ ...exitInterviewForm, interview_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+          <DateInput value={exitInterviewForm.interview_date} onChange={(event) => setExitInterviewForm({ ...exitInterviewForm, interview_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
         </label>
         <label className="block">
           <span className="text-sm font-medium text-slate-700">Conducted By</span>

@@ -60,7 +60,7 @@ export default function ConversationHistoryModal({ leadId, clientName, onClose }
                       {note.counselorName || 'Unknown counselor'}
                     </div>
                     <span className="text-xs text-gray-500">
-                      {new Date(note.created_at).toLocaleString('en-US', { month: 'short', day: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                      {new Date(note.created_at).toLocaleString('en-GB', { month: 'short', day: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' })}
                     </span>
                   </div>
                   <p className="whitespace-pre-wrap text-sm text-gray-700">{note.conversation_summary}</p>

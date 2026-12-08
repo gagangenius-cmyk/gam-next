@@ -17,6 +17,7 @@ import { uploadFileToBlob } from '@/lib/uploadToBlob';
 import { useDebounce } from '@/hooks/useDebounce';
 import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from '@/lib/apiQuery';
 import { PageSkeleton } from '@/components/ui/skeleton';
+import { DateInput } from '@/components/ui/date-input';
 
 interface Appointment {
   id: number;
@@ -648,16 +649,16 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
             />
           </div>
 
-          <input
-            type="date"
+          <DateInput
+           
             value={filters.date}
             title="From date"
             aria-label="From date"
             onChange={(e) => { setFilters({...filters, date: e.target.value}); setPagination((prev) => ({ ...prev, page: 1 })); }}
             className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           />
-          <input
-            type="date"
+          <DateInput
+           
             value={filters.dateTo}
             min={filters.date || undefined}
             title="To date"
@@ -845,7 +846,7 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
                 <tr key={appointment.id} className="hover:bg-gray-50">
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="text-sm font-medium text-gray-900">
-                      {new Date(appointment.date).toLocaleDateString()} at {appointment.time}
+                      {new Date(appointment.date).toLocaleDateString('en-GB')} at {appointment.time}
                     </div>
                     <div className="text-sm text-gray-500">
                       Duration: {appointment.endTime}
@@ -1036,8 +1037,8 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Date</label>
-                  <input
-                    type="date"
+                  <DateInput
+                   
                     value={formData.date}
                     onChange={(e) => setFormData({ ...formData, date: e.target.value })}
                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
@@ -1228,7 +1229,7 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
                 )}
                 {viewingAppt.status !== 'Completed' && reschedulingAppt?.id === viewingAppt.id ? (
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <input type="date" value={rescheduleDate} onChange={(e) => setRescheduleDate(e.target.value)}
+                    <DateInput value={rescheduleDate} onChange={(e) => setRescheduleDate(e.target.value)}
                       className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm" />
                     <input type="time" value={rescheduleTime} onChange={(e) => setRescheduleTime(e.target.value)}
                       className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm" />
@@ -1319,7 +1320,7 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Date <span className="text-red-500">*</span></label>
-                  <input type="date" value={editForm.date} onChange={e => setEditForm({...editForm, date: e.target.value})}
+                  <DateInput value={editForm.date} onChange={e => setEditForm({...editForm, date: e.target.value})}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500" />
                 </div>
                 <div>
@@ -1393,7 +1394,7 @@ export default function AppointmentScheduler({ onAppointmentSelect, showActions 
             <h2 className="text-lg font-bold text-gray-900 mb-2">Delete Appointment</h2>
             <p className="text-sm text-gray-600 mb-4">
               Are you sure you want to delete the appointment with <span className="font-semibold">{deleteTarget?.leadName || 'this client'}</span>
-              {deleteTarget ? ` on ${new Date(deleteTarget.date).toLocaleDateString()} at ${deleteTarget.time}` : ''}? This cannot be undone.
+              {deleteTarget ? ` on ${new Date(deleteTarget.date).toLocaleDateString('en-GB')} at ${deleteTarget.time}` : ''}? This cannot be undone.
             </p>
             {actionError && <p className="text-sm text-red-600 mb-3">{actionError}</p>}
             <div className="flex justify-end gap-3">

@@ -18,6 +18,7 @@ import {
   Mail
 } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
+import { DateInput } from '@/components/ui/date-input';
 
 interface ReportData {
   reportType: string
@@ -331,8 +332,8 @@ export default function ReportingDashboard() {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700">Start Date</label>
-              <input
-                type="date"
+              <DateInput
+               
                 value={startDate}
                 onChange={(e) => setStartDate(e.target.value)}
                 className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
@@ -340,8 +341,8 @@ export default function ReportingDashboard() {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700">End Date</label>
-              <input
-                type="date"
+              <DateInput
+               
                 value={endDate}
                 onChange={(e) => setEndDate(e.target.value)}
                 className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
@@ -388,7 +389,7 @@ export default function ReportingDashboard() {
               </CardTitle>
               <div className="flex items-center space-x-2">
                 <Badge variant="outline">
-                  {new Date(reportData.generatedAt).toLocaleString()}
+                  {new Date(reportData.generatedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}
                 </Badge>
                 <Button variant="outline" size="sm">
                   <Download className="h-4 w-4 mr-2" />

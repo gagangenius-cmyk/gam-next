@@ -4,6 +4,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useAuth } from '@/contexts/AuthContext';
+import { DateInput } from '@/components/ui/date-input';
 import { 
   Search, Plus, Edit, Trash2, Download, Upload, CheckCircle, XCircle, Clock, AlertCircle, 
   FileText, Send, Eye, User, Calendar, DollarSign, FileSignature, Shield, X, ChevronRight, 
@@ -329,7 +330,7 @@ function QuotationStage({ lead }: { lead: LeadData | null }) {
           </div>
           <div>
             <label className="block font-medium mb-1">Valid Until</label>
-            <input type="date" className="w-full p-2 border rounded" />
+            <DateInput className="w-full p-2 border rounded" />
           </div>
         </div>
       </div>
@@ -391,7 +392,7 @@ function PaymentStage({ lead }: { lead: LeadData | null }) {
           </div>
           <div>
             <label className="block font-medium mb-1">Payment Date</label>
-            <input type="date" className="w-full p-2 border rounded" />
+            <DateInput className="w-full p-2 border rounded" />
           </div>
           <div>
             <label className="block font-medium mb-1">Transaction ID</label>
@@ -518,11 +519,11 @@ function AgreementStage({ lead }: { lead: LeadData | null }) {
           </div>
           <div>
             <label className="block font-medium mb-1">Start Date</label>
-            <input type="date" className="w-full p-2 border rounded" />
+            <DateInput className="w-full p-2 border rounded" />
           </div>
           <div>
             <label className="block font-medium mb-1">End Date</label>
-            <input type="date" className="w-full p-2 border rounded" />
+            <DateInput className="w-full p-2 border rounded" />
           </div>
         </div>
       </div>
@@ -565,7 +566,7 @@ function SignedUploadStage({ lead }: { lead: LeadData | null }) {
           </div>
           <div>
             <label className="block font-medium mb-1">Signature Date</label>
-            <input type="date" className="w-full p-2 border rounded" />
+            <DateInput className="w-full p-2 border rounded" />
           </div>
         </div>
       </div>

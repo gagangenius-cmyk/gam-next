@@ -13,6 +13,7 @@ import { Search, Filter, FileText, User, Building2, Globe, Calendar, DollarSign,
 import ConversationHistoryModal from '@/components/shared/ConversationHistoryModal';
 import { useAuth } from '@/contexts/AuthContext';
 import { deriveProductTypeFromLabel } from '@/lib/clientPortalProducts';
+import { DateInput } from '@/components/ui/date-input';
 
 // Only fetched when it is first opened.
 const CaseTransferModal = dynamic(() => import('@/components/admin/CaseTransferModal'), {
@@ -769,8 +770,8 @@ export default function OperationsManagement() {
             {/* Start Date */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Start Date</label>
-              <input
-                type="date"
+              <DateInput
+               
                 value={filters.startDate}
                 onChange={(e) => handleFilterChange('startDate', e.target.value)}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -780,8 +781,8 @@ export default function OperationsManagement() {
             {/* End Date */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">End Date</label>
-              <input
-                type="date"
+              <DateInput
+               
                 value={filters.endDate}
                 onChange={(e) => handleFilterChange('endDate', e.target.value)}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -791,8 +792,8 @@ export default function OperationsManagement() {
             {/* Retention Date */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Retention Date</label>
-              <input
-                type="date"
+              <DateInput
+               
                 value={filters.retentionDate}
                 onChange={(e) => handleFilterChange('retentionDate', e.target.value)}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -1182,8 +1183,8 @@ export default function OperationsManagement() {
                     <div><strong>Agreement:</strong> {selectedContract.contract}</div>
                     <div><strong>Amount:</strong> {selectedContract.currency} {selectedContract.amount.toLocaleString()}</div>
                     <div><strong>Status:</strong> {selectedContract.status}</div>
-                    <div><strong>Agreement Date:</strong> {new Date(selectedContract.agreement_date).toLocaleDateString()}</div>
-                    <div><strong>Created:</strong> {new Date(selectedContract.created_at).toLocaleDateString()}</div>
+                    <div><strong>Agreement Date:</strong> {new Date(selectedContract.agreement_date).toLocaleDateString('en-GB')}</div>
+                    <div><strong>Created:</strong> {new Date(selectedContract.created_at).toLocaleDateString('en-GB')}</div>
                   </div>
                 </div>
               </div>
@@ -1206,7 +1207,7 @@ export default function OperationsManagement() {
                             key={payment.id}
                             avatar={<Receipt className="h-4 w-4" />}
                             avatarColorClass="from-slate-600 to-gray-400"
-                            title={<span className="min-w-0 break-words text-base font-bold text-gray-950">{new Date(payment.payment_date).toLocaleDateString()}</span>}
+                            title={<span className="min-w-0 break-words text-base font-bold text-gray-950">{new Date(payment.payment_date).toLocaleDateString('en-GB')}</span>}
                             titleBadges={
                               <span className={`px-2 py-1 text-xs rounded-full ${
                                 payment.status === 'Completed' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'
@@ -1242,7 +1243,7 @@ export default function OperationsManagement() {
                             key={payment.id}
                             avatar={<DollarSign className="h-4 w-4" />}
                             avatarColorClass="from-slate-600 to-gray-400"
-                            title={<span className="min-w-0 break-words text-base font-bold text-gray-950">{new Date(payment.payment_date).toLocaleDateString()}</span>}
+                            title={<span className="min-w-0 break-words text-base font-bold text-gray-950">{new Date(payment.payment_date).toLocaleDateString('en-GB')}</span>}
                             titleBadges={
                               <span className={`px-2 py-1 text-xs rounded-full ${
                                 payment.status === 'Completed' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'

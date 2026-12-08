@@ -340,7 +340,7 @@ export default function CounselorDashboard() {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-slate-800">{r.clientName || 'Unknown'}</p>
                   <p className="text-xs text-slate-500">
-                    Last payment: {r.lastPaymentDate ? new Date(r.lastPaymentDate).toLocaleDateString() : 'None'}
+                    Last payment: {r.lastPaymentDate ? new Date(r.lastPaymentDate).toLocaleDateString('en-GB') : 'None'}
                   </p>
                 </div>
                 <span className="ml-2 shrink-0 text-sm font-semibold text-red-600">{money(r.balanceDue)}</span>

@@ -141,7 +141,7 @@ export class CounselorAssignmentSystem {
   // Get counselors available for auto-assignment
   private getAvailableCounselors(): Counselor[] {
     const now = new Date();
-    const currentDay = now.toLocaleDateString('en-US', { weekday: 'long' });
+    const currentDay = now.toLocaleDateString('en-GB', { weekday: 'long' });
     const currentTime = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
 
     return this.counselors.filter(counselor => {

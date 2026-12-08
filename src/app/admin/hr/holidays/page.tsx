@@ -6,6 +6,7 @@ import { apiClient } from '@/lib/apiClient';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { Trash2, Plus, RefreshCw, CalendarDays } from 'lucide-react';
+import { DateInput } from '@/components/ui/date-input';
 
 interface Holiday {
   holiday_id: string;
@@ -114,7 +115,7 @@ export default function HolidaysPage() {
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-4">
           <div>
             <label className="block text-xs font-medium text-slate-600">Date</label>
-            <input type="date" value={form.holiday_date} onChange={(e) => setForm((f) => ({ ...f, holiday_date: e.target.value }))}
+            <DateInput value={form.holiday_date} onChange={(e) => setForm((f) => ({ ...f, holiday_date: e.target.value }))}
               className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
           </div>
           <div className="sm:col-span-2">

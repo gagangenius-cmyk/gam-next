@@ -4,6 +4,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react';
 import { useSortableData, SortableTh } from '@/components/ui/sortable-th';
 import { CounselorLogger } from '@/lib/counselorLogger';
+import { DateInput } from '@/components/ui/date-input';
 import {
   Search, Filter, Calendar, Download, Eye, Clock, User, Activity,
   AlertCircle, CheckCircle, XCircle, FileText, Phone, Mail,
@@ -302,8 +303,8 @@ export default function CounselorActivityLogs() {
 
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">From Date</label>
-              <input
-                type="date"
+              <DateInput
+               
                 value={filters.dateFrom || ''}
                 onChange={(e) => setFilters({ ...filters, dateFrom: e.target.value || undefined })}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
@@ -312,8 +313,8 @@ export default function CounselorActivityLogs() {
 
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">To Date</label>
-              <input
-                type="date"
+              <DateInput
+               
                 value={filters.dateTo || ''}
                 onChange={(e) => setFilters({ ...filters, dateTo: e.target.value || undefined })}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
@@ -393,7 +394,7 @@ export default function CounselorActivityLogs() {
               {sortedLogs.map((log) => (
                 <tr key={log.id} className="hover:bg-gray-50">
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {log.timestamp.toLocaleString()}
+                    {log.timestamp.toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="flex items-center">
@@ -459,7 +460,7 @@ export default function CounselorActivityLogs() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <span className="text-sm font-medium text-gray-700">Timestamp:</span>
-                    <p className="text-sm text-gray-900">{log.timestamp.toLocaleString()}</p>
+                    <p className="text-sm text-gray-900">{log.timestamp.toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</p>
                   </div>
                   <div>
                     <span className="text-sm font-medium text-gray-700">Counselor:</span>

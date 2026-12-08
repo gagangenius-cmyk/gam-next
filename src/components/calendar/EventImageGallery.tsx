@@ -228,7 +228,7 @@ export default function EventImageGallery({
             <span className="font-medium">Type:</span> {selectedImage.type}
           </div>
           <div>
-            <span className="font-medium">Uploaded:</span> {new Date(selectedImage.uploadedAt).toLocaleString()}
+            <span className="font-medium">Uploaded:</span> {new Date(selectedImage.uploadedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}
           </div>
         </div>
         

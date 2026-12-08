@@ -8,6 +8,7 @@ import { useApiQuery, useInvalidateApi, apiSend, withParams, errorMessage } from
 import { useDebounce } from '@/hooks/useDebounce';
 import { PageSkeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/contexts/AuthContext';
+import { DateInput } from '@/components/ui/date-input';
 import {
   Clock, CheckCircle, XCircle, AlertCircle, RefreshCw,
   Search, Calendar, User, Phone, Mail, ArrowRight, MessageSquare,
@@ -140,7 +141,7 @@ export default function OpsFollowUpsPage() {
   const formatDate = (d: string) => {
     if (!d) return '—';
     const date = new Date(d);
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    return date.toLocaleDateString('en-GB', { month: 'short', day: 'numeric', year: 'numeric' });
   };
 
   const formatTime = (d: string) => {
@@ -336,7 +337,7 @@ export default function OpsFollowUpsPage() {
                           {/* Reschedule form */}
                           {isRescheduling && (
                             <div className="flex gap-2 items-center">
-                              <input
+                              <DateInput
                                 type="datetime-local"
                                 value={rescheduleDate}
                                 onChange={(e) => setRescheduleDate(e.target.value)}

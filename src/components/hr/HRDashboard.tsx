@@ -162,7 +162,7 @@ const emptyDashboardData: HRDashboardData = {
 const formatDate = (value?: string | null) => {
   if (!value) return 'Not set';
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-GB');
 };
 
 const workLocationColors: Record<string, string> = {

@@ -55,7 +55,7 @@ const emptyCompose = (): Compose => ({ to: '', cc: '', bcc: '', subject: '', bod
 
 const formatWhen = (value: string) => {
   const d = new Date(value);
-  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 };
 const formatSize = (bytes: number) => (bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
@@ -205,7 +205,7 @@ function MailContent() {
   const myEmail = mailbox?.email?.toLowerCase() || '';
 
   const quote = (m: ThreadMessage) =>
-    `\n\n--- On ${new Date(m.message_date).toLocaleString()}, ${m.from_name || m.from_address} wrote ---\n${(m.body_text || '').split('\n').map((l) => `> ${l}`).join('\n')}`;
+    `\n\n--- On ${new Date(m.message_date).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}, ${m.from_name || m.from_address} wrote ---\n${(m.body_text || '').split('\n').map((l) => `> ${l}`).join('\n')}`;
   const withRe = (s: string | null, prefix: string) => (new RegExp(`^${prefix}:`, 'i').test(s || '') ? s || '' : `${prefix}: ${s || ''}`);
 
   const startReply = (m: ThreadMessage, all: boolean) => {
@@ -217,7 +217,7 @@ function MailContent() {
     setShowCcBcc(others.length > 0);
   };
   const startForward = (m: ThreadMessage) =>
-    setCompose({ ...emptyCompose(), subject: withRe(m.subject, 'Fwd'), body: `\n\n--- Forwarded message ---\nFrom: ${m.from_name || ''} <${m.from_address}>\nDate: ${new Date(m.message_date).toLocaleString()}\nSubject: ${m.subject}\n\n${m.body_text || ''}`, leadId: m.lead_id, leadName: m.lead_name });
+    setCompose({ ...emptyCompose(), subject: withRe(m.subject, 'Fwd'), body: `\n\n--- Forwarded message ---\nFrom: ${m.from_name || ''} <${m.from_address}>\nDate: ${new Date(m.message_date).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}\nSubject: ${m.subject}\n\n${m.body_text || ''}`, leadId: m.lead_id, leadName: m.lead_name });
 
   const addFiles = (list: FileList | null) => {
     if (!compose || !list) return;
@@ -428,7 +428,7 @@ function MailContent() {
                 <article key={m.id} className={`rounded-lg border p-3 ${m.direction === 'out' ? 'border-blue-100 bg-blue-50/40' : 'border-gray-200'}`}>
                   <div className="mb-2 text-xs text-gray-500">
                     <span className="font-medium text-gray-800">{m.direction === 'out' ? 'You' : (m.from_name || m.from_address)}</span>
-                    {' '}&lt;{m.from_address}&gt; → {m.to_addresses}{m.cc_addresses ? ` · Cc ${m.cc_addresses}` : ''} · {new Date(m.message_date).toLocaleString()}
+                    {' '}&lt;{m.from_address}&gt; → {m.to_addresses}{m.cc_addresses ? ` · Cc ${m.cc_addresses}` : ''} · {new Date(m.message_date).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}
                   </div>
                   {m.error && <div className="mb-2 text-sm text-red-600">Send failed: {m.error}</div>}
                   {m.body_html && m.direction === 'in' && showHtml ? <HtmlBody html={m.body_html} /> : <pre className="whitespace-pre-wrap font-sans text-sm text-gray-800">{m.body_text || '(no text content)'}</pre>}

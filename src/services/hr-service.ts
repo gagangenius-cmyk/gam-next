@@ -3913,7 +3913,7 @@ export class HRService {
         partTime: numberValue(department.partTime),
       })),
       payrollStatus: {
-        month: new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' }),
+        month: new Date().toLocaleString('en-GB', { month: 'long', year: 'numeric' }),
         status: payrollCoverage >= 90 ? 'Ready' : payrollCoverage >= 60 ? 'Review' : 'Pending',
         coveragePercent: payrollCoverage,
         attendanceRecords: numberValue(payroll?.attendanceRecords),

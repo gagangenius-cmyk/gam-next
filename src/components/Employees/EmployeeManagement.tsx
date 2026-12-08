@@ -5,6 +5,7 @@ import { useState, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { DateInput } from '@/components/ui/date-input';
 import {
   Users,
   Plus,
@@ -505,8 +506,8 @@ export default function EmployeeManagement() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700">Date of Birth</label>
-                  <input
-                    type="date"
+                  <DateInput
+                   
                     value={formData.dob}
                     onChange={(e) => setFormData({ ...formData, dob: e.target.value })}
                     className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
@@ -565,8 +566,8 @@ export default function EmployeeManagement() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700">Visa Expiry</label>
-                  <input
-                    type="date"
+                  <DateInput
+                   
                     value={formData.visaExp}
                     onChange={(e) => setFormData({ ...formData, visaExp: e.target.value })}
                     className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
@@ -583,8 +584,8 @@ export default function EmployeeManagement() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700">Date of Joining</label>
-                  <input
-                    type="date"
+                  <DateInput
+                   
                     value={formData.doj}
                     onChange={(e) => setFormData({ ...formData, doj: e.target.value })}
                     className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"

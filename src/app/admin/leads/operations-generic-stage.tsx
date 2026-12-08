@@ -3,6 +3,7 @@
 import { localToday } from '@/lib/dubaiDate';
 import { useState } from 'react';
 import { CheckCircle, ChevronLeft, ChevronRight, Save } from 'lucide-react';
+import { AnyInput } from '@/components/ui/date-input';
 
 export type FieldType = 'text' | 'date' | 'select' | 'textarea' | 'file' | 'number';
 
@@ -171,7 +172,7 @@ export function GenericStage({
     return (
       <div key={field.name}>
         {label}
-        <input
+        <AnyInput
           type={field.type === 'date' ? 'date' : field.type === 'number' ? 'number' : 'text'}
           value={value}
           onChange={(event) => onFieldChange(field, event.target.value)}

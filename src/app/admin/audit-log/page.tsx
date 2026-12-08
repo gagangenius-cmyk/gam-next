@@ -29,7 +29,7 @@ const ENTITY_TYPE_LABELS: Record<string, string> = {
 
 const formatDateTime = (value: string) => {
   const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true });
 };
 
 export default function AuditLogPage() {

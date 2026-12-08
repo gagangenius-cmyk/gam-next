@@ -5,6 +5,7 @@ import { useState, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { DateInput } from '@/components/ui/date-input';
 import {
   Calendar,
   Clock,
@@ -247,7 +248,7 @@ export default function AppointmentManagement() {
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div>
                         <div className="text-sm font-medium text-gray-900">
-                          {new Date(appointment.date).toLocaleDateString()}
+                          {new Date(appointment.date).toLocaleDateString('en-GB')}
                         </div>
                         <div className="text-sm text-gray-500">
                           {appointment.appointtime}
@@ -336,8 +337,8 @@ export default function AppointmentManagement() {
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700">Date</label>
-                <input
-                  type="date"
+                <DateInput
+                 
                   value={formData.date}
                   onChange={(e) => setFormData({ ...formData, date: e.target.value })}
                   className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"

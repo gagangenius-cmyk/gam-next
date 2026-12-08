@@ -5,6 +5,7 @@ import { useApiQuery, withParams, errorMessage, usePageReset, apiSend, useInvali
 import { useDebounce } from '@/hooks/useDebounce';
 import { TableRowsSkeleton } from '@/components/ui/skeleton';
 import { RefreshCw, LogOut, Ban, ShieldOff } from 'lucide-react';
+import { DateInput } from '@/components/ui/date-input';
 
 interface LogRow {
   id: number;
@@ -161,7 +162,7 @@ export default function LoginActivityPage() {
                   <div className="min-w-0">
                     <p className="font-medium text-slate-900">{s.employee_name || `Employee #${s.employee_id}`} <span className="font-normal text-slate-500">{s.role_name ? `· ${s.role_name}` : ''}</span></p>
                     <p className="truncate text-xs text-slate-500">
-                      {new Date(s.signed_in_at).toLocaleString()} · {[s.device_type, s.browser, s.os].filter(Boolean).join(' / ')} · <span className="font-mono">{s.ip_address || '-'}</span>
+                      {new Date(s.signed_in_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })} · {[s.device_type, s.browser, s.os].filter(Boolean).join(' / ')} · <span className="font-mono">{s.ip_address || '-'}</span>
                     </p>
                   </div>
                   <button disabled={busy} onClick={() => forceLogout(s.employee_id, s.employee_name || `Employee #${s.employee_id}`)} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-red-200 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-40">
@@ -199,7 +200,7 @@ export default function LoginActivityPage() {
                   <div className="min-w-0">
                     <p className="font-mono font-medium text-slate-900">{b.ip}</p>
                     <p className="truncate text-xs text-slate-500">
-                      {b.reason || 'No reason given'} · by {b.blocked_by_name || 'unknown'} · {b.expires_at ? `until ${new Date(b.expires_at).toLocaleString()}` : 'permanent'}
+                      {b.reason || 'No reason given'} · by {b.blocked_by_name || 'unknown'} · {b.expires_at ? `until ${new Date(b.expires_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}` : 'permanent'}
                     </p>
                   </div>
                   {canBlock && (
@@ -215,8 +216,8 @@ export default function LoginActivityPage() {
       </div>
 
       <div className="flex flex-wrap gap-3">
-        <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} className={field} aria-label="From date" />
-        <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} className={field} aria-label="To date" />
+        <DateInput value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} className={field} aria-label="From date" />
+        <DateInput value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} className={field} aria-label="To date" />
         <select value={event} onChange={(e) => { setEvent(e.target.value); setPage(1); }} className={field} aria-label="Event">
           <option value="">All events</option>
           {Object.entries(EVENT_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -238,7 +239,7 @@ export default function LoginActivityPage() {
             {!loading && rows.length === 0 && <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-500">No login activity for these filters.</td></tr>}
             {!loading && rows.map((r) => (
               <tr key={r.id}>
-                <td className="whitespace-nowrap px-4 py-2">{new Date(r.created_at).toLocaleString()}</td>
+                <td className="whitespace-nowrap px-4 py-2">{new Date(r.created_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</td>
                 <td className="px-4 py-2">{r.employee_name || r.username || 'Unknown'}</td>
                 <td className="px-4 py-2">{r.role_name || '-'}</td>
                 <td className="px-4 py-2">

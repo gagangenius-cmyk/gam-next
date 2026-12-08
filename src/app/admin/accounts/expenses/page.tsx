@@ -13,6 +13,7 @@ import TotalsBar from '@/components/shared/TotalsBar';
 import { Receipt, CheckCircle, RotateCcw, Trash2, Percent, FileSpreadsheet } from 'lucide-react';
 import { apiClient } from '@/lib/apiClient';
 import { accountsQueryKeys } from '../queryKeys';
+import { DateInput } from '@/components/ui/date-input';
 
 interface ExpenseRow {
   id: number; date: string; particular: string; amount: number; vat: number; total: number;
@@ -288,10 +289,10 @@ export default function ExpensesPage() {
         <div className="flex flex-wrap gap-3">
           <div className="flex items-center gap-2 text-sm text-gray-500">
             <span>From</span>
-            <input type="date" value={filters.dateFrom} onChange={(e) => setFilters((f) => ({ ...f, dateFrom: e.target.value }))}
+            <DateInput value={filters.dateFrom} onChange={(e) => setFilters((f) => ({ ...f, dateFrom: e.target.value }))}
               className="border border-gray-300 rounded-lg px-3 py-2 text-sm" />
             <span>To</span>
-            <input type="date" value={filters.dateTo} onChange={(e) => setFilters((f) => ({ ...f, dateTo: e.target.value }))}
+            <DateInput value={filters.dateTo} onChange={(e) => setFilters((f) => ({ ...f, dateTo: e.target.value }))}
               className="border border-gray-300 rounded-lg px-3 py-2 text-sm" />
           </div>
           <SearchableSelect value={filters.branchId} onChange={(e) => setFilters((f) => ({ ...f, branchId: e.target.value }))}
@@ -443,7 +444,7 @@ export default function ExpensesPage() {
               </div>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Date *</label>
-                <input type="date" required value={formData.date}
+                <DateInput required value={formData.date}
                   onChange={(e) => setFormData((p) => ({ ...p, date: e.target.value }))}
                   className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" />
               </div>

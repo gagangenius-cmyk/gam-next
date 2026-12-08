@@ -120,7 +120,7 @@ export default function TemplateLibraryPage() {
                         {template.status.replace('_', ' ')}
                       </span>
                     </td>
-                    <td className="py-2 pr-4 text-[var(--cmg-muted)]">{new Date(template.updatedAt).toLocaleString()}</td>
+                    <td className="py-2 pr-4 text-[var(--cmg-muted)]">{new Date(template.updatedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</td>
                   </tr>
                 ))}
               </tbody>

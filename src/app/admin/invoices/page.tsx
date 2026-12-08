@@ -11,6 +11,7 @@ import type { CrmB2bInvoicesAttributes } from '@/models';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { useDebounce } from '@/hooks/useDebounce';
+import { DateInput } from '@/components/ui/date-input';
 
 interface FilterOption {
   value: string;
@@ -195,7 +196,7 @@ export default function InvoicesManagement() {
         <div class="col" style="text-align:right">
           <div class="label">Invoice Details</div>
           <div class="value"><strong>Receipt #:</strong> ${escapeHtml(invoice.receipt)}</div>
-          <div class="value"><strong>Date:</strong> ${invoice.created ? new Date(invoice.created).toLocaleDateString() : 'N/A'}</div>
+          <div class="value"><strong>Date:</strong> ${invoice.created ? new Date(invoice.created).toLocaleDateString('en-GB') : 'N/A'}</div>
           <div class="value"><strong>Purpose:</strong> ${escapeHtml(getPurposeLabel(invoice.purpose))}</div>
         </div>
       </div>
@@ -258,8 +259,8 @@ export default function InvoicesManagement() {
             <option value="1">Paid</option>
             <option value="0">Pending</option>
           </SearchableSelect>
-          <input
-            type="date"
+          <DateInput
+           
             className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           />
         </div>
@@ -393,7 +394,7 @@ export default function InvoicesManagement() {
               <div className="mt-4">
                 <h4 className="font-semibold text-gray-700">Created Information</h4>
                 <div className="mt-2 space-y-2">
-                  <p><span className="font-medium">Created Date:</span> {selectedInvoice.created?.toLocaleDateString()}</p>
+                  <p><span className="font-medium">Created Date:</span> {selectedInvoice.created?.toLocaleDateString('en-GB')}</p>
                   <p><span className="font-medium">Created By:</span> User #{selectedInvoice.created_by}</p>
                 </div>
               </div>

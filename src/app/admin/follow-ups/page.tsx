@@ -16,6 +16,7 @@ import {
   ChevronDown, ChevronUp, Eye, ExternalLink, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { useDebounce } from '@/hooks/useDebounce';
+import { DateInput } from '@/components/ui/date-input';
 
 interface FollowUp {
   id: number;
@@ -229,8 +230,8 @@ export default function FollowUpsPage() {
           </SearchableSelect>
           <div className="flex items-center gap-2">
             <Filter className="w-4 h-4 text-gray-400" />
-            <input
-              type="date"
+            <DateInput
+             
               value={dateFrom}
               onChange={e => { setDateFrom(e.target.value); setPagination((prev) => ({ ...prev, page: 1 })); }}
               max={dateTo || undefined}
@@ -238,8 +239,8 @@ export default function FollowUpsPage() {
               aria-label="Due date from"
             />
             <span className="text-gray-400 text-sm">to</span>
-            <input
-              type="date"
+            <DateInput
+             
               value={dateTo}
               onChange={e => { setDateTo(e.target.value); setPagination((prev) => ({ ...prev, page: 1 })); }}
               min={dateFrom || undefined}
@@ -321,7 +322,7 @@ export default function FollowUpsPage() {
                     fu.branchName ? { icon: Building2, text: fu.branchName, key: 'branch' } : null,
                   ].filter((item): item is { icon: typeof Mail; text: string; key: string } => item !== null)}
                   stats={[
-                    { label: 'Due Date', value: dueDate.toLocaleDateString(), sub: dueDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) },
+                    { label: 'Due Date', value: dueDate.toLocaleDateString('en-GB'), sub: dueDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) },
                   ]}
                   extra={
                     <>
@@ -361,7 +362,7 @@ export default function FollowUpsPage() {
                             </button>
                             {rescheduleId === fu.id ? (
                               <div className="flex flex-col gap-1">
-                                <input
+                                <DateInput
                                   type="datetime-local"
                                   value={rescheduleDate}
                                   onChange={e => setRescheduleDate(e.target.value)}
@@ -405,7 +406,7 @@ export default function FollowUpsPage() {
                       )}
                       {!isPending && (
                         <div className="mt-3 text-xs text-gray-400 italic">
-                          <div>{fu.completed_at ? `Done ${new Date(fu.completed_at).toLocaleDateString()}` : fu.status}</div>
+                          <div>{fu.completed_at ? `Done ${new Date(fu.completed_at).toLocaleDateString('en-GB')}` : fu.status}</div>
                           {fu.completion_notes && <div className="mt-0.5 not-italic text-gray-600">{fu.completion_notes}</div>}
                         </div>
                       )}
@@ -430,7 +431,7 @@ export default function FollowUpsPage() {
                       {fu.completed_at && (
                         <div>
                           <div className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-1">Actioned on</div>
-                          <div className="text-gray-800">{new Date(fu.completed_at).toLocaleString()}</div>
+                          <div className="text-gray-800">{new Date(fu.completed_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</div>
                         </div>
                       )}
                     </div>

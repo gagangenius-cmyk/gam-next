@@ -8,6 +8,7 @@ import { uploadOperationFiles } from '@/lib/operationsData';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ChevronRight, ChevronLeft, Save, CheckCircle, FolderCheck, MessageCircle, type LucideIcon } from 'lucide-react';
+import { AnyInput } from '@/components/ui/date-input';
 
 // Only fetched when it is first opened.
 const ClientDocumentsPanel = dynamic(() => import('./ClientDocumentsPanel'), {
@@ -189,7 +190,7 @@ function GenericStage({
     return (
       <div key={field.name}>
         {label}
-        <input
+        <AnyInput
           type={field.type === 'date' ? 'date' : field.type === 'number' ? 'number' : 'text'}
           value={value}
           onChange={(event) => onFieldChange(field, event.target.value)}

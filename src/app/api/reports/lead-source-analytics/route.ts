@@ -295,8 +295,8 @@ export async function POST(request: NextRequest) {
             data.market_source || 'Unknown',
             data.status,
             data.priority,
-            new Date(data.created).toLocaleDateString(),
-            data.conversion_date ? new Date(data.conversion_date).toLocaleDateString() : 'No'
+            new Date(data.created).toLocaleDateString('en-GB'),
+            data.conversion_date ? new Date(data.conversion_date).toLocaleDateString('en-GB') : 'No'
           ].join(',');
         });
         exportData = [headers.join(','), ...csvRows].join('\n');

@@ -217,7 +217,7 @@ export default function CampaignsManagement() {
                   </>
                 }
                 stats={[
-                  { label: 'Created Date', value: campaign.created.toLocaleDateString() },
+                  { label: 'Created Date', value: campaign.created.toLocaleDateString('en-GB') },
                   { label: 'Created By', value: `User #${campaign.created_by}` },
                 ]}
                 actions={[
@@ -274,7 +274,7 @@ export default function CampaignsManagement() {
                   <div className="mt-2 space-y-2">
                     <p><span className="font-medium">ID:</span> #{selectedCampaign.id}</p>
                     <p><span className="font-medium">Name:</span> {selectedCampaign.campaign}</p>
-                    <p><span className="font-medium">Created Date:</span> {selectedCampaign.created.toLocaleDateString()}</p>
+                    <p><span className="font-medium">Created Date:</span> {selectedCampaign.created.toLocaleDateString('en-GB')}</p>
                     <p><span className="font-medium">Created By:</span> User #{selectedCampaign.created_by}</p>
                     <p><span className="font-medium">Status:</span> {getStatusText(selectedCampaign.status)}</p>
                   </div>

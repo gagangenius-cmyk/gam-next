@@ -286,13 +286,13 @@ export default function ComplianceApprovalsPage() {
                           <ExternalLink className="w-3 h-3" /> View
                         </a>
                       ) : <span className="italic text-gray-400">No file</span>,
-                      sub: a.signatureDate ? `Signed: ${new Date(a.signatureDate).toLocaleDateString()}` : undefined,
+                      sub: a.signatureDate ? `Signed: ${new Date(a.signatureDate).toLocaleDateString('en-GB')}` : undefined,
                     },
-                    { label: 'Submitted', value: new Date(a.submittedAt).toLocaleDateString(), sub: a.submittedBy ? `by #${a.submittedBy}` : undefined },
+                    { label: 'Submitted', value: new Date(a.submittedAt).toLocaleDateString('en-GB'), sub: a.submittedBy ? `by #${a.submittedBy}` : undefined },
                     {
                       label: 'Reviewer',
                       value: a.reviewedBy ? a.reviewedBy : <span className="italic text-gray-400">Not reviewed</span>,
-                      sub: a.reviewedBy ? `${a.reviewerRole || ''}${a.reviewedAt ? ' · ' + new Date(a.reviewedAt).toLocaleDateString() : ''}` : undefined,
+                      sub: a.reviewedBy ? `${a.reviewerRole || ''}${a.reviewedAt ? ' · ' + new Date(a.reviewedAt).toLocaleDateString('en-GB') : ''}` : undefined,
                     },
                   ]}
                   extra={isExpanded ? (
@@ -302,7 +302,7 @@ export default function ComplianceApprovalsPage() {
                         <div className="text-gray-600">Receipt: {a.receiptNumber || a.paymentNumber || 'N/A'}</div>
                         <div className="text-gray-600">Paid: {a.currency || 'AED'} {Number(a.paidAmount || 0).toLocaleString()}</div>
                         <div className="text-gray-600 capitalize">Accounts: {a.accountantStatus || 'pending'}</div>
-                        {a.accountantVerifiedAt && <div className="text-xs text-gray-400">Verified: {new Date(a.accountantVerifiedAt).toLocaleString()}</div>}
+                        {a.accountantVerifiedAt && <div className="text-xs text-gray-400">Verified: {new Date(a.accountantVerifiedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</div>}
                       </div>
                       <div className="rounded-lg border border-gray-200 bg-white p-3">
                         <div className="font-semibold text-gray-800 mb-1">Counselor Summary</div>

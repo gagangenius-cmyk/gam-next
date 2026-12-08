@@ -3,6 +3,7 @@
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react';
 import type { CrmClients, CrmClientsAttributes, CrmcForumLeadsContracts, CrmcForumLeadsContractsAttributes } from '@/models';
+import { DateInput } from '@/components/ui/date-input';
 
 interface ClientContractWizardProps {
   clientId: number;
@@ -223,8 +224,8 @@ export default function ClientContractWizard({ clientId, onContractGenerated }: 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Start Date</label>
-                  <input
-                    type="date"
+                  <DateInput
+                   
                     value={contractData.startDate}
                     onChange={(e) => handleInputChange('startDate', e.target.value)}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -232,8 +233,8 @@ export default function ClientContractWizard({ clientId, onContractGenerated }: 
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">End Date</label>
-                  <input
-                    type="date"
+                  <DateInput
+                   
                     value={contractData.endDate}
                     onChange={(e) => handleInputChange('endDate', e.target.value)}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -446,7 +447,7 @@ export default function ClientContractWizard({ clientId, onContractGenerated }: 
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
                           <div className="text-sm text-gray-500">
-                            {contract.verify_date?.toLocaleDateString() || 'N/A'}
+                            {contract.verify_date?.toLocaleDateString('en-GB') || 'N/A'}
                           </div>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">

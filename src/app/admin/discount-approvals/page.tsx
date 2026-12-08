@@ -336,14 +336,14 @@ export default function DiscountApprovalsPage() {
                     { label: 'Discount', value: `${pct(a)}%` },
                     { label: 'Original', value: <span className="line-through">{a.currency} {a.originalAmount?.toLocaleString()}</span> },
                     { label: 'Final Amount', value: <span className="font-bold text-green-700">{a.currency} {a.discountedAmount?.toLocaleString()}</span>, sub: `-${a.currency} ${a.discountAmount?.toLocaleString()}` },
-                    { label: 'Date', value: new Date(a.createdAt).toLocaleDateString(), sub: a.approvedEmployeeName ? `by ${a.approvedEmployeeName}` : undefined },
+                    { label: 'Date', value: new Date(a.createdAt).toLocaleDateString('en-GB'), sub: a.approvedEmployeeName ? `by ${a.approvedEmployeeName}` : undefined },
                   ]}
                   extra={isExpanded ? (
                     <div className="mt-3 rounded-lg bg-blue-50 p-3 text-sm">
                       <span className="font-medium text-gray-700">Reason: </span>
                       <span className="text-gray-600">{a.reason || '—'}</span>
-                      {a.approvedAt && <div className="mt-1 text-xs text-gray-500">Approved: {new Date(a.approvedAt).toLocaleString()}</div>}
-                      {a.rejectedDate && <div className="mt-1 text-xs text-gray-500">Rejected: {new Date(a.rejectedDate).toLocaleString()}</div>}
+                      {a.approvedAt && <div className="mt-1 text-xs text-gray-500">Approved: {new Date(a.approvedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</div>}
+                      {a.rejectedDate && <div className="mt-1 text-xs text-gray-500">Rejected: {new Date(a.rejectedDate).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</div>}
                     </div>
                   ) : (isPending && !canApprove(a) ? (
                     <p className="mt-2 text-xs text-gray-500">

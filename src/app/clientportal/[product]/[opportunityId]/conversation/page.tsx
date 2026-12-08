@@ -90,7 +90,7 @@ export default function ConversationPage() {
             <div className={`max-w-[70%] rounded-lg px-4 py-2 text-sm ${message.fromClient ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-800'}`}>
               <p>{message.text}</p>
               <p className={`mt-1 text-[10px] ${message.fromClient ? 'text-blue-100' : 'text-slate-400'}`}>
-                {message.fromClient ? 'You' : 'Case manager'} · {new Date(message.created).toLocaleString()}
+                {message.fromClient ? 'You' : 'Case manager'} · {new Date(message.created).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}
               </p>
             </div>
           </div>

@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { useDebounce } from '@/hooks/useDebounce'
+import { DateInput } from '@/components/ui/date-input';
 import {
   Calendar,
   Clock,
@@ -264,8 +265,8 @@ export default function AppointmentListPage() {
                 <option value="pending">Pending</option>
               </SearchableSelect>
               <div className="flex items-center gap-2">
-                <input
-                  type="date"
+                <DateInput
+                 
                   value={dateFrom}
                   onChange={(e) => setDateFrom(e.target.value)}
                   max={dateTo || undefined}
@@ -273,8 +274,8 @@ export default function AppointmentListPage() {
                   className="px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
                 />
                 <span className="text-gray-400 text-sm">to</span>
-                <input
-                  type="date"
+                <DateInput
+                 
                   value={dateTo}
                   onChange={(e) => setDateTo(e.target.value)}
                   min={dateFrom || undefined}
@@ -338,7 +339,7 @@ export default function AppointmentListPage() {
                       </>
                     }
                     metaItems={[
-                      { icon: Calendar, text: new Date(appointment.date).toLocaleDateString() },
+                      { icon: Calendar, text: new Date(appointment.date).toLocaleDateString('en-GB') },
                       { icon: Clock, text: appointment.time || '—' },
                       { icon: Users, text: `${appointment.counselorName} (ID: ${appointment.counselorId})` },
                     ]}

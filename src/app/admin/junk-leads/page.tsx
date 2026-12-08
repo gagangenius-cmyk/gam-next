@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '@/lib/apiClient';
+import { DateInput } from '@/components/ui/date-input';
 
 interface JunkLead {
   id: number;
@@ -49,8 +50,8 @@ export default function JunkLeadsPage() {
         <p className="text-sm text-slate-500">Leads marked Junk are closed. To work one again, change its status from the lead page.</p>
       </div>
       <div className="flex flex-wrap gap-3">
-        <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} className={field} aria-label="From date" />
-        <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} className={field} aria-label="To date" />
+        <DateInput value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} className={field} aria-label="From date" />
+        <DateInput value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} className={field} aria-label="To date" />
         <input type="search" placeholder="Search name, phone or e-mail" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} className={`${field} min-w-[16rem]`} />
       </div>
       {error && <p className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
@@ -70,7 +71,7 @@ export default function JunkLeadsPage() {
                 <td className="px-4 py-2">{r.branch_name || '-'}</td>
                 <td className="px-4 py-2">{r.counselor_name || '-'}</td>
                 <td className="px-4 py-2">{r.closed_by_name || '-'}</td>
-                <td className="whitespace-nowrap px-4 py-2">{(r.closed_at || r.last_updated) ? new Date((r.closed_at || r.last_updated) as string).toLocaleDateString() : '-'}</td>
+                <td className="whitespace-nowrap px-4 py-2">{(r.closed_at || r.last_updated) ? new Date((r.closed_at || r.last_updated) as string).toLocaleDateString('en-GB') : '-'}</td>
                 <td className="px-4 py-2 text-slate-500">{r.closed_reason || ''}</td>
               </tr>
             ))}

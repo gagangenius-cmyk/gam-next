@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select-simple';
 import { apiClient } from '@/lib/apiClient';
+import { DateInput } from '@/components/ui/date-input';
 
 type Channel = 'email' | 'whatsapp' | 'sms';
 type Step = 'audience' | 'template' | 'mapping' | 'preview' | 'schedule';
@@ -398,7 +399,7 @@ export default function NewCampaignPage() {
               </label>
             </div>
             {scheduleMode === 'later' && (
-              <Input type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} />
+              <DateInput type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} />
             )}
             <div className="rounded-md border border-[var(--cmg-border)] p-3 text-sm">
               <p className="mb-2 font-medium">Send from</p>

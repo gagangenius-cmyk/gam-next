@@ -8,6 +8,7 @@ import { useApiQuery, withParams, errorMessage } from '@/lib/apiQuery';
 import { useDebounce } from '@/hooks/useDebounce';
 import { TableSkeleton } from '@/components/ui/skeleton';
 import { FileText, CheckCircle, Clock, XCircle, Search, RefreshCw, AlertCircle } from 'lucide-react';
+import { DateInput } from '@/components/ui/date-input';
 
 interface Contract {
   id: number;
@@ -155,8 +156,8 @@ export default function ContractsPage() {
         </select>
         {datePreset === 'custom' && (
           <>
-            <input type="date" aria-label="From date" value={customFrom} max={customTo || undefined} onChange={e => { setCustomFrom(e.target.value); setPage(1); }} className="border border-gray-300 rounded-lg text-sm px-3 py-2" />
-            <input type="date" aria-label="To date" value={customTo} min={customFrom || undefined} onChange={e => { setCustomTo(e.target.value); setPage(1); }} className="border border-gray-300 rounded-lg text-sm px-3 py-2" />
+            <DateInput aria-label="From date" value={customFrom} max={customTo || undefined} onChange={e => { setCustomFrom(e.target.value); setPage(1); }} className="border border-gray-300 rounded-lg text-sm px-3 py-2" />
+            <DateInput aria-label="To date" value={customTo} min={customFrom || undefined} onChange={e => { setCustomTo(e.target.value); setPage(1); }} className="border border-gray-300 rounded-lg text-sm px-3 py-2" />
           </>
         )}
         {(search || statusFilter || datePreset !== 'all') && (
@@ -217,8 +218,8 @@ export default function ContractsPage() {
                     { label: 'Lead', value: `#${c.leadId}` },
                     { label: 'Counselor', value: c.counsilorName },
                     { label: 'Branch', value: c.branchName },
-                    { label: 'Created', value: c.createdDate ? new Date(c.createdDate).toLocaleDateString() : '—' },
-                    { label: 'Signed', value: c.signedDate ? new Date(c.signedDate).toLocaleDateString() : '—' },
+                    { label: 'Created', value: c.createdDate ? new Date(c.createdDate).toLocaleDateString('en-GB') : '—' },
+                    { label: 'Signed', value: c.signedDate ? new Date(c.signedDate).toLocaleDateString('en-GB') : '—' },
                     { label: 'File', value: c.fileName ? <span className="text-[#9A6A2B]">{c.fileSize}</span> : <span className="text-gray-400">No file</span> },
                   ]}
                 />

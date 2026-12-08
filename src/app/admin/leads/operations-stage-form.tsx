@@ -1,6 +1,7 @@
 'use client';
 
 import { localToday } from '@/lib/dubaiDate';
+import { AnyInput } from '@/components/ui/date-input';
 
 export type OperationFieldType = 'text' | 'date' | 'select' | 'textarea' | 'file' | 'number';
 
@@ -162,7 +163,7 @@ export function OperationStageForm({
         return (
           <div key={field.name}>
             {label}
-            <input
+            <AnyInput
               type={field.type === 'date' ? 'date' : field.type === 'number' ? 'number' : 'text'}
               value={value}
               onChange={(event) => setField(field.name, event.target.value)}

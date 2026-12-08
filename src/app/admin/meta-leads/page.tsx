@@ -191,7 +191,7 @@ export default function MetaLeadsDashboard() {
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <StatusBadge status={lead.delivery_status} />
-                    <span className="text-xs text-gray-400">{new Date(lead.created_at).toLocaleDateString()}</span>
+                    <span className="text-xs text-gray-400">{new Date(lead.created_at).toLocaleDateString('en-GB')}</span>
                   </div>
                 </div>
               ))

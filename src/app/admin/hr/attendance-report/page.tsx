@@ -7,6 +7,7 @@ import { apiClient } from '@/lib/apiClient';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { RefreshCw, BarChart3, Building2, Coffee, User } from 'lucide-react';
+import { DateInput } from '@/components/ui/date-input';
 
 interface SummaryRow {
   branch_id: number | null;
@@ -184,11 +185,11 @@ export default function AttendanceReportPage() {
       <div className="flex flex-wrap items-end gap-4 rounded-lg border border-slate-200 bg-white p-4">
         <div>
           <label className="block text-xs font-medium text-slate-700">From</label>
-          <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="mt-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+          <DateInput value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="mt-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
         </div>
         <div>
           <label className="block text-xs font-medium text-slate-700">To</label>
-          <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="mt-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
+          <DateInput value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="mt-1 rounded-md border border-slate-300 px-3 py-2 text-sm" />
         </div>
         <button
           onClick={load}
@@ -351,7 +352,7 @@ export default function AttendanceReportPage() {
                 </>
               }
               stats={[
-                { label: 'Date', value: new Date(row.date).toLocaleDateString() },
+                { label: 'Date', value: new Date(row.date).toLocaleDateString('en-GB') },
                 { label: 'Check In', value: row.check_in || '—' },
                 { label: 'Check Out', value: row.check_out || '—' },
                 { label: 'Breaks Taken', value: row.break_count },

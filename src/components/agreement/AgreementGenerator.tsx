@@ -7,6 +7,7 @@ import { apiQueryKey, withParams } from '@/lib/apiQuery';
 import { FileText, Printer, Edit2, Eye, Search, CheckCircle, Loader2, AlertCircle, X } from 'lucide-react';
 import { getBranchAgreementProfile } from '@/lib/branchAgreementProfiles';
 import { renderAgreementForBranch } from '@/lib/renderAgreementForBranch';
+import { AnyInput } from '@/components/ui/date-input';
 
 interface AgreementData {
   agreementNo: string;
@@ -158,7 +159,7 @@ export default function AgreementGenerator() {
   const Field = ({ label, field, type = 'text' }: { label: string; field: keyof AgreementData; type?: string }) => (
     <div>
       <label className="block text-xs font-medium text-gray-600 mb-0.5">{label}</label>
-      <input type={type} value={data[field]} onChange={set(field)}
+      <AnyInput type={type} value={data[field]} onChange={set(field)}
         className="w-full px-2 py-1.5 border border-neutral-300 rounded text-sm focus:ring-1 focus:ring-neutral-500"
         placeholder={label} />
     </div>

@@ -10,6 +10,7 @@ import { apiSend } from '@/lib/apiQuery';
 import DOMPurify from 'dompurify';
 import { Search, Download, Printer, Eye, Edit2, X, User, RefreshCw, Mail } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { DateInput } from '@/components/ui/date-input';
 
 // ── BRAND ─────────────────────────────────────────────────────────────────
 const G  = '#6B4518';   // deep navy (table headers, left cells)
@@ -754,7 +755,7 @@ export default function DMCLettersModule() {
                       <input type="text" value={form.refSeq} onChange={e => set('refSeq', e.target.value)} className={inputCls} placeholder="001"/>
                     </Field>
                     <Field label="Date">
-                      <input type="date" value={form.date} onChange={e => set('date', e.target.value)} className={inputCls}/>
+                      <DateInput value={form.date} onChange={e => set('date', e.target.value)} className={inputCls}/>
                     </Field>
                   </div>
                   <div className="mt-2 text-[11px] text-gray-500">
@@ -801,7 +802,7 @@ export default function DMCLettersModule() {
                   {form.templateId === 'T-01' && (
                     <div className="grid grid-cols-2 gap-3">
                       <Field label="New Designation"><input type="text" value={form.newDesignation} onChange={e=>set('newDesignation',e.target.value)} className={inputCls}/></Field>
-                      <Field label="Effective Date"><input type="date" value={form.effectiveDate} onChange={e=>set('effectiveDate',e.target.value)} className={inputCls}/></Field>
+                      <Field label="Effective Date"><DateInput value={form.effectiveDate} onChange={e=>set('effectiveDate',e.target.value)} className={inputCls}/></Field>
                       <Field label="Monthly Salary (AED)"><input type="number" value={form.newSalary} onChange={e=>set('newSalary',e.target.value)} className={inputCls} placeholder="e.g. 11500"/></Field>
                     </div>
                   )}
@@ -810,7 +811,7 @@ export default function DMCLettersModule() {
                   {form.templateId === 'T-02' && (
                     <div className="grid grid-cols-2 gap-3">
                       <Field label="Reporting To"><input type="text" value={form.reportingTo} onChange={e=>set('reportingTo',e.target.value)} className={inputCls}/></Field>
-                      <Field label="Start Date"><input type="date" value={form.startDate} onChange={e=>set('startDate',e.target.value)} className={inputCls}/></Field>
+                      <Field label="Start Date"><DateInput value={form.startDate} onChange={e=>set('startDate',e.target.value)} className={inputCls}/></Field>
                       <Field label="Monthly Salary (AED)"><input type="number" value={form.offerSalary} onChange={e=>set('offerSalary',e.target.value)} className={inputCls}/></Field>
                       <Field label="Probation Period"><input type="text" value={form.probation} onChange={e=>set('probation',e.target.value)} className={inputCls}/></Field>
                     </div>
@@ -820,8 +821,8 @@ export default function DMCLettersModule() {
                   {form.templateId === 'T-03' && (
                     <div className="grid grid-cols-2 gap-3">
                       <Field label="Passport No. (optional)"><input type="text" value={form.passportNo} onChange={e=>set('passportNo',e.target.value)} className={inputCls}/></Field>
-                      <Field label="Date of Joining"><input type="date" value={form.doj} onChange={e=>set('doj',e.target.value)} className={inputCls}/></Field>
-                      <Field label="End Date (blank = Present)"><input type="date" value={form.dol} onChange={e=>set('dol',e.target.value)} className={inputCls}/></Field>
+                      <Field label="Date of Joining"><DateInput value={form.doj} onChange={e=>set('doj',e.target.value)} className={inputCls}/></Field>
+                      <Field label="End Date (blank = Present)"><DateInput value={form.dol} onChange={e=>set('dol',e.target.value)} className={inputCls}/></Field>
                       <Field label="Monthly Salary (AED)"><input type="number" value={form.basicSalary} onChange={e=>set('basicSalary',e.target.value)} className={inputCls}/></Field>
                     </div>
                   )}
@@ -829,7 +830,7 @@ export default function DMCLettersModule() {
                   {/* T-04: Warning */}
                   {form.templateId === 'T-04' && (
                     <div className="grid grid-cols-2 gap-3">
-                      <Field label="Incident Date"><input type="date" value={form.incidentDate} onChange={e=>set('incidentDate',e.target.value)} className={inputCls}/></Field>
+                      <Field label="Incident Date"><DateInput value={form.incidentDate} onChange={e=>set('incidentDate',e.target.value)} className={inputCls}/></Field>
                       <Field label="Previous Warning">
                         <SearchableSelect value={form.prevWarning} onChange={e=>set('prevWarning',e.target.value)} className={selectCls}>
                           <option>None</option><option>Verbal Warning</option><option>First Written Warning</option><option>Second Written Warning</option>
@@ -853,7 +854,7 @@ export default function DMCLettersModule() {
                     <div className="grid grid-cols-2 gap-3">
                       <Field label="Passport No."><input type="text" value={form.passportNo} onChange={e=>set('passportNo',e.target.value)} className={inputCls}/></Field>
                       <Field label="Emirates ID No."><input type="text" value={form.emiratesId} onChange={e=>set('emiratesId',e.target.value)} className={inputCls}/></Field>
-                      <Field label="Date of Joining"><input type="date" value={form.doj} onChange={e=>set('doj',e.target.value)} className={inputCls}/></Field>
+                      <Field label="Date of Joining"><DateInput value={form.doj} onChange={e=>set('doj',e.target.value)} className={inputCls}/></Field>
                       <Field label="Basic Salary (AED)"><input type="number" value={form.basicSalary} onChange={e=>set('basicSalary',e.target.value)} className={inputCls}/></Field>
                       <Field label="Housing Allowance (AED)"><input type="number" value={form.housing} onChange={e=>set('housing',e.target.value)} className={inputCls}/></Field>
                       <Field label="Transport Allowance (AED)"><input type="number" value={form.transport} onChange={e=>set('transport',e.target.value)} className={inputCls}/></Field>
@@ -865,8 +866,8 @@ export default function DMCLettersModule() {
                   {/* T-06: Termination */}
                   {form.templateId === 'T-06' && (
                     <div className="grid grid-cols-2 gap-3">
-                      <Field label="Date of Joining"><input type="date" value={form.doj} onChange={e=>set('doj',e.target.value)} className={inputCls}/></Field>
-                      <Field label="Last Working Day"><input type="date" value={form.dol} onChange={e=>set('dol',e.target.value)} className={inputCls}/></Field>
+                      <Field label="Date of Joining"><DateInput value={form.doj} onChange={e=>set('doj',e.target.value)} className={inputCls}/></Field>
+                      <Field label="Last Working Day"><DateInput value={form.dol} onChange={e=>set('dol',e.target.value)} className={inputCls}/></Field>
                       <Field label="Notice Period"><input type="text" value={form.noticePeriod} onChange={e=>set('noticePeriod',e.target.value)} className={inputCls}/></Field>
                       <Field label="Law Clause"><input type="text" value={form.terminationClause} onChange={e=>set('terminationClause',e.target.value)} className={inputCls}/></Field>
                       <div className="col-span-2">
@@ -880,8 +881,8 @@ export default function DMCLettersModule() {
                   {/* T-07: Reference */}
                   {form.templateId === 'T-07' && (
                     <div className="grid grid-cols-2 gap-3">
-                      <Field label="Date of Joining"><input type="date" value={form.doj} onChange={e=>set('doj',e.target.value)} className={inputCls}/></Field>
-                      <Field label="Last Working Day"><input type="date" value={form.dol} onChange={e=>set('dol',e.target.value)} className={inputCls}/></Field>
+                      <Field label="Date of Joining"><DateInput value={form.doj} onChange={e=>set('doj',e.target.value)} className={inputCls}/></Field>
+                      <Field label="Last Working Day"><DateInput value={form.dol} onChange={e=>set('dol',e.target.value)} className={inputCls}/></Field>
                       <div className="col-span-2">
                         <Field label="Reference Comments">
                           <textarea rows={3} value={form.referenceBody} onChange={e=>set('referenceBody',e.target.value)} className={inputCls+' resize-none'} placeholder="Specific achievements, qualities…"/>

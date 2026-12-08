@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
 import { uploadOperationFiles } from '@/lib/operationsData';
 import { motion, AnimatePresence } from 'framer-motion';
+import { DateInput } from '@/components/ui/date-input';
 import {
   User, FileText, ClipboardCheck, FileEdit, Key,
   ChevronRight, ChevronLeft, Save, CheckCircle, BookOpen, FolderCheck, MessageSquare
@@ -80,8 +81,8 @@ function PersonalDetailsStage({ data, setData, saveStageData, moveToNextStage }:
         </div>
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">Date of Birth</label>
-          <input
-            type="date"
+          <DateInput
+           
             value={data.dob}
             onChange={(e) => setData({ ...data, dob: e.target.value })}
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
@@ -119,8 +120,8 @@ function PersonalDetailsStage({ data, setData, saveStageData, moveToNextStage }:
         </div>
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">Retention Date</label>
-          <input
-            type="date"
+          <DateInput
+           
             value={data.retentionDate}
             onChange={(e) => setData({ ...data, retentionDate: e.target.value })}
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
@@ -128,8 +129,8 @@ function PersonalDetailsStage({ data, setData, saveStageData, moveToNextStage }:
         </div>
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">Expiry of Contract</label>
-          <input
-            type="date"
+          <DateInput
+           
             value={data.contractExpiry}
             onChange={(e) => setData({ ...data, contractExpiry: e.target.value })}
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
@@ -184,8 +185,8 @@ function DocumentationStage({ data, setData, saveStageData, moveToPreviousStage,
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">Document Submit Date</label>
-          <input
-            type="date"
+          <DateInput
+           
             value={data.docSubmitDate}
             onChange={(e) => setData({ ...data, docSubmitDate: e.target.value })}
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
@@ -193,8 +194,8 @@ function DocumentationStage({ data, setData, saveStageData, moveToPreviousStage,
         </div>
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">Planned Travel Date</label>
-          <input
-            type="date"
+          <DateInput
+           
             value={data.plannedTravelDate}
             onChange={(e) => setData({ ...data, plannedTravelDate: e.target.value })}
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
@@ -278,8 +279,8 @@ function ApplicationStatusStage({ data, setData, saveStageData, moveToPreviousSt
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">Date of Documents Received</label>
-          <input
-            type="date"
+          <DateInput
+           
             value={data.docReceiveDate}
             onChange={(e) => setData({ ...data, docReceiveDate: e.target.value })}
             className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"

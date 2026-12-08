@@ -266,7 +266,7 @@ export default function EuropeBatchesPage() {
                 }
                 metaItems={[{ icon: Users, text: batch.vendorName, key: 'vendor' }]}
                 stats={[
-                  { label: 'Created', value: new Date(batch.createdDate).toLocaleDateString() },
+                  { label: 'Created', value: new Date(batch.createdDate).toLocaleDateString('en-GB') },
                   { label: 'Cases', value: `${batch.totalCases} cases` },
                   { label: 'Progress', value: `${getProgressPercentage(batch)}%` },
                 ]}

@@ -292,7 +292,7 @@ export default function TemplateEditorPage() {
                   <tr key={version.id} className="border-b border-[var(--cmg-border)]/50 last:border-0">
                     <td className="py-2 pr-4">v{version.versionNumber}</td>
                     <td className="py-2 pr-4">{version.isPublished ? 'Published' : 'Draft'}</td>
-                    <td className="py-2 pr-4 text-[var(--cmg-muted)]">{new Date(version.createdAt).toLocaleString()}</td>
+                    <td className="py-2 pr-4 text-[var(--cmg-muted)]">{new Date(version.createdAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</td>
                     <td className="py-2 pr-4">
                       {!version.isPublished && (
                         <Button size="sm" variant="outline" disabled={saving} onClick={() => publishVersion(version.id)}>

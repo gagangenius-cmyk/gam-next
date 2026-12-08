@@ -148,7 +148,7 @@ export default function PersonalInformationPage() {
                   {request.field === 'email' ? 'Email address' : 'Phone number'} change {request.status === 'pending' ? 'requested' : request.status}
                 </p>
                 <p className="text-xs text-slate-500">Changed from &quot;{request.old_value || '—'}&quot; to &quot;{request.new_value}&quot;</p>
-                <p className="text-xs text-slate-400">{new Date(request.requested_at).toLocaleString()}</p>
+                <p className="text-xs text-slate-400">{new Date(request.requested_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</p>
               </div>
             ))}
           </div>

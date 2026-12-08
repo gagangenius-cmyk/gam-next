@@ -417,7 +417,7 @@ export default function OpportunityPaymentsPage() {
                       { label: 'Total', value: `${opportunity.currency} ${opportunity.totalAmount}` },
                       { label: 'Paid', value: `${opportunity.currency} ${opportunity.totalPaid}` },
                       { label: 'Remaining', value: `${opportunity.currency} ${opportunity.remainingBalance}` },
-                      { label: 'Next Payment', value: opportunity.nextPaymentDue ? new Date(opportunity.nextPaymentDue).toLocaleDateString() : 'N/A' },
+                      { label: 'Next Payment', value: opportunity.nextPaymentDue ? new Date(opportunity.nextPaymentDue).toLocaleDateString('en-GB') : 'N/A' },
                     ]}
                     extra={
                       <div className="mt-2">
@@ -514,8 +514,8 @@ export default function OpportunityPaymentsPage() {
                     }
                     stats={[
                       { label: 'Amount', value: `${selectedOpportunity.currency} ${schedule.amount}` },
-                      { label: 'Due Date', value: new Date(schedule.dueDate).toLocaleDateString() },
-                      { label: 'Paid Date', value: schedule.paidDate ? new Date(schedule.paidDate).toLocaleDateString() : '-' },
+                      { label: 'Due Date', value: new Date(schedule.dueDate).toLocaleDateString('en-GB') },
+                      { label: 'Paid Date', value: schedule.paidDate ? new Date(schedule.paidDate).toLocaleDateString('en-GB') : '-' },
                       { label: 'Method', value: schedule.paymentMethod || '-' },
                       { label: 'Transaction ID', value: schedule.transactionId || '-' },
                     ]}

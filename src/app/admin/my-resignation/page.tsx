@@ -5,6 +5,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useApiQuery, useInvalidateApi, apiSend, errorMessage } from '@/lib/apiQuery';
 import { PageSkeleton } from '@/components/ui/skeleton';
 import { CheckCircle2 } from 'lucide-react';
+import { DateInput } from '@/components/ui/date-input';
 
 const noticePeriods = [15, 30, 60, 90];
 const reasonOptions = [
@@ -119,7 +120,7 @@ export default function MyResignationPage() {
           </div>
 
           <dl className="mt-6 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-            <div><dt className="text-slate-500">Submitted On</dt><dd className="text-slate-900">{new Date(existing!.submitted_at).toLocaleDateString()}</dd></div>
+            <div><dt className="text-slate-500">Submitted On</dt><dd className="text-slate-900">{new Date(existing!.submitted_at).toLocaleDateString('en-GB')}</dd></div>
             <div><dt className="text-slate-500">Last Working Day</dt><dd className="text-slate-900">{existing!.requested_lwd || '—'}</dd></div>
             <div><dt className="text-slate-500">Notice Period</dt><dd className="text-slate-900">{existing!.notice_period_days || 30} days</dd></div>
             <div><dt className="text-slate-500">Branch</dt><dd className="text-slate-900">{existing!.branch_snapshot || '—'}</dd></div>
@@ -144,8 +145,8 @@ export default function MyResignationPage() {
           <div className="space-y-4">
             <div>
               <label className="block text-sm font-medium text-slate-700">Proposed Last Working Day</label>
-              <input
-                type="date"
+              <DateInput
+               
                 value={form.requested_lwd}
                 onChange={(e) => setForm((f) => ({ ...f, requested_lwd: e.target.value }))}
                 className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-blue-500"

@@ -12,6 +12,7 @@ import TotalsBar from '@/components/shared/TotalsBar';
 import { Receipt } from 'lucide-react';
 import { apiClient } from '@/lib/apiClient';
 import { accountsQueryKeys } from '../queryKeys';
+import { DateInput } from '@/components/ui/date-input';
 
 interface SalesRow {
   id: number; name: string; client: string;
@@ -268,15 +269,15 @@ export default function SalesReportPage() {
           />
           <div className="flex items-center gap-2 text-sm text-gray-500">
             <span>From</span>
-            <input
-              type="date"
+            <DateInput
+             
               value={filters.dateFrom}
               onChange={(e) => updateFilter('dateFrom', e.target.value)}
               className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
             <span>To</span>
-            <input
-              type="date"
+            <DateInput
+             
               value={filters.dateTo}
               onChange={(e) => updateFilter('dateTo', e.target.value)}
               className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"

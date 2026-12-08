@@ -674,8 +674,8 @@ export async function POST(request: NextRequest) {
     // id omitted below - see the opportunity creation above for why (crm_opportunity_agreements.id is AUTO_INCREMENT).
     const agreementContent = agreementData.content || renderAgreementForBranch(branchCurrency.branchAbbrv, {
       agreementNumber,
-      agreementDate: now.toLocaleDateString(),
-      agreementExpiry: agreementData.endDate ? new Date(agreementData.endDate).toLocaleDateString() : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toLocaleDateString(),
+      agreementDate: now.toLocaleDateString('en-GB'),
+      agreementExpiry: agreementData.endDate ? new Date(agreementData.endDate).toLocaleDateString('en-GB') : new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toLocaleDateString('en-GB'),
       clientName,
       clientEmail: lead.email || '',
       clientPhone: lead.mobile || lead.phone || '',

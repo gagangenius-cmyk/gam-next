@@ -347,7 +347,7 @@ export default function ContractContentPage() {
                       <p><strong>Variables:</strong> {content.variables.length}</p>
                       <p><strong>Usage:</strong> {content.usageCount} times</p>
                       <p><strong>Contracts:</strong> {content.contracts.length}</p>
-                      <p><strong>Updated:</strong> {new Date(content.lastUpdated).toLocaleDateString()}</p>
+                      <p><strong>Updated:</strong> {new Date(content.lastUpdated).toLocaleDateString('en-GB')}</p>
                     </div>
                   </div>
                   

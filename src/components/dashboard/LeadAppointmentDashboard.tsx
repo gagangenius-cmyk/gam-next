@@ -222,7 +222,7 @@ export default function AdminDashboard() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const todayFollowUpsData: any[] = dashboard?.data?.todayFollowUps || EMPTY_ROWS;
   const isLoading = dashboardQuery.isPending && !dashboardQuery.isError;
-  const lastUpdated = dashboardQuery.dataUpdatedAt ? new Date(dashboardQuery.dataUpdatedAt).toLocaleString() : '';
+  const lastUpdated = dashboardQuery.dataUpdatedAt ? new Date(dashboardQuery.dataUpdatedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true }) : '';
   const error = dashboardQuery.isError
     ? (dashboardQuery.error.status ? 'Failed to connect to dashboard' : 'Network error loading dashboard')
     : dashboard && !realStats ? 'Failed to load dashboard data' : '';
@@ -427,7 +427,7 @@ export default function AdminDashboard() {
         client: `${appointment.fname || ''} ${appointment.lname || ''}`.trim() || 'Unknown Client',
         time: appointment.appointtime ? new Date(`2000-01-01 ${appointment.appointtime}`).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }) : 'No time',
         type: 'Appointment',
-        date: appointment.date ? new Date(appointment.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'No date'
+        date: appointment.date ? new Date(appointment.date).toLocaleDateString('en-GB', { month: 'short', day: 'numeric', year: 'numeric' }) : 'No date'
       }));
       return transformed;
     },

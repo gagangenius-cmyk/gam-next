@@ -607,7 +607,7 @@ export default function ContractGeneratorPage() {
                     <div>
                       <h3 className="font-medium text-gray-900">{contract.templateName}</h3>
                       <p className="text-sm text-gray-500">Client: {contract.clientInfo.name}</p>
-                      <p className="text-sm text-gray-500">Generated: {contract.generatedAt ? new Date(contract.generatedAt).toLocaleString() : 'Not generated'}</p>
+                      <p className="text-sm text-gray-500">Generated: {contract.generatedAt ? new Date(contract.generatedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true }) : 'Not generated'}</p>
                     </div>
                     <div className="flex items-center space-x-2">
                       {getStatusBadge(contract.status)}

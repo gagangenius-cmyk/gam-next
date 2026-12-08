@@ -699,7 +699,7 @@ The {{companyName}} Team
       phone: recipient.phone || '',
       country: recipient.country || '',
       language: recipient.language || 'en',
-      currentDate: new Date().toLocaleDateString(),
+      currentDate: new Date().toLocaleDateString('en-GB'),
       currentTime: new Date().toLocaleTimeString(),
       unsubscribeLink: `${process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || ''}/unsubscribe?email=${recipient.email}`,
       preferencesLink: `${process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || ''}/preferences?email=${recipient.email}`,

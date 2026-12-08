@@ -6,6 +6,7 @@ import { PanelLoader, TableSkeleton } from '@/components/ui/skeleton';
 import { ArcElement, Chart as ChartJS, Legend, Tooltip } from 'chart.js';
 import { Pie } from 'react-chartjs-2';
 import { ArrowDown, ArrowUp, ChevronsUpDown, Download, Loader2, Search, X } from 'lucide-react';
+import { DateInput } from '@/components/ui/date-input';
 
 ChartJS.register(ArcElement, Tooltip, Legend);
 
@@ -320,11 +321,11 @@ export default function MarketingLeadsDashboard() {
       <form onSubmit={submit} className="grid grid-cols-1 gap-4 rounded-2xl border border-[var(--cmg-border)] bg-[var(--cmg-surface)] p-5 shadow-sm sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1.4fr_auto] lg:items-end">
         <label className="block text-sm font-medium text-[var(--cmg-ink)]">
           Start Date
-          <input type="date" value={sdate} max={edate || undefined} onChange={(e) => setSdate(e.target.value)} required className="mt-1.5 w-full rounded-lg border border-[var(--cmg-border)] bg-[var(--cmg-surface)] px-3 py-2 text-[var(--cmg-ink)] outline-none focus:border-[var(--cmg-blue)] focus:ring-2 focus:ring-[var(--cmg-blue)]/25" />
+          <DateInput value={sdate} max={edate || undefined} onChange={(e) => setSdate(e.target.value)} required className="mt-1.5 w-full rounded-lg border border-[var(--cmg-border)] bg-[var(--cmg-surface)] px-3 py-2 text-[var(--cmg-ink)] outline-none focus:border-[var(--cmg-blue)] focus:ring-2 focus:ring-[var(--cmg-blue)]/25" />
         </label>
         <label className="block text-sm font-medium text-[var(--cmg-ink)]">
           End Date
-          <input type="date" value={edate} min={sdate || undefined} onChange={(e) => setEdate(e.target.value)} required className="mt-1.5 w-full rounded-lg border border-[var(--cmg-border)] bg-[var(--cmg-surface)] px-3 py-2 text-[var(--cmg-ink)] outline-none focus:border-[var(--cmg-blue)] focus:ring-2 focus:ring-[var(--cmg-blue)]/25" />
+          <DateInput value={edate} min={sdate || undefined} onChange={(e) => setEdate(e.target.value)} required className="mt-1.5 w-full rounded-lg border border-[var(--cmg-border)] bg-[var(--cmg-surface)] px-3 py-2 text-[var(--cmg-ink)] outline-none focus:border-[var(--cmg-blue)] focus:ring-2 focus:ring-[var(--cmg-blue)]/25" />
         </label>
         <label className="block text-sm font-medium text-[var(--cmg-ink)]">
           Branch

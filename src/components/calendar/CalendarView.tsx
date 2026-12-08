@@ -4,6 +4,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useMemo, useState } from 'react';
 import { apiSend, errorMessage, useApiQuery, useInvalidateApi } from '@/lib/apiQuery';
 import { uploadFileToBlob } from '@/lib/uploadToBlob';
+import { DateInput } from '@/components/ui/date-input';
 import {
   Calendar as CalendarIcon,
   Clock,
@@ -355,7 +356,7 @@ export default function CalendarView() {
               <ChevronLeft className="w-5 h-5" />
             </button>
             <h2 className="text-xl font-semibold text-gray-900">
-              {currentDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+              {currentDate.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}
             </h2>
             <button
               onClick={() => setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() + 1))}
@@ -563,8 +564,8 @@ export default function CalendarView() {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Date *</label>
-                  <input
-                    type="date"
+                  <DateInput
+                   
                     value={formData.date}
                     onChange={(e) => setFormData({ ...formData, date: e.target.value })}
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"

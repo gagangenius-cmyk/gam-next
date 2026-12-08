@@ -382,7 +382,7 @@ export default function AllTaskListPage() {
                   stats={[
                     { label: 'Category', value: task.category },
                     { label: 'Assigned To', value: task.assignedToName, sub: `by ${task.assignedByName}` },
-                    { label: 'Due Date', value: new Date(task.dueDate).toLocaleDateString(), sub: task.completedAt ? `Completed: ${new Date(task.completedAt).toLocaleDateString()}` : undefined },
+                    { label: 'Due Date', value: new Date(task.dueDate).toLocaleDateString('en-GB'), sub: task.completedAt ? `Completed: ${new Date(task.completedAt).toLocaleDateString('en-GB')}` : undefined },
                     ...(task.leadName ? [{ label: 'Lead', value: task.leadName, sub: `ID: ${task.leadId}` }] : []),
                   ]}
                   extra={reassigningTaskId === task.id ? (

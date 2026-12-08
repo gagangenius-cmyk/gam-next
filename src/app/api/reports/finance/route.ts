@@ -255,7 +255,7 @@ async function computeFinanceData(
     const monthlyMap = contractsWithLeads.reduce((acc, contract) => {
       const lead = leadMap.get(contract.leadId);
       const date = new Date(contract.verify_date || new Date());
-      const month = date.toLocaleString('en-US', { month: 'short', year: '2-digit' });
+      const month = date.toLocaleString('en-GB', { month: 'short', year: '2-digit' });
       if (!acc[month]) acc[month] = { month, contracts: 0, value: 0 };
       acc[month].contracts += 1;
       acc[month].value += amount(lead?.payTotal);

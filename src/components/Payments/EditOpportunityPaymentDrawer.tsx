@@ -7,6 +7,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { Loader2, ExternalLink, Upload, X } from 'lucide-react';
 import { BANK_PAYMENT_OPTIONS, CARD_PAYMENT_OPTIONS } from '@/lib/paymentOptions';
 import { uploadFileToBlob } from '@/lib/uploadToBlob';
+import { DateInput } from '@/components/ui/date-input';
 
 // Lets Branch Manager/CEO correct a receipt after it's already been created —
 // every field here is one the printed receipt actually reads (see
@@ -242,7 +243,7 @@ export function EditOpportunityPaymentDrawer({
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className={labelClass}>Payment Date</label>
-            <input type="date" name="paymentDate" value={String(form.paymentDate || '')} onChange={handleChange} className={inputClass} />
+            <DateInput name="paymentDate" value={String(form.paymentDate || '')} onChange={handleChange} className={inputClass} />
           </div>
           <div>
             <label className={labelClass}>Payment Method</label>

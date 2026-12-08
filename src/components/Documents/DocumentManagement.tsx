@@ -306,7 +306,7 @@ export default function DocumentManagement() {
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div className="text-sm text-gray-900">
-                        {new Date(doc.created).toLocaleDateString()}
+                        {new Date(doc.created).toLocaleDateString('en-GB')}
                       </div>
                       <div className="text-xs text-gray-500">
                         {new Date(doc.created).toLocaleTimeString()}
@@ -404,7 +404,7 @@ export default function DocumentManagement() {
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div className="text-sm text-gray-900">
-                        {new Date(doc.created).toLocaleDateString()}
+                        {new Date(doc.created).toLocaleDateString('en-GB')}
                       </div>
                       <div className="text-xs text-gray-500">
                         {new Date(doc.created).toLocaleTimeString()}

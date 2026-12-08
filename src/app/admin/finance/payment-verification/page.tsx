@@ -7,6 +7,7 @@ import { useDebounce } from '@/hooks/useDebounce';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { DateInput } from '@/components/ui/date-input';
 import {
   Search, RefreshCw, CheckCircle, XCircle, Clock,
   ChevronLeft, ChevronRight, Eye, FileText, ExternalLink
@@ -190,9 +191,9 @@ export default function PaymentVerificationPage() {
             placeholder="Search client, payment no..."
             className="h-9 w-56 rounded-lg border border-gray-300 pl-8 pr-3 text-sm focus:ring-2 focus:ring-blue-500" />
         </div>
-        <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
+        <DateInput value={dateFrom} onChange={e => setDateFrom(e.target.value)}
           className="h-9 rounded-lg border border-gray-300 px-2 text-sm focus:ring-2 focus:ring-blue-500" />
-        <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
+        <DateInput value={dateTo} onChange={e => setDateTo(e.target.value)}
           className="h-9 rounded-lg border border-gray-300 px-2 text-sm focus:ring-2 focus:ring-blue-500" />
       </div>
 
@@ -319,7 +320,7 @@ export default function PaymentVerificationPage() {
                 {selected.paymentDate && (
                   <div className="flex justify-between">
                     <span className="text-gray-500">Payment Date</span>
-                    <span className="text-gray-700">{new Date(selected.paymentDate).toLocaleDateString()}</span>
+                    <span className="text-gray-700">{new Date(selected.paymentDate).toLocaleDateString('en-GB')}</span>
                   </div>
                 )}
               </div>
@@ -329,7 +330,7 @@ export default function PaymentVerificationPage() {
                 <span className="text-sm text-gray-500">Current status:</span>
                 <StatusBadge status={selected.accountantStatus} />
                 {selected.accountantVerifiedAt && (
-                  <span className="text-xs text-gray-400">({new Date(selected.accountantVerifiedAt).toLocaleString()})</span>
+                  <span className="text-xs text-gray-400">({new Date(selected.accountantVerifiedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })})</span>
                 )}
               </div>
 

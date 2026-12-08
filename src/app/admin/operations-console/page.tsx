@@ -284,7 +284,7 @@ function AccessControlPanel() {
                 <span className="font-medium text-slate-900">{entry.employeeName}</span>
                 <span className="ml-1 text-slate-500">{entry.action === 'frozen' ? 'access frozen' : 'access restored'} by {entry.actorName}</span>
               </span>
-              <span className="text-xs text-slate-400">{new Date(entry.createdAt).toLocaleString()}</span>
+              <span className="text-xs text-slate-400">{new Date(entry.createdAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</span>
             </div>
           ))}
         </div>

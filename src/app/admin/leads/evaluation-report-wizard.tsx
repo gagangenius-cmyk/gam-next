@@ -13,6 +13,7 @@ import { BANK_PAYMENT_OPTIONS, CARD_PAYMENT_OPTIONS } from '@/lib/paymentOptions
 import { uploadFileToBlob } from '@/lib/uploadToBlob';
 import { printEvaluationReport } from '@/lib/evaluationReportTemplate';
 import { calculateEvaluationReportTotal, EVALUATION_REPORT_MAX_DISCOUNT_INR } from '@/lib/evaluationReportDefaults';
+import { DateInput } from '@/components/ui/date-input';
 import {
   ChevronLeft, ChevronRight, CheckCircle, XCircle, User, Mail, Phone, Globe, Briefcase,
   Target, FileText, DollarSign, FolderOpen, Receipt, ClipboardCheck, Upload, Loader2,
@@ -334,8 +335,8 @@ export default function EvaluationReportWizard({ leadId, initialStage }: Evaluat
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-2">Payment Date</label>
-                  <input
-                    type="date" value={paymentData.paymentDate} disabled={!!receipt}
+                  <DateInput
+                    value={paymentData.paymentDate} disabled={!!receipt}
                     onChange={(e) => setPaymentData({ ...paymentData, paymentDate: e.target.value })}
                     className="w-full p-3 border rounded-lg disabled:bg-gray-50 disabled:text-gray-500"
                   />
@@ -425,7 +426,7 @@ export default function EvaluationReportWizard({ leadId, initialStage }: Evaluat
 
             {existingReport && (
               <div className="bg-green-50 border border-green-200 rounded-lg p-4 text-sm text-green-800">
-                An Evaluation Report was already generated for this lead on {new Date(existingReport.generatedAt).toLocaleDateString()}. You can reprint it below.
+                An Evaluation Report was already generated for this lead on {new Date(existingReport.generatedAt).toLocaleDateString('en-GB')}. You can reprint it below.
               </div>
             )}
 

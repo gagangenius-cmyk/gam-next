@@ -220,7 +220,7 @@ export default function OpsMyAssignmentsPage() {
                     stats={[
                       { label: 'Assigned To', value: assignment.assignedToEmployee?.name || 'Unknown' },
                       { label: 'Assigned By', value: assignment.assignedByEmployee?.name || 'Unknown' },
-                      { label: 'Due', value: assignment.due_at ? new Date(assignment.due_at).toLocaleString() : 'No due date' },
+                      { label: 'Due', value: assignment.due_at ? new Date(assignment.due_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true }) : 'No due date' },
                       ...(assignment.lead
                         ? [{ label: 'Lead', value: `${assignment.lead.fname} ${assignment.lead.lname}`.trim(), sub: `ID: ${assignment.lead.id}` }]
                         : []),

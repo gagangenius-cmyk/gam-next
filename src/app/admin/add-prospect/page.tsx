@@ -408,7 +408,7 @@ export default function AddProspectPage() {
                   <div>
                     <h4 className="text-sm font-medium text-gray-900 mb-2">Prospect Information</h4>
                     <div className="text-sm text-gray-600 space-y-1">
-                      <p><strong>Date:</strong> {new Date(prospect.date).toLocaleDateString()}</p>
+                      <p><strong>Date:</strong> {new Date(prospect.date).toLocaleDateString('en-GB')}</p>
                       <p><strong>Agreement:</strong> {prospect.agreementNumber}</p>
                       <p><strong>NOC:</strong> {prospect.noc}</p>
                       <p><strong>Counselor:</strong> {prospect.counselorName}</p>
@@ -445,7 +445,7 @@ export default function AddProspectPage() {
                         <div key={remark.id} className="p-2 bg-gray-50 rounded">
                           <div className="flex items-center justify-between mb-1">
                             <span className="text-xs text-gray-500">
-                              {new Date(remark.date).toLocaleDateString()}
+                              {new Date(remark.date).toLocaleDateString('en-GB')}
                             </span>
                             <span className="text-xs text-gray-500">{remark.employeeName}</span>
                           </div>
@@ -459,9 +459,9 @@ export default function AddProspectPage() {
                 <div className="border-t pt-4">
                   <div className="flex items-center justify-between">
                     <div className="text-sm text-gray-500">
-                      <span className="font-medium">Created:</span> {new Date(prospect.createdAt).toLocaleDateString()}
+                      <span className="font-medium">Created:</span> {new Date(prospect.createdAt).toLocaleDateString('en-GB')}
                       <span className="mx-2">•</span>
-                      <span className="font-medium">Updated:</span> {new Date(prospect.updatedAt).toLocaleDateString()}
+                      <span className="font-medium">Updated:</span> {new Date(prospect.updatedAt).toLocaleDateString('en-GB')}
                       <span className="mx-2">•</span>
                       <span className="font-medium">Documents:</span> {prospect.documents.length}
                       <span className="mx-2">•</span>

@@ -246,7 +246,7 @@ export default function LeadKanban({
         <div className="mt-3 pt-3 border-t border-gray-100">
           <div className="flex items-center text-sm text-blue-600">
             <Calendar className="h-3 w-3 mr-1" />
-            <span>{new Date(lead.appointment).toLocaleDateString()}</span>
+            <span>{new Date(lead.appointment).toLocaleDateString('en-GB')}</span>
           </div>
         </div>
       )}

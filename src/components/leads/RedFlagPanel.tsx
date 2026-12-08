@@ -50,7 +50,7 @@ export default function RedFlagPanel({ leadId, canClear }: { leadId: number | st
           <Flag className={`h-5 w-5 ${state.flagged ? 'fill-red-600 text-red-600' : 'text-gray-400'}`} />
           <div>
             <p className="text-sm font-semibold text-gray-900">{state.flagged ? 'Red flag raised' : 'No red flag'}</p>
-            {state.flagged && <p className="text-sm text-red-700">{state.reason}{state.byName ? ` — ${state.byName}` : ''}{state.at ? `, ${new Date(state.at).toLocaleDateString()}` : ''}</p>}
+            {state.flagged && <p className="text-sm text-red-700">{state.reason}{state.byName ? ` — ${state.byName}` : ''}{state.at ? `, ${new Date(state.at).toLocaleDateString('en-GB')}` : ''}</p>}
           </div>
         </div>
         {state.flagged && canClear && (

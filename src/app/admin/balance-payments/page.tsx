@@ -163,7 +163,7 @@ export default function BalancePaymentsPage() {
                   { label: 'Total', value: fmt(row.payTotal, row.currencyCode) },
                   { label: 'Paid', value: <span className="text-green-700">{fmt(row.paidYet, row.currencyCode)}</span> },
                   { label: 'Balance', value: <span className="font-bold text-red-600">{fmt(row.payBalance, row.currencyCode)}</span> },
-                  { label: 'Due Date', value: row.dueDate ? new Date(row.dueDate).toLocaleDateString() : '—' },
+                  { label: 'Due Date', value: row.dueDate ? new Date(row.dueDate).toLocaleDateString('en-GB') : '—' },
                 ]}
                 actions={[
                   { key: 'pay', icon: CreditCard, label: 'Make Payment', onClick: () => router.push(`/admin/balance-payments/pay?leadId=${row.leadId}&opportunityId=${row.opportunityId}`), colorClass: 'bg-blue-50 text-blue-700 hover:bg-blue-100' },

@@ -146,7 +146,7 @@ export default function MetaCampaignsPage() {
                 { label: 'Impressions', value: c.impressions ? Number(c.impressions).toLocaleString() : '—' },
                 { label: 'Clicks', value: c.clicks ? Number(c.clicks).toLocaleString() : '—' },
               ]}
-              metaItems={[{ icon: RefreshCw, text: `Last synced: ${c.last_synced_at ? new Date(c.last_synced_at).toLocaleString() : '—'}`, key: 'synced' }]}
+              metaItems={[{ icon: RefreshCw, text: `Last synced: ${c.last_synced_at ? new Date(c.last_synced_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true }) : '—'}`, key: 'synced' }]}
             />
           ))}
         </RecordList>

@@ -252,7 +252,7 @@ export async function GET(request: NextRequest) {
 }
 
 function generateAgreementContent(opportunity: any, agreementData: any, agreementNumber: string): string {
-  const currentDate = new Date().toLocaleDateString();
+  const currentDate = new Date().toLocaleDateString('en-GB');
 
   // Every CRM product now uses the branch's own signed master agreement
   // (the 4 Gulf branches' bilingual "unified terms" contract, or Hyderabad's
@@ -262,7 +262,7 @@ function generateAgreementContent(opportunity: any, agreementData: any, agreemen
   return renderAgreementForBranch(opportunity.branch_abbrv, {
     agreementNumber,
     agreementDate: currentDate,
-    agreementExpiry: agreementData?.endDate ? new Date(agreementData.endDate).toLocaleDateString() : '',
+    agreementExpiry: agreementData?.endDate ? new Date(agreementData.endDate).toLocaleDateString('en-GB') : '',
     clientName: opportunity.client_actual_name || `${opportunity.fname || ''} ${opportunity.lname || ''}`.trim() || 'Client',
     clientEmail: opportunity.email || '',
     clientPhone: opportunity.mobile || opportunity.phone || '',

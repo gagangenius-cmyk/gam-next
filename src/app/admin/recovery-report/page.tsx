@@ -6,6 +6,7 @@ import { useApiQuery, withParams, errorMessage, usePageReset } from '@/lib/apiQu
 import { useDebounce } from '@/hooks/useDebounce';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
+import { DateInput } from '@/components/ui/date-input';
 import {
   Search, RefreshCw, Filter, Download, DollarSign,
   AlertCircle, CheckCircle, TrendingDown, Users, FileText,
@@ -199,10 +200,10 @@ export default function RecoveryReportPage() {
         <div className="flex flex-wrap gap-3">
           <div className="flex items-center gap-2">
             <span className="text-xs text-gray-500">Agreement date from</span>
-            <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)}
+            <DateInput value={dateFrom} onChange={e => setDateFrom(e.target.value)}
               className="text-sm border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" />
             <span className="text-xs text-gray-500">to</span>
-            <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)}
+            <DateInput value={dateTo} onChange={e => setDateTo(e.target.value)}
               className="text-sm border rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500" />
           </div>
           <button onClick={() => load(1)}

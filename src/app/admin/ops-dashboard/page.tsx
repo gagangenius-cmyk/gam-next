@@ -595,7 +595,7 @@ export default function OpsDashboardPage() {
                   <div>
                     <span className="font-medium">{cr.lead ? `${cr.lead.fname} ${cr.lead.lname}` : 'General call'}</span>
                     {Number(cr.is_high_escalation) === 1 && <span className="ml-2 text-xs px-2 py-0.5 bg-red-100 text-red-700 rounded-full">High escalation</span>}
-                    <span className="ml-2 text-xs text-gray-400">{new Date(cr.requested_at).toLocaleString()}</span>
+                    <span className="ml-2 text-xs text-gray-400">{new Date(cr.requested_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</span>
                   </div>
                   {cr.status === 'completed' ? (
                     <span className="text-xs px-2 py-1 bg-green-100 text-green-700 rounded-full">Completed</span>

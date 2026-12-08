@@ -186,7 +186,7 @@ export default function OperationsModuleClientListPage() {
                   { label: 'Branch', value: row.branchName || '—' },
                   { label: 'Counselor', value: row.counselorName || '—' },
                   { label: 'Agreement', value: row.agreementNumber || '—' },
-                  { label: 'Retained', value: row.retentionDate ? new Date(row.retentionDate).toLocaleDateString() : '—' },
+                  { label: 'Retained', value: row.retentionDate ? new Date(row.retentionDate).toLocaleDateString('en-GB') : '—' },
                 ]}
                 actions={[
                   { key: 'open', icon: ExternalLink, label: 'Open Case', onClick: () => openCase(row), colorClass: 'bg-blue-50 text-blue-700 hover:bg-blue-100' },

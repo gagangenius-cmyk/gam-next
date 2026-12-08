@@ -507,11 +507,11 @@ export default function ContractArchivePage() {
                     <div>
                       <h4 className="text-sm font-medium text-gray-900 mb-2">Archive Information</h4>
                       <div className="text-sm text-gray-600 space-y-1">
-                        <p><strong>Archived:</strong> {new Date(contract.archivedAt).toLocaleDateString()}</p>
+                        <p><strong>Archived:</strong> {new Date(contract.archivedAt).toLocaleDateString('en-GB')}</p>
                         <p><strong>Reason:</strong> {contract.archiveReason}</p>
                         <p><strong>Retention:</strong> {contract.retentionPeriod}</p>
                         {contract.deleteDate && (
-                          <p><strong>Delete:</strong> {new Date(contract.deleteDate).toLocaleDateString()}</p>
+                          <p><strong>Delete:</strong> {new Date(contract.deleteDate).toLocaleDateString('en-GB')}</p>
                         )}
                       </div>
                     </div>
@@ -544,7 +544,7 @@ export default function ContractArchivePage() {
                         <span className="mx-2">•</span>
                         <span className="font-medium">Attachments:</span> {contract.attachments.length}
                         <span className="mx-2">•</span>
-                        <span className="font-medium">Last Accessed:</span> {contract.metadata.lastAccessed ? new Date(contract.metadata.lastAccessed).toLocaleDateString() : 'Never'}
+                        <span className="font-medium">Last Accessed:</span> {contract.metadata.lastAccessed ? new Date(contract.metadata.lastAccessed).toLocaleDateString('en-GB') : 'Never'}
                       </div>
                       <div className="flex space-x-2">
                         <Button variant="outline" size="sm" onClick={() => handlePreview(contract)}>
@@ -602,7 +602,7 @@ export default function ContractArchivePage() {
 
                     <div className="text-sm text-gray-600 space-y-1">
                       <p><strong>Type:</strong> {contract.contractType}</p>
-                      <p><strong>Archived:</strong> {new Date(contract.archivedAt).toLocaleDateString()}</p>
+                      <p><strong>Archived:</strong> {new Date(contract.archivedAt).toLocaleDateString('en-GB')}</p>
                       <p><strong>Size:</strong> {formatFileSize(contract.fileSize)}</p>
                       <p><strong>Retention:</strong> {contract.retentionPeriod}</p>
                     </div>

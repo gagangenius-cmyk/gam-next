@@ -66,7 +66,7 @@ export async function runOverdueFollowUpEmails(): Promise<{ checked: number; sen
       await sendEmail({
         to,
         subject: `Overdue follow-up: ${row.lead_name || 'Lead #' + row.lead_id}`,
-        html: `<p>The follow-up for <strong>${escapeHtml(row.lead_name || `Lead #${row.lead_id}`)}</strong> assigned to ${escapeHtml(row.counselor_name || 'the counselor')} was due on ${escapeHtml(new Date(row.reminder_date).toLocaleString())} and is still open after ${hours} hour(s).</p><p>${escapeHtml(row.message || '')}</p><p>Please update it in the CRM with a remark.</p>`,
+        html: `<p>The follow-up for <strong>${escapeHtml(row.lead_name || `Lead #${row.lead_id}`)}</strong> assigned to ${escapeHtml(row.counselor_name || 'the counselor')} was due on ${escapeHtml(new Date(row.reminder_date).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true }))} and is still open after ${hours} hour(s).</p><p>${escapeHtml(row.message || '')}</p><p>Please update it in the CRM with a remark.</p>`,
         text: `Follow-up for ${row.lead_name || 'Lead #' + row.lead_id} (${row.counselor_name || 'counselor'}) due ${row.reminder_date} is still open after ${hours} hour(s). Please update it in the CRM.`,
       });
       }

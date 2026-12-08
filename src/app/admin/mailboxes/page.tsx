@@ -218,7 +218,7 @@ export default function MailboxesAdminPage() {
                 <td className="px-4 py-3">
                   <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${mb.is_active ? 'bg-green-100 text-green-800' : 'bg-gray-200 text-gray-700'}`}>{mb.is_active ? 'Active' : 'Disabled'}</span>
                   {mb.last_error && <div className="mt-1 max-w-xs text-xs text-red-600">{mb.last_error}</div>}
-                  {mb.last_sync_at && !mb.last_error && <div className="mt-1 text-xs text-gray-500">Synced {new Date(mb.last_sync_at).toLocaleString()}</div>}
+                  {mb.last_sync_at && !mb.last_error && <div className="mt-1 text-xs text-gray-500">Synced {new Date(mb.last_sync_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</div>}
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex justify-end gap-2">

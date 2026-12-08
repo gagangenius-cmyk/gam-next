@@ -15,6 +15,7 @@ import { ReactNode } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { ArrowLeft, Loader2 } from 'lucide-react';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { AnyInput } from '@/components/ui/date-input';
 
 export const inputClass =
   'w-full rounded-lg border border-[var(--cmg-border)] bg-white px-3.5 py-2.5 text-sm text-[var(--cmg-ink)] placeholder:text-gray-400 cmg-focus transition-colors disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400';
@@ -99,7 +100,7 @@ export function TextField({
     <Field label={label} required={required} hint={hint} wide={wide}>
       <div className="relative">
         {Icon && <Icon className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />}
-        <input
+        <AnyInput
           type={type}
           name={name}
           value={value}

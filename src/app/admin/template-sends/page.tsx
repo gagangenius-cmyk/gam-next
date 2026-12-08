@@ -5,6 +5,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useApiQuery, useInvalidateApi, apiSend, ensureSuccess, withParams, errorMessage, usePageReset } from '@/lib/apiQuery';
 import { TableRowsSkeleton } from '@/components/ui/skeleton';
 import { Mail, Download, XCircle, ArrowLeft, RefreshCw } from 'lucide-react';
+import { DateInput } from '@/components/ui/date-input';
 
 interface SendRow {
   id: number; template_name: string; sender_mode: string; status: string; scheduled_at_utc: string | null;
@@ -23,7 +24,7 @@ const STATUS_STYLE: Record<string, string> = {
   sent: 'bg-green-100 text-green-800', failed: 'bg-red-100 text-red-800', skipped: 'bg-gray-100 text-gray-700',
 };
 const badge = (status: string) => <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[status] || 'bg-gray-100 text-gray-700'}`}>{status}</span>;
-const when = (value: string | null) => (value ? new Date(value.endsWith('Z') ? value : `${value}Z`).toLocaleString() : '—');
+const when = (value: string | null) => (value ? new Date(value.endsWith('Z') ? value : `${value}Z`).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true }) : '—');
 const n = (v: string | number | null | undefined) => Number(v || 0);
 
 export default function TemplateSendReportPage() {
@@ -158,8 +159,8 @@ export default function TemplateSendReportPage() {
         <label>Status<select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="ml-2 rounded-md border border-gray-300 px-2 py-1">
           <option value="">All</option><option value="queued">Queued</option><option value="scheduled">Scheduled</option><option value="sending">Sending</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option>
         </select></label>
-        <label>From<input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} className="ml-2 rounded-md border border-gray-300 px-2 py-1" /></label>
-        <label>To<input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} className="ml-2 rounded-md border border-gray-300 px-2 py-1" /></label>
+        <label>From<DateInput value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} className="ml-2 rounded-md border border-gray-300 px-2 py-1" /></label>
+        <label>To<DateInput value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} className="ml-2 rounded-md border border-gray-300 px-2 py-1" /></label>
       </div>
 
       {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}

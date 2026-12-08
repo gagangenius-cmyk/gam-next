@@ -147,7 +147,7 @@ export default function LeadReassignmentManager() {
         record.newCounselorName,
         record.reassignmentReason,
         `${record.timeSinceAssignment} minutes`,
-        new Date(record.reassignmentTime).toLocaleString(),
+        new Date(record.reassignmentTime).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true }),
         record.systemTriggered ? 'Yes' : 'No'
       ])
     ].map(row => row.map(cell => `"${cell}"`).join(',')).join('\n');
@@ -500,7 +500,7 @@ export default function LeadReassignmentManager() {
                         {formatTime(record.timeSinceAssignment)}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        {new Date(record.reassignmentTime).toLocaleString()}
+                        {new Date(record.reassignmentTime).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                         {record.systemTriggered ? (

@@ -206,7 +206,7 @@ const generateLiveReportData = async (request: ReportRequest, auth: any): Promis
     .map((item: any, index: number) => ({ ...item, rank: index + 1 }));
 
   const activities = leads.slice(0, 200).map((lead: any) => ({
-    date: new Date(lead.created || lead.regdate).toLocaleDateString(),
+    date: new Date(lead.created || lead.regdate).toLocaleDateString('en-GB'),
     counselorId: Number(lead.assignTo || 0),
     counselorName: lead.counselorName || 'Unassigned',
     action: isConverted(lead) ? 'lead_converted' : 'lead_updated',
@@ -218,7 +218,7 @@ const generateLiveReportData = async (request: ReportRequest, auth: any): Promis
   }));
 
   const revenue = leads.filter((lead: any) => Number(lead.payTotal || 0) > 0).map((lead: any) => ({
-    date: new Date(lead.created || lead.regdate).toLocaleDateString(),
+    date: new Date(lead.created || lead.regdate).toLocaleDateString('en-GB'),
     counselorId: Number(lead.assignTo || 0),
     counselorName: lead.counselorName || 'Unassigned',
     amount: Number(lead.payTotal || 0),
@@ -237,7 +237,7 @@ const generateLiveReportData = async (request: ReportRequest, auth: any): Promis
 
   const monthlyMap: Record<string, { month: string; activities: number; conversions: number; revenue: number }> = {};
   Object.values(dailyMap).forEach(day => {
-    const month = new Date(day.date).toLocaleString('en-US', { month: 'short', year: '2-digit' });
+    const month = new Date(day.date).toLocaleString('en-GB', { month: 'short', year: '2-digit' });
     if (!monthlyMap[month]) monthlyMap[month] = { month, activities: 0, conversions: 0, revenue: 0 };
     monthlyMap[month].activities += day.activities;
     monthlyMap[month].conversions += day.conversions;
@@ -255,7 +255,7 @@ const generateLiveReportData = async (request: ReportRequest, auth: any): Promis
       totalRevenue,
       avgConversionRate: totalLeads > 0 ? (totalConverted / totalLeads) * 100 : 0,
       avgResponseTime: 0,
-      period: `${new Date(startDate).toLocaleDateString()} - ${new Date(endDate).toLocaleDateString()}`,
+      period: `${new Date(startDate).toLocaleDateString('en-GB')} - ${new Date(endDate).toLocaleDateString('en-GB')}`,
       generatedAt: new Date().toISOString()
     },
     performance,

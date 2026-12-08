@@ -195,7 +195,7 @@ export class MonthlyReportService {
   }> {
     await this.ensureLogTable();
     const { dateFrom, dateTo, periodMonth } = previousMonthRange();
-    const periodLabel = new Date(`${dateFrom}T00:00:00`).toLocaleDateString('en', { month: 'long', year: 'numeric' });
+    const periodLabel = new Date(`${dateFrom}T00:00:00`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
 
     const recipients = await this.resolveRecipients();
     const results: ScanResult[] = [];

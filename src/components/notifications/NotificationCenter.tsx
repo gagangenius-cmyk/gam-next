@@ -415,7 +415,7 @@ export default function NotificationCenter() {
                               {followUp.dmcForumLead?.fname} {followUp.dmcForumLead?.lname}
                             </p>
                             <p className="text-gray-500 text-xs mt-1">
-                              {new Date(followUp.scheduledAt).toLocaleString()}
+                              {new Date(followUp.scheduledAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}
                             </p>
                           </div>
                         </div>
@@ -458,7 +458,7 @@ export default function NotificationCenter() {
                               {meeting.dmcForumLead?.fname} {meeting.dmcForumLead?.lname}
                             </p>
                             <p className="text-gray-500 text-xs mt-1">
-                              {new Date(meeting.scheduledAt).toLocaleString()} ({meeting.duration} min)
+                              {new Date(meeting.scheduledAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })} ({meeting.duration} min)
                             </p>
                             {meeting.location && (
                               <p className="text-gray-500 text-xs flex items-center mt-1">

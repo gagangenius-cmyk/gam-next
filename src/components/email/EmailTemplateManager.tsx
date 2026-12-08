@@ -415,12 +415,12 @@ export default function EmailTemplateManager() {
                   
                   <div className="text-xs text-gray-500 border-t border-gray-200 pt-3">
                     <div className="flex justify-between">
-                      <span>Created: {new Date(template.metadata.createdAt).toLocaleDateString()}</span>
+                      <span>Created: {new Date(template.metadata.createdAt).toLocaleDateString('en-GB')}</span>
                       <span>Used: {template.metadata.usageCount} times</span>
                     </div>
                     {template.metadata.lastUsed && (
                       <div className="mt-1">
-                        <span>Last used: {new Date(template.metadata.lastUsed).toLocaleDateString()}</span>
+                        <span>Last used: {new Date(template.metadata.lastUsed).toLocaleDateString('en-GB')}</span>
                       </div>
                     )}
                   </div>
@@ -482,7 +482,7 @@ export default function EmailTemplateManager() {
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {campaign.sentAt ? new Date(campaign.sentAt).toLocaleDateString() : '-'}
+                        {campaign.sentAt ? new Date(campaign.sentAt).toLocaleDateString('en-GB') : '-'}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                         <div className="flex items-center space-x-2">

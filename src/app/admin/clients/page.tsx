@@ -16,6 +16,7 @@ import { BANK_PAYMENT_OPTIONS, CARD_PAYMENT_OPTIONS } from '@/lib/paymentOptions
 import { getLeadBranchDetails, printReceipt as printReceiptDocument } from '@/lib/receiptTemplate';
 import { useDebounce } from '@/hooks/useDebounce';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { DateInput } from '@/components/ui/date-input';
 
 // The client-list API joins each client's lead to its crm_branch record, so
 // the receipt can show that client's actual branch instead of always Dubai.
@@ -356,8 +357,8 @@ export default function ClientsManagement() {
           </select>
           {datePreset === 'custom' && (
             <>
-              <input type="date" aria-label="From date" value={customFrom} max={customTo || undefined} onChange={(e) => { setCustomFrom(e.target.value); setPagination((prev) => ({ ...prev, page: 1 })); }} className="px-3 py-2 border border-gray-300 rounded-lg" />
-              <input type="date" aria-label="To date" value={customTo} min={customFrom || undefined} onChange={(e) => { setCustomTo(e.target.value); setPagination((prev) => ({ ...prev, page: 1 })); }} className="px-3 py-2 border border-gray-300 rounded-lg" />
+              <DateInput aria-label="From date" value={customFrom} max={customTo || undefined} onChange={(e) => { setCustomFrom(e.target.value); setPagination((prev) => ({ ...prev, page: 1 })); }} className="px-3 py-2 border border-gray-300 rounded-lg" />
+              <DateInput aria-label="To date" value={customTo} min={customFrom || undefined} onChange={(e) => { setCustomTo(e.target.value); setPagination((prev) => ({ ...prev, page: 1 })); }} className="px-3 py-2 border border-gray-300 rounded-lg" />
             </>
           )}
           <SearchableSelect className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent">
@@ -481,7 +482,7 @@ export default function ClientsManagement() {
                   <div className="mt-2 space-y-2">
                     <p><span className="font-medium">Name:</span> {selectedClient.first_name} {selectedClient.last_name}</p>
                     <p><span className="font-medium">Email:</span> {selectedClient.email}</p>
-                    <p><span className="font-medium">Date of Birth:</span> {selectedClient.dob.toLocaleDateString()}</p>
+                    <p><span className="font-medium">Date of Birth:</span> {selectedClient.dob.toLocaleDateString('en-GB')}</p>
                     <p><span className="font-medium">Nationality:</span> {selectedClient.nationality}</p>
                     <p><span className="font-medium">City:</span> {selectedClient.city}</p>
                   </div>
@@ -520,13 +521,13 @@ export default function ClientsManagement() {
                 <h4 className="font-semibold text-gray-700">Token Information</h4>
                 <div className="mt-2 space-y-2">
                   <p><span className="font-medium">Token:</span> {selectedClient.token}</p>
-                  <p><span className="font-medium">Token Validity:</span> {selectedClient.token_validity.toLocaleDateString()}</p>
+                  <p><span className="font-medium">Token Validity:</span> {selectedClient.token_validity.toLocaleDateString('en-GB')}</p>
                 </div>
               </div>
               <div className="mt-4">
                 <h4 className="font-semibold text-gray-700">Account Dates</h4>
                 <div className="mt-2 space-y-2">
-                  <p><span className="font-medium">Created:</span> {selectedClient.created.toLocaleDateString()}</p>
+                  <p><span className="font-medium">Created:</span> {selectedClient.created.toLocaleDateString('en-GB')}</p>
                 </div>
               </div>
 
@@ -690,8 +691,8 @@ export default function ClientsManagement() {
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Payment Date</label>
-                    <input
-                      type="date"
+                    <DateInput
+                     
                       value={quickPay.date}
                       onChange={e => setQuickPay(p => p ? { ...p, date: e.target.value } : null)}
                       className="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-blue-500"

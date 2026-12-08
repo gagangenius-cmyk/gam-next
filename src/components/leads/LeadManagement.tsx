@@ -29,6 +29,7 @@ import { isBranchManagerOrCeo, isCeo, isFoe, isFoeOrBranchManagerOrCeo, isCounse
 import { getLeadBranchDetails, printReceipt as printReceiptDocument } from '@/lib/receiptTemplate';
 import { apiClient } from '@/lib/apiClient';
 import { apiSend, errorMessage } from '@/lib/apiQuery';
+import { DateInput } from '@/components/ui/date-input';
 
 interface LeadManagementProps {
   onLeadSelect?: (lead: Lead) => void;
@@ -1862,7 +1863,7 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
   const formatDateTime = (value?: string | null) => {
     if (!value) return 'No date';
     const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString();
+    return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true });
   };
 
   // last_updated is a date-only string and last_updtd_time its HH:MM:SS companion;
@@ -2223,11 +2224,11 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
             </SearchableSelect>
             <div className="relative">
               <Calendar className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-              <input type="date" value={filters.dateFrom} onChange={(e) => setFilters({...filters, dateFrom: e.target.value})} className="h-9 w-full rounded-md border border-gray-200 bg-gray-50 pl-9 pr-3 text-sm font-medium focus:bg-white focus:ring-2 focus:ring-blue-500" />
+              <DateInput value={filters.dateFrom} onChange={(e) => setFilters({...filters, dateFrom: e.target.value})} className="h-9 w-full rounded-md border border-gray-200 bg-gray-50 pl-9 pr-3 text-sm font-medium focus:bg-white focus:ring-2 focus:ring-blue-500" />
             </div>
             <div className="relative">
               <Calendar className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-              <input type="date" value={filters.dateTo} onChange={(e) => setFilters({...filters, dateTo: e.target.value})} className="h-9 w-full rounded-md border border-gray-200 bg-gray-50 pl-9 pr-3 text-sm font-medium focus:bg-white focus:ring-2 focus:ring-blue-500" />
+              <DateInput value={filters.dateTo} onChange={(e) => setFilters({...filters, dateTo: e.target.value})} className="h-9 w-full rounded-md border border-gray-200 bg-gray-50 pl-9 pr-3 text-sm font-medium focus:bg-white focus:ring-2 focus:ring-blue-500" />
             </div>
           </div>
         </div>
@@ -3105,7 +3106,7 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
                 <p><span className="font-medium">Total:</span> {Number(currentLead.payTotal || 0).toLocaleString()}</p>
                 <p><span className="font-medium">Paid:</span> {Number(currentLead.paidYet || 0).toLocaleString()}</p>
                 <p><span className="font-medium">Balance:</span> {Number(currentLead.payBalance || 0).toLocaleString()}</p>
-                <p><span className="font-medium">Appointment:</span> {currentLead.appointment ? new Date(currentLead.appointment).toLocaleDateString() : 'N/A'}</p>
+                <p><span className="font-medium">Appointment:</span> {currentLead.appointment ? new Date(currentLead.appointment).toLocaleDateString('en-GB') : 'N/A'}</p>
                 <Link
                   href={`/admin/leads/contract-flow?leadId=${currentLead.id}`}
                   className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
@@ -3428,8 +3429,8 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Date</label>
-                    <input
-                      type="date"
+                    <DateInput
+                     
                       value={leadActionForm.date}
                       onChange={(e) => setLeadActionForm({ ...leadActionForm, date: e.target.value })}
                       className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
@@ -3615,7 +3616,7 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
                   </label>
                   {remarkExtras.followup && (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <input type="date" value={remarkExtras.fuDate} onChange={(e) => setRemarkExtras({ ...remarkExtras, fuDate: e.target.value })} className="px-3 py-2 border border-gray-300 rounded-lg" />
+                      <DateInput value={remarkExtras.fuDate} onChange={(e) => setRemarkExtras({ ...remarkExtras, fuDate: e.target.value })} className="px-3 py-2 border border-gray-300 rounded-lg" />
                       <input type="time" value={remarkExtras.fuTime} onChange={(e) => setRemarkExtras({ ...remarkExtras, fuTime: e.target.value })} className="px-3 py-2 border border-gray-300 rounded-lg" />
                       <select value={remarkExtras.fuPriority} onChange={(e) => setRemarkExtras({ ...remarkExtras, fuPriority: e.target.value })} className="px-3 py-2 border border-gray-300 rounded-lg">
                         <option value="low">Low</option>
@@ -3631,7 +3632,7 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
                   </label>
                   {remarkExtras.appointment && (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <input type="date" value={remarkExtras.apDate} onChange={(e) => setRemarkExtras({ ...remarkExtras, apDate: e.target.value })} className="px-3 py-2 border border-gray-300 rounded-lg" />
+                      <DateInput value={remarkExtras.apDate} onChange={(e) => setRemarkExtras({ ...remarkExtras, apDate: e.target.value })} className="px-3 py-2 border border-gray-300 rounded-lg" />
                       <input type="time" value={remarkExtras.apTime} onChange={(e) => setRemarkExtras({ ...remarkExtras, apTime: e.target.value })} className="px-3 py-2 border border-gray-300 rounded-lg" />
                       <SearchableSelect
                         value={remarkExtras.apEmployee}
@@ -3953,7 +3954,7 @@ export default function LeadManagement({ onLeadSelect, onConvertToOpportunity, s
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">Payment Date</label>
-                    <input type="date" value={quickPayLead.date}
+                    <DateInput value={quickPayLead.date}
                       onChange={e => setQuickPayLead(p => p ? { ...p, date: e.target.value } : null)}
                       className="w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-blue-500" />
                   </div>

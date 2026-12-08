@@ -126,7 +126,7 @@ export default function ClientChatPanel({ leadId, opportunityId }: ClientChatPan
                   </a>
                 )}
                 <p className={`mt-1 text-[10px] ${message.fromClient ? 'text-gray-400' : 'text-blue-100'}`}>
-                  {message.fromClient ? 'Client' : 'You'} · {new Date(message.created).toLocaleString()}
+                  {message.fromClient ? 'Client' : 'You'} · {new Date(message.created).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}
                 </p>
               </div>
             </div>

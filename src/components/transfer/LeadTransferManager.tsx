@@ -277,7 +277,7 @@ export default function LeadTransferManager() {
                       <td className="px-6 py-4 whitespace-nowrap">
                         <span className={`text-xs px-2 py-1 rounded-full ${getStatusColor(request.status)}`}>{request.status}</span>
                       </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{new Date(request.requestedAt).toLocaleDateString()}</td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{new Date(request.requestedAt).toLocaleDateString('en-GB')}</td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                         <div className="flex items-center space-x-2">
                           <button onClick={() => setSelectedRequest(request)} className="text-blue-600 hover:text-blue-800"><Eye className="w-4 h-4" /></button>

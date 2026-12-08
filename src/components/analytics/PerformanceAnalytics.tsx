@@ -10,6 +10,7 @@ import {
   AlertCircle, ArrowUpRight, ArrowDownRight, Minus,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { DateInput } from '@/components/ui/date-input';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -64,7 +65,7 @@ const fmt = (n: number) =>
 
 const fmtMonth = (ym: string) => {
   const [y, m] = ym.split('-');
-  return new Date(Number(y), Number(m) - 1).toLocaleString('en', { month: 'short', year: '2-digit' });
+  return new Date(Number(y), Number(m) - 1).toLocaleString('en-GB', { month: 'short', year: '2-digit' });
 };
 
 const RANGE_LABELS: Record<string, string> = {
@@ -260,16 +261,16 @@ export default function PerformanceAnalytics() {
             ))}
           </div>
           <div className="flex items-center gap-1 text-sm">
-            <input
-              type="date"
+            <DateInput
+             
               value={customFrom}
               aria-label="From date"
               onChange={(e) => { setCustomFrom(e.target.value); setRange('custom'); }}
               className="rounded-lg border border-gray-200 px-2 py-1.5"
             />
             <span className="text-gray-400">to</span>
-            <input
-              type="date"
+            <DateInput
+             
               value={customTo}
               min={customFrom || undefined}
               aria-label="To date"

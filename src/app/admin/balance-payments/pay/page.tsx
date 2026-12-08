@@ -10,6 +10,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { uploadFileToBlob } from '@/lib/uploadToBlob';
 import { BANK_PAYMENT_OPTIONS, CARD_PAYMENT_OPTIONS } from '@/lib/paymentOptions';
 import { ArrowLeft, DollarSign, CheckCircle, Upload, AlertCircle, RefreshCw } from 'lucide-react';
+import { DateInput } from '@/components/ui/date-input';
 
 interface LeadInfo {
   id: number;
@@ -232,7 +233,7 @@ function AddPaymentContent() {
                 <tr key={h.id} className="border-t border-gray-100">
                   <td className="px-4 py-2">{i + 1}</td>
                   <td className="px-4 py-2">{h.receiptNumber || h.paymentNumber}</td>
-                  <td className="px-4 py-2">{h.paymentDate ? new Date(h.paymentDate).toLocaleDateString() : '—'}</td>
+                  <td className="px-4 py-2">{h.paymentDate ? new Date(h.paymentDate).toLocaleDateString('en-GB') : '—'}</td>
                   <td className="px-4 py-2 font-medium">{currencyCode} {Number(h.paidAmount || 0).toLocaleString()}</td>
                   <td className="px-4 py-2 capitalize">{h.accountantStatus === 'verified' ? 'Approved' : 'Pending approval'}</td>
                 </tr>
@@ -316,8 +317,8 @@ function AddPaymentContent() {
           <h4 className="font-semibold text-gray-900">Details</h4>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Payment Date</label>
-            <input
-              type="date"
+            <DateInput
+             
               value={form.paymentDate}
               onChange={(e) => setForm({ ...form, paymentDate: e.target.value })}
               className="w-full p-3 border rounded-lg"
@@ -325,8 +326,8 @@ function AddPaymentContent() {
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">Balance Due Date</label>
-            <input
-              type="date"
+            <DateInput
+             
               value={form.dueDate}
               onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
               className="w-full p-3 border rounded-lg"

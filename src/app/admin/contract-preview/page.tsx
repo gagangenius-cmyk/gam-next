@@ -296,7 +296,7 @@ export default function ContractPreviewPage() {
                 <div className="text-center mb-8">
                   <h1 className="text-2xl font-bold text-gray-900 mb-2">SERVICE AGREEMENT</h1>
                   <p className="text-gray-600">Contract Number: {selectedContract.contractNumber}</p>
-                  <p className="text-gray-600">Date: {new Date(selectedContract.createdAt).toLocaleDateString()}</p>
+                  <p className="text-gray-600">Date: {new Date(selectedContract.createdAt).toLocaleDateString('en-GB')}</p>
                 </div>
 
                 {/* Parties */}
@@ -332,7 +332,7 @@ export default function ContractPreviewPage() {
                     <p><strong>Description:</strong> {selectedContract.serviceDescription}</p>
                     <p><strong>Service Fee:</strong> {formatCurrency(selectedContract.serviceFee, selectedContract.currency)}</p>
                     <p><strong>Payment Terms:</strong> {selectedContract.paymentTerms}</p>
-                    <p><strong>Duration:</strong> {new Date(selectedContract.startDate).toLocaleDateString()} - {new Date(selectedContract.endDate).toLocaleDateString()}</p>
+                    <p><strong>Duration:</strong> {new Date(selectedContract.startDate).toLocaleDateString('en-GB')} - {new Date(selectedContract.endDate).toLocaleDateString('en-GB')}</p>
                   </div>
                 </div>
 
@@ -380,7 +380,7 @@ export default function ContractPreviewPage() {
                           <p><strong>Name:</strong> {signature.name}</p>
                           <p><strong>Email:</strong> {signature.email}</p>
                           {signature.signedAt && (
-                            <p><strong>Signed:</strong> {new Date(signature.signedAt).toLocaleDateString()}</p>
+                            <p><strong>Signed:</strong> {new Date(signature.signedAt).toLocaleDateString('en-GB')}</p>
                           )}
                         </div>
                         {signature.signatureUrl && (
@@ -495,7 +495,7 @@ export default function ContractPreviewPage() {
                     <div className="text-sm text-gray-600 space-y-1">
                       <p><strong>Type:</strong> {contract.serviceType}</p>
                       <p><strong>Fee:</strong> {formatCurrency(contract.serviceFee, contract.currency)}</p>
-                      <p><strong>Duration:</strong> {new Date(contract.startDate).toLocaleDateString()} - {new Date(contract.endDate).toLocaleDateString()}</p>
+                      <p><strong>Duration:</strong> {new Date(contract.startDate).toLocaleDateString('en-GB')} - {new Date(contract.endDate).toLocaleDateString('en-GB')}</p>
                     </div>
                   </div>
                   
@@ -511,10 +511,10 @@ export default function ContractPreviewPage() {
                   <div>
                     <h4 className="text-sm font-medium text-gray-900 mb-2">Status Information</h4>
                     <div className="text-sm text-gray-600 space-y-1">
-                      <p><strong>Created:</strong> {new Date(contract.createdAt).toLocaleDateString()}</p>
-                      <p><strong>Updated:</strong> {new Date(contract.updatedAt).toLocaleDateString()}</p>
+                      <p><strong>Created:</strong> {new Date(contract.createdAt).toLocaleDateString('en-GB')}</p>
+                      <p><strong>Updated:</strong> {new Date(contract.updatedAt).toLocaleDateString('en-GB')}</p>
                       {contract.signedAt && (
-                        <p><strong>Signed:</strong> {new Date(contract.signedAt).toLocaleDateString()}</p>
+                        <p><strong>Signed:</strong> {new Date(contract.signedAt).toLocaleDateString('en-GB')}</p>
                       )}
                     </div>
                   </div>

@@ -20,6 +20,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { DateInput } from '@/components/ui/date-input';
 
 type ModuleKey =
   | 'company-documents'
@@ -266,7 +267,7 @@ const ownerRoleOptions = ['Owner', 'Partner', 'Investor', 'Director', 'Signatory
 
 const formatDate = (value: string) => {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString('en-GB');
 };
 
 const formatMoney = (value: number) => (
@@ -683,11 +684,11 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Issue Date</span>
-              <input type="date" value={documentForm.issue_date} onChange={(event) => setDocumentForm({ ...documentForm, issue_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+              <DateInput value={documentForm.issue_date} onChange={(event) => setDocumentForm({ ...documentForm, issue_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Expiry Date</span>
-              <input type="date" value={documentForm.expiry_date} onChange={(event) => setDocumentForm({ ...documentForm, expiry_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+              <DateInput value={documentForm.expiry_date} onChange={(event) => setDocumentForm({ ...documentForm, expiry_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Reminder Days</span>
@@ -703,7 +704,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Last Renewed</span>
-              <input type="date" value={documentForm.last_renewed} onChange={(event) => setDocumentForm({ ...documentForm, last_renewed: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+              <DateInput value={documentForm.last_renewed} onChange={(event) => setDocumentForm({ ...documentForm, last_renewed: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
             </label>
             <label className="block md:col-span-2">
               <span className="text-sm font-medium text-slate-700">Document File URL</span>
@@ -787,11 +788,11 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Visa Issue</span>
-              <input type="date" value={employeeImmigrationForm.visa_issue_date} onChange={(event) => setEmployeeImmigrationForm({ ...employeeImmigrationForm, visa_issue_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+              <DateInput value={employeeImmigrationForm.visa_issue_date} onChange={(event) => setEmployeeImmigrationForm({ ...employeeImmigrationForm, visa_issue_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Visa Expiry</span>
-              <input type="date" value={employeeImmigrationForm.visa_expiry_date} onChange={(event) => setEmployeeImmigrationForm({ ...employeeImmigrationForm, visa_expiry_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+              <DateInput value={employeeImmigrationForm.visa_expiry_date} onChange={(event) => setEmployeeImmigrationForm({ ...employeeImmigrationForm, visa_expiry_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Labour Card No</span>
@@ -799,7 +800,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Labour Expiry</span>
-              <input type="date" value={employeeImmigrationForm.labour_card_expiry} onChange={(event) => setEmployeeImmigrationForm({ ...employeeImmigrationForm, labour_card_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+              <DateInput value={employeeImmigrationForm.labour_card_expiry} onChange={(event) => setEmployeeImmigrationForm({ ...employeeImmigrationForm, labour_card_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Contract Type</span>
@@ -813,7 +814,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Medical Fitness Expiry</span>
-              <input type="date" value={employeeImmigrationForm.medical_fitness} onChange={(event) => setEmployeeImmigrationForm({ ...employeeImmigrationForm, medical_fitness: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+              <DateInput value={employeeImmigrationForm.medical_fitness} onChange={(event) => setEmployeeImmigrationForm({ ...employeeImmigrationForm, medical_fitness: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Insurance No</span>
@@ -821,7 +822,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Insurance Expiry</span>
-              <input type="date" value={employeeImmigrationForm.insurance_expiry} onChange={(event) => setEmployeeImmigrationForm({ ...employeeImmigrationForm, insurance_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+              <DateInput value={employeeImmigrationForm.insurance_expiry} onChange={(event) => setEmployeeImmigrationForm({ ...employeeImmigrationForm, insurance_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
             </label>
           </div>
           <div className="mt-4 flex justify-between gap-2">
@@ -896,7 +897,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
               <label className="block">
                 <span className="text-sm font-medium text-slate-700">Payroll Month</span>
-                <input type="date" value={wpsForm.payroll_month} onChange={(event) => setWpsForm({ ...wpsForm, payroll_month: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+                <DateInput value={wpsForm.payroll_month} onChange={(event) => setWpsForm({ ...wpsForm, payroll_month: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
               </label>
               <label className="block">
                 <span className="text-sm font-medium text-slate-700">Employer Code</span>
@@ -908,7 +909,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
               </label>
               <label className="block">
                 <span className="text-sm font-medium text-slate-700">Payment Date</span>
-                <input type="date" value={wpsForm.payment_date} onChange={(event) => setWpsForm({ ...wpsForm, payment_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+                <DateInput value={wpsForm.payment_date} onChange={(event) => setWpsForm({ ...wpsForm, payment_date: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
               </label>
               <label className="block">
                 <span className="text-sm font-medium text-slate-700">UID / Labour No</span>
@@ -1179,11 +1180,11 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Policy Start</span>
-              <input type="date" value={insuranceForm.policy_start} onChange={(event) => setInsuranceForm({ ...insuranceForm, policy_start: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+              <DateInput value={insuranceForm.policy_start} onChange={(event) => setInsuranceForm({ ...insuranceForm, policy_start: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Policy Expiry</span>
-              <input type="date" value={insuranceForm.policy_expiry} onChange={(event) => setInsuranceForm({ ...insuranceForm, policy_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+              <DateInput value={insuranceForm.policy_expiry} onChange={(event) => setInsuranceForm({ ...insuranceForm, policy_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Network</span>
@@ -1298,7 +1299,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Registration Expiry</span>
-              <input type="date" value={gccBranchForm.registration_expiry} onChange={(event) => setGccBranchForm({ ...gccBranchForm, registration_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+              <DateInput value={gccBranchForm.registration_expiry} onChange={(event) => setGccBranchForm({ ...gccBranchForm, registration_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Licence Type</span>
@@ -1306,7 +1307,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Licence Expiry</span>
-              <input type="date" value={gccBranchForm.licence_expiry} onChange={(event) => setGccBranchForm({ ...gccBranchForm, licence_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+              <DateInput value={gccBranchForm.licence_expiry} onChange={(event) => setGccBranchForm({ ...gccBranchForm, licence_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
             </label>
             <label className="block">
               <span className="text-sm font-medium text-slate-700">Bank Account</span>
@@ -1438,7 +1439,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
                 </label>
                 <label className="block">
                   <span className="text-sm font-medium text-slate-700">Passport Expiry</span>
-                  <input type="date" value={ownerForm.passport_expiry} onChange={(event) => setOwnerForm({ ...ownerForm, passport_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
+                  <DateInput value={ownerForm.passport_expiry} onChange={(event) => setOwnerForm({ ...ownerForm, passport_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" required />
                 </label>
                 <label className="block">
                   <span className="text-sm font-medium text-slate-700">Emirates ID</span>
@@ -1446,7 +1447,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
                 </label>
                 <label className="block">
                   <span className="text-sm font-medium text-slate-700">EID Expiry</span>
-                  <input type="date" value={ownerForm.emirates_id_expiry} onChange={(event) => setOwnerForm({ ...ownerForm, emirates_id_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  <DateInput value={ownerForm.emirates_id_expiry} onChange={(event) => setOwnerForm({ ...ownerForm, emirates_id_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
                 </label>
                 <label className="block">
                   <span className="text-sm font-medium text-slate-700">Visa No</span>
@@ -1454,7 +1455,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
                 </label>
                 <label className="block">
                   <span className="text-sm font-medium text-slate-700">Visa Expiry</span>
-                  <input type="date" value={ownerForm.visa_expiry} onChange={(event) => setOwnerForm({ ...ownerForm, visa_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  <DateInput value={ownerForm.visa_expiry} onChange={(event) => setOwnerForm({ ...ownerForm, visa_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
                 </label>
                 <label className="block">
                   <span className="text-sm font-medium text-slate-700">Share %</span>
@@ -1466,7 +1467,7 @@ export default function PROWorksModuleSuite({ activeModule = 'company-documents'
                 </label>
                 <label className="block">
                   <span className="text-sm font-medium text-slate-700">POA Expiry</span>
-                  <input type="date" value={ownerForm.poa_expiry} onChange={(event) => setOwnerForm({ ...ownerForm, poa_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
+                  <DateInput value={ownerForm.poa_expiry} onChange={(event) => setOwnerForm({ ...ownerForm, poa_expiry: event.target.value })} className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm" />
                 </label>
                 <label className="block md:col-span-2">
                   <span className="text-sm font-medium text-slate-700">Signature Specimen URL</span>

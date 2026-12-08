@@ -11,6 +11,7 @@ import {
 } from 'recharts';
 import { DollarSign, TrendingUp, TrendingDown, BarChart3, RefreshCw, AlertCircle, FileText, Users } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { DateInput } from '@/components/ui/date-input';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -59,7 +60,7 @@ const fmtShort = (n: number) => {
 
 const monthLabel = (m: string) => {
   const d = new Date(m + '-01');
-  return d.toLocaleDateString('en', { month: 'short', year: '2-digit' });
+  return d.toLocaleDateString('en-GB', { month: 'short', year: '2-digit' });
 };
 
 const CHART_COLORS = ['#9A6A2B', '#6B4518', '#B8873A', '#D9331E', '#C9964A', '#B0241E', '#0f766e', '#7c3aed'];
@@ -113,15 +114,15 @@ function DateBranchFilterRow({
     <>
       <div className="flex items-center gap-2 text-sm text-gray-500">
         <span>From</span>
-        <input
-          type="date"
+        <DateInput
+         
           value={dateFrom}
           onChange={e => setDateFrom(e.target.value)}
           className="border border-gray-200 rounded-lg text-sm px-3 py-2 focus:ring-2 focus:ring-[#9A6A2B]"
         />
         <span>To</span>
-        <input
-          type="date"
+        <DateInput
+         
           value={dateTo}
           onChange={e => setDateTo(e.target.value)}
           className="border border-gray-200 rounded-lg text-sm px-3 py-2 focus:ring-2 focus:ring-[#9A6A2B]"

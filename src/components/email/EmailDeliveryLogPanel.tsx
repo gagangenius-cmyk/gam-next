@@ -77,7 +77,7 @@ export default function EmailDeliveryLogPanel() {
             <tbody className="divide-y divide-gray-100">
               {entries.map((entry) => (
                 <tr key={entry.id}>
-                  <td className="whitespace-nowrap px-4 py-2 text-gray-500">{new Date(entry.createdAt).toLocaleString()}</td>
+                  <td className="whitespace-nowrap px-4 py-2 text-gray-500">{new Date(entry.createdAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</td>
                   <td className="px-4 py-2">{entry.recipient}</td>
                   <td className="px-4 py-2">{entry.subject}</td>
                   <td className="px-4 py-2">

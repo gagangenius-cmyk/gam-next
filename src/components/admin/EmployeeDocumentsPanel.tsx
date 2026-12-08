@@ -87,7 +87,7 @@ export default function EmployeeDocumentsPanel({ employeeId }: { employeeId: num
             <div key={doc.document_id} className="flex items-center justify-between rounded-md border border-gray-200 px-3 py-2 text-xs">
               <a href={doc.document_url} target="_blank" rel="noreferrer" className="flex items-center gap-2 text-blue-600 hover:underline">
                 <FileText className="h-3.5 w-3.5" /> {doc.document_type}
-                {doc.expiry_date && <span className="text-gray-400">(expires {new Date(doc.expiry_date).toLocaleDateString()})</span>}
+                {doc.expiry_date && <span className="text-gray-400">(expires {new Date(doc.expiry_date).toLocaleDateString('en-GB')})</span>}
               </a>
               <button onClick={() => handleDelete(doc.document_id)} className="text-red-500 hover:text-red-700"><Trash2 className="h-3.5 w-3.5" /></button>
             </div>

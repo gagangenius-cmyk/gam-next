@@ -198,7 +198,7 @@ export default function WebhookIntegrations() {
                 <div className="flex items-center justify-between text-sm mt-2">
                   <span className="text-gray-600">Last Activity:</span>
                   <span className="text-gray-900">
-                    {new Date(webhook.lastActivity).toLocaleString()}
+                    {new Date(webhook.lastActivity).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}
                   </span>
                 </div>
               </div>

@@ -242,7 +242,7 @@ export async function POST(request: NextRequest) {
       user_id: parseInt(assignedUserId),
       type: 'followup',
       title: `Follow-up Reminder: ${subject || reminderType || 'Lead follow-up'}`,
-      message: `You have a follow-up scheduled for ${followUpDate.toLocaleDateString()}`,
+      message: `You have a follow-up scheduled for ${followUpDate.toLocaleDateString('en-GB')}`,
       priority: priority || 'medium',
       link: leadId ? `/admin/leads/${parseInt(leadId)}/edit` : null,
       related_id: leadId ? parseInt(leadId) : null,
@@ -254,7 +254,7 @@ export async function POST(request: NextRequest) {
     await logLeadRemark({
       leadId: parseInt(leadId),
       action: 'followup_added',
-      remark: `Follow-up added for ${followUpDate.toLocaleDateString()}: ${reminderMessage}`,
+      remark: `Follow-up added for ${followUpDate.toLocaleDateString('en-GB')}: ${reminderMessage}`,
       newValue: followUpDate.toISOString().split('T')[0],
       actorId: parseInt(assignedUserId),
     });

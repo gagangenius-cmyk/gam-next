@@ -3,7 +3,7 @@ import { BranchTarget, CrmBranch } from '@/models';
 import { apiError } from '@/lib/apiError';
 import { requireAuth, isAuthError } from '@/lib/apiAuth';
 
-const monthName = (month: number | null) => month ? new Date(2000, month - 1, 1).toLocaleString('en', { month: 'long' }) : '';
+const monthName = (month: number | null) => month ? new Date(2000, month - 1, 1).toLocaleString('en-GB', { month: 'long' }) : '';
 
 export async function GET(request: NextRequest) {
   const auth = requireAuth(request, ['branches.manage']);

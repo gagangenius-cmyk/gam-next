@@ -8,6 +8,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import EmployeePicker, { type EmployeeResult } from '@/components/admin/EmployeePicker'
 import { Phone, CheckSquare, Calendar, Send } from 'lucide-react'
+import { DateInput } from '@/components/ui/date-input';
 
 type AssignmentType = 'call' | 'task' | 'appointment'
 
@@ -139,7 +140,7 @@ export default function OpsAssignPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-sm font-semibold text-gray-700">Due Date/Time (optional)</label>
-              <input
+              <DateInput
                 type="datetime-local"
                 value={dueAt}
                 onChange={(e) => setDueAt(e.target.value)}

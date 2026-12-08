@@ -41,7 +41,7 @@ const round2 = (v: number) => Math.round(v * 100) / 100;
 
 const monthLabel = (ym: string) => {
   const [y, m] = ym.split('-').map(Number);
-  return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+  return new Date(y, m - 1, 1).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' });
 };
 
 // AED-normalization joins, mirrored from src/lib/salesReportData.ts so both

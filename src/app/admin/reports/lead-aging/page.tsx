@@ -8,6 +8,7 @@ import { PageSkeleton } from '@/components/ui/skeleton';
 import { useSortableData } from '@/components/ui/sortable-th';
 import { RecordCard, RecordList, SortButtonRow } from '@/components/shared/ResponsiveRecordList';
 import { Clock3 } from 'lucide-react';
+import { DateInput } from '@/components/ui/date-input';
 
 type LeadRow = { id: number; fname?: string; lname?: string; created?: string; regdate?: string; status?: string; assigned_to_name?: string };
 
@@ -55,10 +56,10 @@ export default function LeadAgingReportPage() {
       </div>
       <div className="flex flex-wrap items-end gap-3 rounded-lg bg-white p-4 shadow">
         <label className="text-sm text-gray-600">Leads created from
-          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="ml-2 rounded-md border border-gray-300 px-3 py-2 text-sm" />
+          <DateInput value={from} onChange={(e) => setFrom(e.target.value)} className="ml-2 rounded-md border border-gray-300 px-3 py-2 text-sm" />
         </label>
         <label className="text-sm text-gray-600">to
-          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="ml-2 rounded-md border border-gray-300 px-3 py-2 text-sm" />
+          <DateInput value={to} onChange={(e) => setTo(e.target.value)} className="ml-2 rounded-md border border-gray-300 px-3 py-2 text-sm" />
         </label>
         {(from || to) && <button type="button" onClick={() => { setFrom(''); setTo(''); }} className="rounded-md border border-gray-300 px-3 py-2 text-sm">Clear dates</button>}
         {loading && <span className="text-sm text-gray-500">Updating…</span>}

@@ -319,9 +319,9 @@ export default function ContractSigningPage() {
                         <p><strong>Service Type:</strong> {selectedContract.serviceType}</p>
                         <p><strong>Service Fee:</strong> {formatCurrency(selectedContract.serviceFee, selectedContract.currency)}</p>
                         <p><strong>Language:</strong> {selectedContract.language}</p>
-                        <p><strong>Created:</strong> {new Date(selectedContract.createdAt).toLocaleDateString()}</p>
+                        <p><strong>Created:</strong> {new Date(selectedContract.createdAt).toLocaleDateString('en-GB')}</p>
                         {selectedContract.signedAt && (
-                          <p><strong>Signed:</strong> {new Date(selectedContract.signedAt).toLocaleDateString()}</p>
+                          <p><strong>Signed:</strong> {new Date(selectedContract.signedAt).toLocaleDateString('en-GB')}</p>
                         )}
                       </div>
                     </div>
@@ -376,7 +376,7 @@ export default function ContractSigningPage() {
                           </div>
                           <div>
                             {signatory.signedAt && (
-                              <p><strong>Signed:</strong> {new Date(signatory.signedAt).toLocaleString()}</p>
+                              <p><strong>Signed:</strong> {new Date(signatory.signedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</p>
                             )}
                             {signatory.ipAddress && (
                               <p><strong>IP Address:</strong> {signatory.ipAddress}</p>
@@ -629,7 +629,7 @@ export default function ContractSigningPage() {
                       <p><strong>Total Signatories:</strong> {contract.signatories.length}</p>
                       <p><strong>Signed:</strong> {contract.signatories.filter(s => s.status === 'signed').length}</p>
                       <p><strong>Pending:</strong> {contract.signatories.filter(s => s.status === 'pending').length}</p>
-                      <p><strong>Created:</strong> {new Date(contract.createdAt).toLocaleDateString()}</p>
+                      <p><strong>Created:</strong> {new Date(contract.createdAt).toLocaleDateString('en-GB')}</p>
                     </div>
                   </div>
                   
@@ -651,7 +651,7 @@ export default function ContractSigningPage() {
                       <span className="mx-2">•</span>
                       <span className="font-medium">Audit Entries:</span> {contract.auditLog.length}
                       <span className="mx-2">•</span>
-                      <span className="font-medium">Expires:</span> {contract.expiresAt ? new Date(contract.expiresAt).toLocaleDateString() : 'No expiry'}
+                      <span className="font-medium">Expires:</span> {contract.expiresAt ? new Date(contract.expiresAt).toLocaleDateString('en-GB') : 'No expiry'}
                     </div>
                     <div className="flex space-x-2">
                       <Button variant="outline" size="sm" onClick={() => handleViewDetails(contract)}>

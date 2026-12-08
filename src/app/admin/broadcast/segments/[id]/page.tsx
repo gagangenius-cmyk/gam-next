@@ -221,7 +221,7 @@ export default function SegmentEditorPage() {
             {estimatedCount !== null && (
               <span className="text-sm text-[var(--cmg-muted)]">
                 <span className="font-semibold text-[var(--cmg-ink)]">{estimatedCount}</span> matching lead{estimatedCount === 1 ? '' : 's'}
-                {lastEstimatedAt ? ` · as of ${new Date(lastEstimatedAt).toLocaleString()}` : ''}
+                {lastEstimatedAt ? ` · as of ${new Date(lastEstimatedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}` : ''}
               </span>
             )}
           </div>

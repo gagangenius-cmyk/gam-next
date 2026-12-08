@@ -174,10 +174,10 @@ export default function MetaSettingsPage() {
             className="shrink-0 rounded px-2 py-0.5 text-xs bg-gray-200 hover:bg-gray-300">Copy</button>
         </div>
         {settings?.last_webhook_at && (
-          <p className="text-xs text-gray-500">Last webhook received: {new Date(settings.last_webhook_at).toLocaleString()}</p>
+          <p className="text-xs text-gray-500">Last webhook received: {new Date(settings.last_webhook_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</p>
         )}
         {settings?.last_campaign_sync_at && (
-          <p className="text-xs text-gray-500">Last campaign sync: {new Date(settings.last_campaign_sync_at).toLocaleString()}</p>
+          <p className="text-xs text-gray-500">Last campaign sync: {new Date(settings.last_campaign_sync_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</p>
         )}
       </div>
 
@@ -236,7 +236,7 @@ export default function MetaSettingsPage() {
           </div>
         </div>
         {tokenStatus?.tokenUpdatedAt && (
-          <p className="text-xs text-gray-400">Last token update: {new Date(tokenStatus.tokenUpdatedAt).toLocaleString()}</p>
+          <p className="text-xs text-gray-400">Last token update: {new Date(tokenStatus.tokenUpdatedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</p>
         )}
       </div>
 

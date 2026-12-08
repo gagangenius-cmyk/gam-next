@@ -20,6 +20,7 @@ import {
   AlertCircle
 } from 'lucide-react'
 import { BANK_PAYMENT_OPTIONS, CARD_PAYMENT_OPTIONS } from '@/lib/paymentOptions'
+import { DateInput } from '@/components/ui/date-input';
 
 interface Payment {
   id: number
@@ -313,10 +314,10 @@ export default function PaymentManagement() {
                   <tr key={payment.id} className="hover:bg-gray-50">
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div className="text-sm text-gray-900">
-                        {new Date(payment.date).toLocaleDateString()}
+                        {new Date(payment.date).toLocaleDateString('en-GB')}
                       </div>
                       <div className="text-sm text-gray-500">
-                        {new Date(payment.receipt_date).toLocaleString()}
+                        {new Date(payment.receipt_date).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
@@ -414,8 +415,8 @@ export default function PaymentManagement() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700">Date</label>
-                  <input
-                    type="date"
+                  <DateInput
+                   
                     value={formData.date}
                     onChange={(e) => setFormData({ ...formData, date: e.target.value })}
                     className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"

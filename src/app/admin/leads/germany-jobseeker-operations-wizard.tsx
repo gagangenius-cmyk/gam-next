@@ -5,6 +5,7 @@ import { PanelLoader } from '@/components/ui/skeleton';
 import { useEffect, useState } from 'react';
 import { useOperationStages, useSaveOperationStage } from '@/hooks/useOperationsQueries';
 import { SearchableSelect } from '@/components/ui/searchable-select';
+import { DateInput } from '@/components/ui/date-input';
 import {
   Globe, GraduationCap, Languages, Scale, DollarSign, Shield, Calendar,
   Building2, ChevronLeft, CheckCircle, Clock,
@@ -227,7 +228,7 @@ export default function GermanyJobSeekerOperationsWizard({ opportunityId, leadId
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Next Follow-up</label>
-              <input type="date" value={caseDetails.nextFollowUp}
+              <DateInput value={caseDetails.nextFollowUp}
                 onChange={(e) => setCaseDetails((p) => ({ ...p, nextFollowUp: e.target.value }))}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500" />
             </div>
@@ -249,19 +250,19 @@ export default function GermanyJobSeekerOperationsWizard({ opportunityId, leadId
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Date of Birth</label>
-              <input type="date" value={caseDetails.personalInfo.dateOfBirth}
+              <DateInput value={caseDetails.personalInfo.dateOfBirth}
                 onChange={(e) => setCaseDetails((p) => ({ ...p, personalInfo: { ...p.personalInfo, dateOfBirth: e.target.value } }))}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500" />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Date of Retention</label>
-              <input type="date" value={caseDetails.personalInfo.retentionDate}
+              <DateInput value={caseDetails.personalInfo.retentionDate}
                 onChange={(e) => setCaseDetails((p) => ({ ...p, personalInfo: { ...p.personalInfo, retentionDate: e.target.value } }))}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500" />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Expiry of Contract</label>
-              <input type="date" value={caseDetails.personalInfo.contractExpiry}
+              <DateInput value={caseDetails.personalInfo.contractExpiry}
                 onChange={(e) => setCaseDetails((p) => ({ ...p, personalInfo: { ...p.personalInfo, contractExpiry: e.target.value } }))}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500" />
             </div>
@@ -352,7 +353,7 @@ export default function GermanyJobSeekerOperationsWizard({ opportunityId, leadId
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Appointment Date</label>
-              <input type="date" value={caseDetails.visaDetails.appointmentDate}
+              <DateInput value={caseDetails.visaDetails.appointmentDate}
                 onChange={(e) => setCaseDetails((p) => ({ ...p, visaDetails: { ...p.visaDetails, appointmentDate: e.target.value } }))}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500" />
             </div>

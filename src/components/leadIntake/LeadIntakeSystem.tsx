@@ -232,7 +232,7 @@ export default function LeadIntakeSystem() {
                           {lead.assignedTo ? counselors.find(c => c.id === lead.assignedTo)?.name : 'Unassigned'}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                          {new Date(lead.receivedAt).toLocaleString()}
+                          {new Date(lead.receivedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}
                         </td>
                       </tr>
                     ))}

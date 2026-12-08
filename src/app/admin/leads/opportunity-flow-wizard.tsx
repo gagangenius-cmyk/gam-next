@@ -16,6 +16,8 @@ import { getBranchTaxInfo } from '@/lib/branchTax';
 import { getLeadBranchDetails, getBranchReceiptConfig, printReceipt, getAdminFeeAmount, getAdminFeeVatRate } from '@/lib/receiptTemplate';
 import { getDiscountTier, getDiscountPercentage, DEFAULT_DISCOUNT_TIER_THRESHOLDS, type DiscountTierThresholds } from '@/lib/discountApproval';
 import { apiClient, ApiRequestError } from '@/lib/apiClient';
+import { DateInput } from '@/components/ui/date-input';
+import { AnyInput } from '@/components/ui/date-input';
 import {
   Search, Plus, Edit, Trash2, Download, Upload, CheckCircle, XCircle, Clock,
   AlertCircle, FileText, Send, Eye, User, Calendar, DollarSign, FileSignature,
@@ -2243,7 +2245,7 @@ function ProspectStage({ lead, data, setData, onLeadUpdated, onSaveProspect, onN
         </div>
         {editing ? (
           <div className="flex gap-2">
-            <input
+            <AnyInput
               type={type}
               value={value}
               onChange={(event) => setLeadDraft((current) => ({ ...current, [field]: event.target.value }))}
@@ -2526,7 +2528,7 @@ function ProspectStage({ lead, data, setData, onLeadUpdated, onSaveProspect, onN
                   <div key={entry.id} className="rounded border border-gray-100 bg-gray-50 p-2">
                     <div className="flex items-center justify-between text-xs text-gray-500">
                       <span className="font-medium text-gray-700">{entry.actorName || 'System'}</span>
-                      <span>{new Date(entry.created_at).toLocaleString()}</span>
+                      <span>{new Date(entry.created_at).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</span>
                     </div>
                     <p className="mt-1 text-sm text-gray-900">{entry.remark}</p>
                   </div>
@@ -3526,8 +3528,8 @@ function PaymentStage({ lead, data, setData, quotationTotal, quotationTax, quota
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">Payment Date</label>
-              <input
-                type="date"
+              <DateInput
+               
                 value={data.paymentDate}
                 onChange={(e) => setData({ ...data, paymentDate: e.target.value })}
                 disabled={receiptLocked}
@@ -3536,8 +3538,8 @@ function PaymentStage({ lead, data, setData, quotationTotal, quotationTax, quota
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">Balance Due Date</label>
-              <input
-                type="date"
+              <DateInput
+               
                 value={data.dueDate}
                 onChange={(e) => setData({ ...data, dueDate: e.target.value })}
                 disabled={receiptLocked}
@@ -3904,7 +3906,7 @@ function AccountsStage({ lead, leadId, opportunityId, onNext, onPrevious }: any)
                     {(p.accountantStatus || 'pending').charAt(0).toUpperCase() + (p.accountantStatus || 'pending').slice(1)}
                   </span>
                   {p.accountantStatus === 'verified' && p.accountantName && (
-                    <span className="text-xs text-gray-600">Verified by {p.accountantName}{p.accountantVerifiedAt ? ` on ${new Date(p.accountantVerifiedAt).toLocaleDateString()}` : ''}</span>
+                    <span className="text-xs text-gray-600">Verified by {p.accountantName}{p.accountantVerifiedAt ? ` on ${new Date(p.accountantVerifiedAt).toLocaleDateString('en-GB')}` : ''}</span>
                   )}
                   {p.accountantStatus === 'verified' && (
                     <button
@@ -3929,11 +3931,11 @@ function AccountsStage({ lead, leadId, opportunityId, onNext, onPrevious }: any)
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
                 <div className="bg-gray-50 rounded-lg p-3">
                   <span className="text-xs text-gray-500 uppercase">Total Amount</span>
-                  <p className="text-lg font-bold text-gray-900">{p.currency || 'AED'} {(p.totalAmount || 0).toLocaleString()}</p>
+                  <p className="text-lg font-bold text-gray-900">{p.currency || 'AED'} {(p.totalAmount || 0).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</p>
                 </div>
                 <div className="bg-green-50 rounded-lg p-3">
                   <span className="text-xs text-green-600 uppercase">Paid Amount</span>
-                  <p className="text-lg font-bold text-green-700">{p.currency || 'AED'} {(p.paidAmount || 0).toLocaleString()}</p>
+                  <p className="text-lg font-bold text-green-700">{p.currency || 'AED'} {(p.paidAmount || 0).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}</p>
                 </div>
                 <div className="bg-blue-50 rounded-lg p-3">
                   <span className="text-xs text-blue-600 uppercase">Payment Method</span>
@@ -4718,8 +4720,8 @@ function SignedAgreementStage({ lead, data, setData, opportunityId, uploadedBy, 
         </div>
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">Signature Date</label>
-          <input
-            type="date"
+          <DateInput
+           
             value={data.signatureDate}
             onChange={(e) => setData({ ...data, signatureDate: e.target.value })}
             className="w-full p-3 border rounded-lg"
@@ -4976,7 +4978,7 @@ function RetentionRejectedStage({ lead, leadId, data, onResubmit }: any) {
           </div>
           <div className="flex items-center">
             <Clock className={`mr-2 ${tone.icon}`} size={16} />
-            <span><strong>{tone.date}:</strong> {data.reviewDate || new Date().toLocaleDateString()}</span>
+            <span><strong>{tone.date}:</strong> {data.reviewDate || new Date().toLocaleDateString('en-GB')}</span>
           </div>
         </div>
       </div>
@@ -5223,7 +5225,7 @@ function ClosedStage({ lead, leadId, prospectData, quotationData, paymentData, c
             <span className="font-medium">Amount Paid:</span> {currencyCode} {paymentData.paidAmount.toFixed(2)}
           </div>
           <div>
-            <span className="font-medium">Closed Date:</span> {new Date().toLocaleDateString()}
+            <span className="font-medium">Closed Date:</span> {new Date().toLocaleDateString('en-GB')}
           </div>
         </div>
       </div>

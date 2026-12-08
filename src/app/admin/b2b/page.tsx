@@ -10,6 +10,7 @@ import type { CrmB2b, CrmB2bAttributes } from '@/models';
 import { useAuth } from '@/contexts/AuthContext';
 import { isCeo } from '@/lib/roleChecks';
 import { Eye, Pencil, Trash2, Building2 } from 'lucide-react';
+import { DateInput } from '@/components/ui/date-input';
 
 export default function B2BManagement() {
   const { user } = useAuth();
@@ -165,8 +166,8 @@ export default function B2BManagement() {
             <option value="1">Active</option>
             <option value="0">Inactive</option>
           </SearchableSelect>
-          <input
-            type="date"
+          <DateInput
+           
             className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           />
         </div>
@@ -202,7 +203,7 @@ export default function B2BManagement() {
                 </>
               }
               stats={[
-                { label: 'Created Date', value: company.created.toLocaleDateString() },
+                { label: 'Created Date', value: company.created.toLocaleDateString('en-GB') },
                 { label: 'Created By', value: `User #${company.created_by}` },
               ]}
               actions={[
@@ -238,7 +239,7 @@ export default function B2BManagement() {
                     <p><span className="font-medium">ID:</span> #{selectedCompany.id}</p>
                     <p><span className="font-medium">Name:</span> {selectedCompany.name}</p>
                     <p><span className="font-medium">Status:</span> {getStatusText(selectedCompany.status)}</p>
-                    <p><span className="font-medium">Created Date:</span> {selectedCompany.created.toLocaleDateString()}</p>
+                    <p><span className="font-medium">Created Date:</span> {selectedCompany.created.toLocaleDateString('en-GB')}</p>
                     <p><span className="font-medium">Created By:</span> User #{selectedCompany.created_by}</p>
                   </div>
                 </div>

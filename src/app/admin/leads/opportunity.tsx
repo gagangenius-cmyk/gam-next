@@ -4,6 +4,7 @@ import { SearchableSelect } from '@/components/ui/searchable-select';
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { CrmcForumLeads } from '@/models';
+import { DateInput } from '@/components/ui/date-input';
 import {
   Search, Plus, Edit, Trash2, Download, Upload, CheckCircle, XCircle, Clock, AlertCircle, FileText, Send, Eye, User, Calendar, DollarSign, FileSignature, Shield, X, ChevronRight, ChevronLeft, Save, Mail, Phone, MapPin, Globe, Target, TrendingUp, Users, Briefcase, Flag, MessageSquare
 } from 'lucide-react';
@@ -306,8 +307,8 @@ export default function LeadOpportunityWizard({ leadId, onOpportunityCreated }: 
 
                 <div>
                   <label className="block text-sm font-medium mb-2">Expected Close Date *</label>
-                  <input
-                    type="date"
+                  <DateInput
+                   
                     value={opportunityData.expectedCloseDate}
                     onChange={(e) => handleInputChange('expectedCloseDate', e.target.value)}
                     className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"
@@ -352,8 +353,8 @@ export default function LeadOpportunityWizard({ leadId, onOpportunityCreated }: 
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-medium mb-2">Follow-up Date</label>
-                  <input
-                    type="date"
+                  <DateInput
+                   
                     value={opportunityData.followUpDate}
                     onChange={(e) => handleInputChange('followUpDate', e.target.value)}
                     className="w-full p-2 border rounded-lg focus:ring-2 focus:ring-blue-500"

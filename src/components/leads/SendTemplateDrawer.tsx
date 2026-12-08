@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X, Mail, Loader2, CheckCircle, AlertTriangle, Clock } from 'lucide-react';
 import { apiClient } from '@/lib/apiClient';
+import { DateInput } from '@/components/ui/date-input';
 
 interface TemplateOption { id: number; name: string; category: string | null }
 interface TemplatesResponse {
@@ -267,7 +268,7 @@ export default function SendTemplateDrawer({ open, leadIds, onClose, onQueued }:
 
                   <label className="block">
                     <span className="mb-1 flex items-center gap-1 text-sm font-medium text-gray-700"><Clock className="h-4 w-4" /> Schedule (optional)</span>
-                    <input type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)}
+                    <DateInput type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)}
                       className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500" />
                     <span className="mt-1 block text-xs text-gray-500">Leave empty to send now. Uses your device&apos;s time zone.</span>
                   </label>

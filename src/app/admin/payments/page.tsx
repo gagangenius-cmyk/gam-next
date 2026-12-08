@@ -16,6 +16,7 @@ import TotalsBar from '@/components/shared/TotalsBar';
 import { AddThirdPartyPaymentDrawer } from '@/components/Payments/AddThirdPartyPaymentDrawer';
 import { EditOpportunityPaymentDrawer, type EditablePayment } from '@/components/Payments/EditOpportunityPaymentDrawer';
 import { EditThirdPartyPaymentDrawer, type EditableThirdPartyPayment } from '@/components/Payments/EditThirdPartyPaymentDrawer';
+import { DateInput } from '@/components/ui/date-input';
 
 interface ThirdPartyPayment {
   id: number;
@@ -392,8 +393,8 @@ export default function PaymentsManagement() {
             <option value="Bank Transfer">Bank Transfer</option>
             <option value="Cash">Cash</option>
           </SearchableSelect>
-          <input
-            type="date"
+          <DateInput
+           
             value={dateFilter}
             onChange={e => setDateFilter(e.target.value)}
             className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -459,7 +460,7 @@ export default function PaymentsManagement() {
                       ? `Outstanding${payment.opportunityPaid != null ? ` · paid ${payment.opportunityPaid.toFixed(2)}` : ''}`
                       : 'Settled',
                   },
-                  { label: 'Payment Date', value: payment.paymentDate?.toLocaleDateString() || 'No date' },
+                  { label: 'Payment Date', value: payment.paymentDate?.toLocaleDateString('en-GB') || 'No date' },
                 ]}
                 actions={[
                   {
@@ -549,7 +550,7 @@ export default function PaymentsManagement() {
                 stats={[
                   { label: 'Amount', value: `${currencyCode} ${payment.amount.toFixed(2)}` },
                   { label: 'Tax', value: `${currencyCode} ${payment.Tax.toFixed(2)}` },
-                  { label: 'Date', value: payment.date?.toLocaleDateString() || 'N/A' },
+                  { label: 'Date', value: payment.date?.toLocaleDateString('en-GB') || 'N/A' },
                 ]}
                 actions={[
                   { key: 'view', icon: FileText, label: 'View', onClick: () => handleViewPayment(payment), colorClass: 'bg-blue-50 text-blue-700 hover:bg-blue-100' },
@@ -605,7 +606,7 @@ export default function PaymentsManagement() {
                   { label: 'Paid Amount', value: `${currencyCode} ${fee.paidAmt.toFixed(2)}` },
                   { label: 'Professional Amount', value: `${currencyCode} ${fee.profAmt.toFixed(2)}` },
                 ]}
-                metaItems={[{ icon: FileText, text: `Payment date: ${new Date(fee.payDate).toLocaleDateString()}`, key: 'date' }]}
+                metaItems={[{ icon: FileText, text: `Payment date: ${new Date(fee.payDate).toLocaleDateString('en-GB')}`, key: 'date' }]}
               />
             ))}
           </RecordList>
@@ -680,8 +681,8 @@ export default function PaymentsManagement() {
                   <h4 className="font-semibold text-gray-700">Transaction Details</h4>
                   <div className="mt-2 space-y-2">
                     <p><span className="font-medium">Transaction Number:</span> {selectedPayment.trans_or_ref_number}</p>
-                    <p><span className="font-medium">Receipt Date:</span> {selectedPayment.receipt_date?.toLocaleDateString() || 'N/A'}</p>
-                    <p><span className="font-medium">Payment Date:</span> {selectedPayment.date?.toLocaleDateString() || 'N/A'}</p>
+                    <p><span className="font-medium">Receipt Date:</span> {selectedPayment.receipt_date?.toLocaleDateString('en-GB') || 'N/A'}</p>
+                    <p><span className="font-medium">Payment Date:</span> {selectedPayment.date?.toLocaleDateString('en-GB') || 'N/A'}</p>
                     <p><span className="font-medium">Counselor Receipt:</span> {selectedPayment.counselor_receipt}</p>
                     {selectedPayment.cc_number && (
                       <p><span className="font-medium">Card Number:</span> {selectedPayment.cc_number}</p>

@@ -9,6 +9,7 @@ import { CalendarDays } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { uploadFileToBlob } from '@/lib/uploadToBlob';
+import { DateInput } from '@/components/ui/date-input';
 
 interface LeaveBalance {
   leave_type: string;
@@ -222,8 +223,8 @@ export default function MyLeavePage() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-slate-700">Start Date</label>
-                <input
-                  type="date"
+                <DateInput
+                 
                   value={form.start_date}
                   onChange={(e) => setForm((f) => ({ ...f, start_date: e.target.value }))}
                   className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-blue-500"
@@ -231,8 +232,8 @@ export default function MyLeavePage() {
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700">End Date</label>
-                <input
-                  type="date"
+                <DateInput
+                 
                   value={form.end_date}
                   onChange={(e) => setForm((f) => ({ ...f, end_date: e.target.value }))}
                   className="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-blue-500"

@@ -210,7 +210,7 @@ const OpsLeaveList: React.FC = () => {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
                 <div>
                   <p className="text-sm text-gray-500 mb-1">Leave Period</p>
-                  <p className="font-medium">{new Date(req.start_date).toLocaleDateString()} - {new Date(req.end_date).toLocaleDateString()}</p>
+                  <p className="font-medium">{new Date(req.start_date).toLocaleDateString('en-GB')} - {new Date(req.end_date).toLocaleDateString('en-GB')}</p>
                 </div>
                 <div>
                   <p className="text-sm text-gray-500 mb-1">Reason</p>
@@ -222,7 +222,7 @@ const OpsLeaveList: React.FC = () => {
                 </div>
                 <div>
                   <p className="text-sm text-gray-500 mb-1">Applied</p>
-                  <p className="font-medium">{req.applied_at ? new Date(req.applied_at).toLocaleDateString() : '—'}</p>
+                  <p className="font-medium">{req.applied_at ? new Date(req.applied_at).toLocaleDateString('en-GB') : '—'}</p>
                 </div>
               </div>
 

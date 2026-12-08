@@ -201,7 +201,7 @@ export default function DocumentsPage() {
               stats={[
                 { label: 'Client', value: doc.client || `Lead #${doc.leadId}` },
                 { label: 'Agreement #', value: doc.agreementNumber || '—' },
-                { label: 'Uploaded', value: doc.created ? new Date(doc.created).toLocaleString() : '—' },
+                { label: 'Uploaded', value: doc.created ? new Date(doc.created).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true }) : '—' },
               ]}
               actions={[
                 { key: 'view', icon: Eye, label: doc.file ? 'View' : 'No file', href: doc.file || undefined, target: '_blank', disabled: !doc.file },

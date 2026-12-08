@@ -108,7 +108,7 @@ export default function FinanceReport() {
     const monthlyMap: Record<string, { month: string; contracts: number; value: number }> = {};
     contractsData.forEach(contract => {
       const date = new Date(contract.verify_date || Date.now());
-      const month = date.toLocaleString('en-US', { month: 'short', year: '2-digit' });
+      const month = date.toLocaleString('en-GB', { month: 'short', year: '2-digit' });
       if (!monthlyMap[month]) monthlyMap[month] = { month, contracts: 0, value: 0 };
       monthlyMap[month].contracts += 1;
       monthlyMap[month].value += Number(contract.dmcForumLeads?.payTotal || 0);

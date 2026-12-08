@@ -211,7 +211,7 @@ export default function DashboardLayout({ user }: { user: any }) {
           </div>
         </div>
         <p className="text-xs text-green-600 mt-2">
-          Last Updated: {verification.lastUpdated ? new Date(verification.lastUpdated).toLocaleString() : 'Unknown'}
+          Last Updated: {verification.lastUpdated ? new Date(verification.lastUpdated).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true }) : 'Unknown'}
         </p>
       </div>
 
@@ -314,7 +314,7 @@ export default function DashboardLayout({ user }: { user: any }) {
                       {lead.status}
                     </Badge>
                     <p className="text-xs text-gray-500">
-                      {new Date(lead.created).toLocaleDateString()}
+                      {new Date(lead.created).toLocaleDateString('en-GB')}
                     </p>
                   </div>
                 </div>
@@ -348,7 +348,7 @@ export default function DashboardLayout({ user }: { user: any }) {
                         {notification.message}
                       </p>
                       <p className="text-xs text-gray-500">
-                        {new Date(notification.time).toLocaleString()}
+                        {new Date(notification.time).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short', hour12: true })}
                       </p>
                     </div>
                     {!notification.read && (
@@ -422,7 +422,7 @@ export default function DashboardLayout({ user }: { user: any }) {
                   <div className="text-right">
                     <p className="text-sm font-medium">{appointment.appointtime}</p>
                     <p className="text-xs text-gray-500">
-                      {new Date(appointment.date).toLocaleDateString()}
+                      {new Date(appointment.date).toLocaleDateString('en-GB')}
                     </p>
                   </div>
                 </div>

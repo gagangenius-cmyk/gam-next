@@ -202,8 +202,8 @@ const ConversationOps: React.FC = () => {
               metaItems={[{ icon: Mail, text: `${row.email}${row.email && row.phone ? ' · ' : ''}${row.phone}`, key: 'contact' }]}
               stats={[
                 { label: 'Type', value: row.conversation.type || '—' },
-                { label: 'Date', value: row.conversation.conversationDate ? new Date(row.conversation.conversationDate).toLocaleDateString() : '—' },
-                { label: 'Follow-up', value: row.conversation.followUpDate ? <span className="text-amber-600">{new Date(row.conversation.followUpDate).toLocaleDateString()}</span> : '—' },
+                { label: 'Date', value: row.conversation.conversationDate ? new Date(row.conversation.conversationDate).toLocaleDateString('en-GB') : '—' },
+                { label: 'Follow-up', value: row.conversation.followUpDate ? <span className="text-amber-600">{new Date(row.conversation.followUpDate).toLocaleDateString('en-GB')}</span> : '—' },
                 { label: 'Case Officer', value: row.caseOfficerName || '—' },
               ]}
               extra={row.conversation.text ? <p className="mt-2 text-sm text-gray-600" title={row.conversation.text}>{row.conversation.text}</p> : undefined}

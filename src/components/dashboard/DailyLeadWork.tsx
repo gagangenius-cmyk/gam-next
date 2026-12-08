@@ -5,6 +5,7 @@ import { errorMessage, useApiQuery, withParams } from '@/lib/apiQuery';
 import { ListSkeleton } from '@/components/ui/skeleton';
 import { Download, RefreshCw } from 'lucide-react';
 import { dubaiToday } from '@/lib/dubaiDate';
+import { DateInput } from '@/components/ui/date-input';
 
 interface DailyWorkData {
   range: { from: string; to: string; days: number };
@@ -87,8 +88,8 @@ export default function DailyLeadWork({ employeeId, detailed = false }: { employ
             </button>
           ))}
           {detailed && (
-            <input
-              type="date"
+            <DateInput
+             
               value={customDate}
               max={dubaiToday()}
               onChange={(e) => setCustomDate(e.target.value)}

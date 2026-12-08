@@ -6,6 +6,7 @@ import { captureError } from '@/lib/errorTracking';
 import { getAppSettings } from '@/lib/appSettings';
 import { clientIpFromHeaders, isIpAllowed } from '@/lib/clientNetwork';
 import { recordLoginEvent } from '@/lib/loginActivity';
+import { isIpBlocked } from '@/lib/sessionControl';
 
 export async function POST(request: NextRequest) {
   try {
@@ -16,6 +17,14 @@ export async function POST(request: NextRequest) {
         { message: 'Email and password are required' },
         { status: 400 }
       );
+    }
+
+    // Blocked from Admin > Login Activity. Checked before the password so a blocked address learns nothing about
+    // the account. src/proxy.ts blocks the IP everywhere else too.
+    const requestIp = clientIpFromHeaders(request.headers);
+    if (await isIpBlocked(requestIp)) {
+      await recordLoginEvent({ username: String(username), event: 'blocked_ip', success: false, ip: requestIp, userAgent: request.headers.get('user-agent'), reason: 'Blocked IP address' });
+      return NextResponse.json({ message: 'Sign-in from this network has been blocked. Please contact your administrator.' }, { status: 403 });
     }
 
     // Keyed on IP + username so one attacker spamming a username from

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { motion, useReducedMotion } from 'framer-motion'
@@ -135,6 +135,12 @@ export default function LoginForm() {
   const [capsLock, setCapsLock] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  // src/proxy.ts sends an employee here after an admin ends their sessions (Admin > Login Activity).
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('reason') === 'session_ended') {
+      setError('Your session was ended by an administrator. Please sign in again.')
+    }
+  }, [])
   // Two-step login: once /api/auth/login reports mfaRequired, the form
   // switches to asking for the authenticator code instead of navigating —
   // the real session cookie isn't set until /api/auth/verify-mfa succeeds.

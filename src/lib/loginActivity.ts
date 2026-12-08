@@ -3,7 +3,7 @@ import { sequelize } from '@/lib/sequelize';
 
 // Who signed in, from which device, and when (Admin > Login Activity). Recording is best-effort: a logging failure
 // must never block a sign-in.
-export type LoginEvent = 'login' | 'login_failed' | 'blocked_network' | 'logout';
+export type LoginEvent = 'login' | 'login_failed' | 'blocked_network' | 'blocked_ip' | 'logout' | 'forced_logout';
 
 export interface DeviceInfo {
   deviceType: 'Desktop' | 'Mobile' | 'Tablet' | 'Unknown';

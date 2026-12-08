@@ -16,10 +16,25 @@ const sequelize = new Sequelize(
       max: 5,
       min: 0,
       acquire: 30000,
-      // Opening a MySQL connection costs several network round trips. Keep
-      // idle connections for a minute so a user clicking around reuses them
-      // instead of reconnecting after every short pause.
-      idle: 60000
+      idle: 10000
+    },
+    // On Vercel a function instance is frozen between requests, so the pool's
+    // idle timer never runs and every frozen instance keeps its connections
+    // open until MySQL's wait_timeout (hours by default). With many instances
+    // that exhausted max_connections ("Too many connections"). A short
+    // per-session wait_timeout makes MySQL itself close abandoned sockets.
+    hooks: {
+      afterConnect: (connection: unknown) =>
+        new Promise<void>((resolve, reject) => {
+          (connection as mysql.Connection).query('SET SESSION wait_timeout = 90, SESSION interactive_timeout = 90', (err) =>
+            err ? reject(err) : resolve()
+          );
+        }),
+    },
+    // A thawed instance may hold a socket MySQL already closed; retry once on a fresh one.
+    retry: {
+      match: [/ECONNRESET/, /PROTOCOL_CONNECTION_LOST/, /EPIPE/, /Connection lost/i, /closed state/i],
+      max: 2,
     },
     define: {
       timestamps: false,

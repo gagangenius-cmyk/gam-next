@@ -83,8 +83,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       );
     }
 
-    // Get opportunity details
-    const [opportunityResult] = await sequelize.query(`
+    // The opportunity, its payments and its agreements are independent reads.
+    const [[opportunityResult], [paymentsResult], [agreementsResult]] = await Promise.all([
+      sequelize.query(`
       SELECT o.*, 
              l.fname, l.lname, l.email, l.mobile, l.phone, l.address, l.nationality,
              l.dob, l.id_number, l.id_expiry, l.service_interest, l.payTotal,
@@ -97,7 +98,18 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       WHERE o.id = ?
     `, {
       replacements: [opportunityId]
-    });
+    }),
+      sequelize.query(`
+        SELECT * FROM crm_opportunity_payments
+        WHERE opportunityId = ?
+        ORDER BY createdAt DESC
+      `, { replacements: [opportunityId] }),
+      sequelize.query(`
+        SELECT * FROM crm_opportunity_agreements
+        WHERE opportunityId = ? AND is_deleted = 0
+        ORDER BY createdAt DESC
+      `, { replacements: [opportunityId] }),
+    ]);
 
     if (!opportunityResult || (opportunityResult as any[]).length === 0) {
       return NextResponse.json(
@@ -107,24 +119,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     }
 
     const opportunity = (opportunityResult as any[])[0];
-
-    // Get opportunity payments
-    const [paymentsResult] = await sequelize.query(`
-      SELECT * FROM crm_opportunity_payments 
-      WHERE opportunityId = ? 
-      ORDER BY createdAt DESC
-    `, {
-      replacements: [opportunityId]
-    });
-
-    // Get opportunity agreements
-    const [agreementsResult] = await sequelize.query(`
-      SELECT * FROM crm_opportunity_agreements
-      WHERE opportunityId = ? AND is_deleted = 0
-      ORDER BY createdAt DESC
-    `, {
-      replacements: [opportunityId]
-    });
 
     return NextResponse.json({
       success: true,

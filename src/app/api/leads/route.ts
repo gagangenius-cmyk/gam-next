@@ -533,7 +533,16 @@ export async function GET(request: NextRequest) {
         wr.workflow_status, wr.finance_status, wr.compliance_status, wr.formal_client_id,
         wr.finance_reason, wr.compliance_reason,
         (SELECT status FROM crm_discount_approvals da WHERE da.leadId = l.id ORDER BY da.id DESC LIMIT 1) as discount_status` : ''}
-      FROM crm_forum_leads l
+      -- Page first: filter, sort and LIMIT on crm_forum_leads alone, then run the
+      -- per-row lookups below (remarks, opportunity, payments...) only for the
+      -- rows on this page instead of for every lead that matches the filters.
+      FROM (
+        SELECT l.id FROM crm_forum_leads l
+        ${whereClause}
+        ORDER BY l.created DESC, l.id DESC
+        LIMIT ? OFFSET ?
+      ) page
+      JOIN crm_forum_leads l ON l.id = page.id
       LEFT JOIN crm_employee e1 ON l.assignTo = e1.id
       LEFT JOIN crm_branch b ON l.branch = b.id
       LEFT JOIN crm_country_proces cp ON cp.id = CAST(l.country_interest AS UNSIGNED)
@@ -543,9 +552,7 @@ export async function GET(request: NextRequest) {
       LEFT JOIN crm_lead_scores lsc ON lsc.lead_id = l.id
       LEFT JOIN crm_opportunities o ON o.id = COALESCE(l.opportunity_id, (SELECT MAX(o2.id) FROM crm_opportunities o2 WHERE o2.leadId = l.id AND o2.is_deleted = 0)) AND o.is_deleted = 0${withWorkflow ? `
       LEFT JOIN crm_opportunity_workflow_reviews wr ON wr.opportunity_id = o.id` : ''}
-      ${whereClause}
-      ORDER BY l.created DESC
-      LIMIT ? OFFSET ?
+      ORDER BY l.created DESC, l.id DESC
     `;
 
     let leads: any[];

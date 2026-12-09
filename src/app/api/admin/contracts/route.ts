@@ -448,7 +448,7 @@ export async function GET(request: NextRequest) {
     if (dateTo) { conditions.push('COALESCE(l.created, l.regdate) <= :dateTo'); replacements.dateTo = `${dateTo} 23:59:59`; }
 
     const where = conditions.join(' AND ');
-    const rows = await sequelize.query<{
+    const rowsQ = sequelize.query<{
       id: number; leadId: number; lead_fname: string; lead_lname: string;
       lead_email: string; lead_phone: string; contract: string; verify: number;
       verify_date: string; remarks: string; payment_status: number;
@@ -475,10 +475,11 @@ export async function GET(request: NextRequest) {
       { replacements, type: QueryTypes.SELECT }
     );
 
-    const [countRow] = await sequelize.query<{ total: number }>(
+    const countQ = sequelize.query<{ total: number }>(
       `SELECT COUNT(*) AS total FROM crm_forum_leads_contracts c LEFT JOIN crm_forum_leads l ON l.id = c.leadId WHERE ${where}`,
       { replacements, type: QueryTypes.SELECT }
     );
+    const [rows, [countRow]] = await Promise.all([rowsQ, countQ]);
 
     const total = Number(countRow?.total || 0);
     const contracts = rows.map(r => ({

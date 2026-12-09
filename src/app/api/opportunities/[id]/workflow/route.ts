@@ -39,10 +39,12 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
        WHERE w.opportunity_id = ?`, { replacements: [Number(id)] }
     );
     if (!(rows as unknown[]).length) return NextResponse.json({ error: 'Workflow record not found.' }, { status: 404 });
-    const [notes] = await sequelize.query('SELECT * FROM crm_opportunity_handover_notes WHERE opportunity_id = ? ORDER BY created_at DESC', { replacements: [Number(id)] });
-    const [documents] = await sequelize.query('SELECT * FROM crm_opportunity_documents WHERE opportunityId = ? ORDER BY uploadDate DESC', { replacements: [Number(id)] });
-    const [payments] = await sequelize.query('SELECT * FROM crm_opportunity_payments WHERE opportunityId = ? ORDER BY paymentDate DESC', { replacements: [Number(id)] });
-    const [audits] = await sequelize.query('SELECT * FROM crm_opportunity_workflow_audit_logs WHERE opportunity_id = ? ORDER BY created_at DESC', { replacements: [Number(id)] });
+    const [[notes], [documents], [payments], [audits]] = await Promise.all([
+      sequelize.query('SELECT * FROM crm_opportunity_handover_notes WHERE opportunity_id = ? ORDER BY created_at DESC', { replacements: [Number(id)] }),
+      sequelize.query('SELECT * FROM crm_opportunity_documents WHERE opportunityId = ? ORDER BY uploadDate DESC', { replacements: [Number(id)] }),
+      sequelize.query('SELECT * FROM crm_opportunity_payments WHERE opportunityId = ? ORDER BY paymentDate DESC', { replacements: [Number(id)] }),
+      sequelize.query('SELECT * FROM crm_opportunity_workflow_audit_logs WHERE opportunity_id = ? ORDER BY created_at DESC', { replacements: [Number(id)] }),
+    ]);
     return NextResponse.json({ success: true, data: { workflow: (rows as any[])[0], notes, documents, payments, audits } });
   } catch (error) {
     console.error('Workflow fetch failed:', error);

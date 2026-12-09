@@ -114,13 +114,12 @@ export async function GET(request: NextRequest) {
     });
     const rep: Record<string, unknown> = { ...filterRep, limit, offset };
 
-    const [countRow] = await sequelize.query<{ total: number }>(
+    const countQ = sequelize.query<{ total: number }>(
       `SELECT COUNT(*) AS total FROM crm_forum_leads l ${where}`,
       { replacements: rep, type: QueryTypes.SELECT }
     );
-    const total = Number(countRow?.total || 0);
 
-    const leads = await sequelize.query(
+    const leadsQ = sequelize.query(
       `SELECT
         l.id,
         COALESCE(l.fname,'') AS fname,
@@ -150,6 +149,8 @@ export async function GET(request: NextRequest) {
       LIMIT :limit OFFSET :offset`,
       { replacements: rep, type: QueryTypes.SELECT }
     );
+    const [[countRow], leads] = await Promise.all([countQ, leadsQ]);
+    const total = Number(countRow?.total || 0);
 
     // Counsellors for transfer dropdown — only needed by the bulk-transfer UI
     // (admin/branch_manager), never by the self-serve 'agent' claim view, so

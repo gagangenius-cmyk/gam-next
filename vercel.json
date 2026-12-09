@@ -1,6 +1,12 @@
 {
-  "regions": ["sin1"],
+  "regions": [
+    "sin1"
+  ],
   "crons": [
+    {
+      "path": "/api/cron/every-minute",
+      "schedule": "* * * * *"
+    },
     {
       "path": "/api/cron/meta-leads-retry",
       "schedule": "*/5 * * * *"
@@ -8,18 +14,6 @@
     {
       "path": "/api/cron/meta-sync",
       "schedule": "*/15 * * * *"
-    },
-    {
-      "path": "/api/cron/template-sends",
-      "schedule": "* * * * *"
-    },
-    {
-      "path": "/api/cron/lead-transfer-emails",
-      "schedule": "* * * * *"
-    },
-    {
-      "path": "/api/cron/background-jobs?job=job-queue",
-      "schedule": "* * * * *"
     },
     {
       "path": "/api/cron/background-jobs?job=lead-pool-sla",

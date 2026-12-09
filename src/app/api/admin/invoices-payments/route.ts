@@ -80,7 +80,7 @@ async function getStats(dateFrom: string, dateTo: string, branch: string, canVie
 
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
-  const [paymentStats] = await sequelize.query<any>(`
+  const paymentStatsQ = sequelize.query<any>(`
     SELECT
       COUNT(*) AS totalPayments,
       COALESCE(SUM(p.paidAmount), 0) AS totalCollected,
@@ -92,7 +92,7 @@ async function getStats(dateFrom: string, dateTo: string, branch: string, canVie
     ${where}
   `, { replacements, type: QueryTypes.SELECT });
 
-  const [invoiceStats] = await sequelize.query<any>(`
+  const invoiceStatsQ = sequelize.query<any>(`
     SELECT
       COUNT(*) AS totalInvoices,
       COALESCE(SUM(i.totPayAmt), 0) AS totalInvoiceAmount,
@@ -103,7 +103,7 @@ async function getStats(dateFrom: string, dateTo: string, branch: string, canVie
     ${where}
   `, { replacements, type: QueryTypes.SELECT });
 
-  const branchBreakdown = await sequelize.query<any>(`
+  const branchBreakdownQ = sequelize.query<any>(`
     SELECT
       p.branchName AS branch,
       COUNT(*) AS payments,
@@ -115,7 +115,7 @@ async function getStats(dateFrom: string, dateTo: string, branch: string, canVie
     ORDER BY collected DESC
   `, { replacements, type: QueryTypes.SELECT });
 
-  const monthlyTrend = await sequelize.query<any>(`
+  const monthlyTrendQ = sequelize.query<any>(`
     SELECT
       DATE_FORMAT(p.createdAt, '%Y-%m') AS month,
       COUNT(*) AS payments,
@@ -126,6 +126,11 @@ async function getStats(dateFrom: string, dateTo: string, branch: string, canVie
     ORDER BY month DESC
     LIMIT 12
   `, { replacements, type: QueryTypes.SELECT });
+
+  // Independent aggregates: one round-trip instead of four in a row.
+  const [[paymentStats], [invoiceStats], branchBreakdown, monthlyTrend] = await Promise.all([
+    paymentStatsQ, invoiceStatsQ, branchBreakdownQ, monthlyTrendQ,
+  ]);
 
   return NextResponse.json({
     data: {
@@ -156,13 +161,11 @@ async function getPayments(search: string, status: string, dateFrom: string, dat
 
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
-  const [countResult] = await sequelize.query<any>(`
+  const countQ = sequelize.query<any>(`
     SELECT COUNT(*) AS total FROM crm_opportunity_payments p ${where}
   `, { replacements, type: QueryTypes.SELECT });
 
-  const total = Number(countResult?.total || 0);
-
-  const payments = await sequelize.query<any>(`
+  const paymentsQ = sequelize.query<any>(`
     SELECT
       p.*,
       l.fname, l.lname, l.phone, l.email,
@@ -189,6 +192,8 @@ async function getPayments(search: string, status: string, dateFrom: string, dat
     ORDER BY p.createdAt DESC
     LIMIT :limit OFFSET :offset
   `, { replacements: { ...replacements, limit, offset: (page - 1) * limit }, type: QueryTypes.SELECT });
+  const [[countResult], payments] = await Promise.all([countQ, paymentsQ]);
+  const total = Number(countResult?.total || 0);
 
   // The Payment stage's "remark" is never stored on crm_opportunity_payments
   // itself (only on the legacy crm_pay_history ledger, linked by receipt
@@ -201,17 +206,13 @@ async function getPayments(search: string, status: string, dateFrom: string, dat
   let vatIncludedByReceiptNumber: Record<string, boolean> = {};
   if (receiptNumbers.length) {
     await ensurePayHistoryAdminFeeColumns();
-    const remarkRows = await sequelize.query<{ counselor_receipt: string; remark: string | null }>(
-      `SELECT counselor_receipt, remark
-       FROM crm_pay_history
-       WHERE counselor_receipt IN (:receiptNumbers) AND remark IS NOT NULL AND remark <> ''`,
+    const payHistoryRows = await sequelize.query<{ counselor_receipt: string; remark: string | null; vat_included: number | null }>(
+      `SELECT counselor_receipt, remark, vat_included FROM crm_pay_history WHERE counselor_receipt IN (:receiptNumbers)`,
       { replacements: { receiptNumbers }, type: QueryTypes.SELECT },
     );
+    const remarkRows = payHistoryRows.filter((row) => row.remark != null && row.remark !== '');
     remarkByReceiptNumber = Object.fromEntries(remarkRows.map((row) => [row.counselor_receipt, row.remark]));
-    const vatRows = await sequelize.query<{ counselor_receipt: string; vat_included: number }>(
-      `SELECT counselor_receipt, vat_included FROM crm_pay_history WHERE counselor_receipt IN (:receiptNumbers)`,
-      { replacements: { receiptNumbers }, type: QueryTypes.SELECT },
-    );
+    const vatRows = payHistoryRows;
     vatIncludedByReceiptNumber = Object.fromEntries(vatRows.map((row) => [row.counselor_receipt, Number(row.vat_included ?? 1) === 1]));
   }
   const paymentsWithRemark = payments.map((p) => ({
@@ -248,13 +249,11 @@ async function getInvoices(search: string, status: string, dateFrom: string, dat
 
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
-  const [countResult] = await sequelize.query<any>(`
+  const countQ = sequelize.query<any>(`
     SELECT COUNT(*) AS total FROM crm_b2b_invoices i ${where}
   `, { replacements, type: QueryTypes.SELECT });
 
-  const total = Number(countResult?.total || 0);
-
-  const invoices = await sequelize.query<any>(`
+  const invoicesQ = sequelize.query<any>(`
     SELECT
       i.*,
       b.name AS branchName,
@@ -284,6 +283,8 @@ async function getInvoices(search: string, status: string, dateFrom: string, dat
     ORDER BY i.created DESC
     LIMIT :limit OFFSET :offset
   `, { replacements: { ...replacements, limit, offset: (page - 1) * limit }, type: QueryTypes.SELECT });
+  const [[countResult], invoices] = await Promise.all([countQ, invoicesQ]);
+  const total = Number(countResult?.total || 0);
 
   return NextResponse.json({
     data: invoices,

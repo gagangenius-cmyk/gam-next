@@ -97,13 +97,19 @@ export default function NotificationCenter() {
 
   // Polled every 30s; a failed poll keeps the list and badge already shown.
   const queryClient = useQueryClient();
-  type NotificationsResponse = { notifications?: Notification[]; unreadCount?: number };
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  type RemindersResponse = { upcomingFollowUps?: any[]; upcomingMeetings?: any[] };
+  // One endpoint returns the notifications, the unread count and the upcoming
+  // follow-ups/meetings, so a single poll feeds the whole panel.
+  type NotificationsResponse = {
+    notifications?: Notification[];
+    unreadCount?: number;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    upcomingFollowUps?: any[];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    upcomingMeetings?: any[];
+  };
   const NOTIFICATIONS_URL = '/api/notifications?limit=20';
-  const REMINDERS_URL = '/api/notifications';
   const notificationsQuery = useApiQuery<NotificationsResponse>(userId ? NOTIFICATIONS_URL : null, { refetchInterval: 30000 });
-  const remindersQuery = useApiQuery<RemindersResponse>(userId ? REMINDERS_URL : null, { refetchInterval: 30000 });
+  const remindersQuery = notificationsQuery;
   const notifications = notificationsQuery.data?.notifications ?? EMPTY_NOTIFICATIONS;
   const unreadCount = notificationsQuery.data?.unreadCount || 0;
   const patchNotifications = (update: (prev: NotificationsResponse) => NotificationsResponse) =>
@@ -207,7 +213,7 @@ export default function NotificationCenter() {
   const completeMeeting = async (meetingId: number) => {
     try {
       await apiSend(`/api/appointments/${meetingId}`, 'PUT', { done: 1, not_done: 0, booked: 1 });
-      queryClient.setQueryData<RemindersResponse>(apiQueryKey(REMINDERS_URL), (prev) =>
+      queryClient.setQueryData<NotificationsResponse>(apiQueryKey(NOTIFICATIONS_URL), (prev) =>
         prev && { ...prev, upcomingMeetings: (prev.upcomingMeetings || []).filter((meeting) => meeting.id !== meetingId) }
       );
       // The appointment lists elsewhere show it as done now.

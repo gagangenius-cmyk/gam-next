@@ -489,15 +489,16 @@ export async function GET(request: NextRequest) {
       })
     }
 
-    // Get total count
-    const countResult = await sequelize.query<CountResult>(`
+    // Total count - started now, awaited after the page query, so the two
+    // independent reads share one round-trip instead of running back to back.
+    const countPromise = sequelize.query<CountResult>(`
       SELECT COUNT(*) as total FROM crm_forum_leads l ${whereClause}
     `, {
       replacements,
       type: QueryTypes.SELECT
     })
-
-    const total = Number(countResult[0]?.total || 0)
+    // Keeps an early failure of the count from surfacing as an unhandled rejection.
+    countPromise.catch(() => {})
 
     // Get leads with pagination
     const buildLeadsQuery = (withWorkflow: boolean) => `
@@ -565,6 +566,9 @@ export async function GET(request: NextRequest) {
         throw queryErr;
       }
     }
+
+    const countResult = await countPromise
+    const total = Number(countResult[0]?.total || 0)
 
     const finalLeads = Array.isArray(leads) ? leads : [];
 

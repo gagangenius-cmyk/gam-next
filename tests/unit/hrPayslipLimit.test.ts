@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const query = vi.fn();
 vi.mock('@/lib/sequelize', () => ({ sequelize: { query: (...args: unknown[]) => query(...args) } }));
+// These pull in the Sequelize models, which need a real connection; listPayslips doesn't use them.
+vi.mock('@/services/module-notification-service', () => ({ ModuleNotificationService: {} }));
+vi.mock('@/services/document-service', () => ({ DocumentService: {} }));
+vi.mock('@/lib/mailer', () => ({ sendEmail: vi.fn() }));
+vi.mock('@/lib/auth', () => ({ hashPassword: vi.fn() }));
 
 import { HRService } from '@/services/hr-service';
 

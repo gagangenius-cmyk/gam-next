@@ -428,10 +428,16 @@ const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
       `}>
         <div className="dmc-one-brand flex items-center justify-between px-5 py-4 border-b border-[var(--cmg-border)] flex-shrink-0">
           <div className="flex min-w-0 items-center">
-            <div className="dmc-one-logo-frame relative h-12 w-44 flex-shrink-0">
+            <Link
+              href={getDefaultAdminPathForUser(user)}
+              onClick={() => setSidebarOpen(false)}
+              aria-label="Go to dashboard"
+              title="Dashboard"
+              className="dmc-one-logo-frame relative block h-12 w-44 flex-shrink-0 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cmg-blue)]"
+            >
               <Image src="/gam-logo-on-light.webp" alt="Go Abroad Migration" fill sizes="176px" className="gam-logo-light-variant object-contain object-left" priority />
               <Image src="/gam-logo-on-dark.webp" alt="Go Abroad Migration" fill sizes="176px" className="gam-logo-dark-variant object-contain object-left" priority />
-            </div>
+            </Link>
             <span className="dmc-one-subtitle ml-2 inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider">
               CRM
             </span>
